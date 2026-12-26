@@ -1,0 +1,9 @@
+# Example: hold the disk of a new system against what its maker says it is.
+#
+# Nothing of the system is started: a machine of its own reads the disk. So
+# this works before the system boots for the first time, and for any
+# processor.
+apiVersion: sysemble.dev/check/v1
+target: checks/examples/new-system/target.yaml
+steps:
+  - audit: {system: checks/examples/new-system/system.yaml}

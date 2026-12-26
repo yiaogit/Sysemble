@@ -76,6 +76,10 @@ pub(super) struct Page {
 }
 
 impl Page {
+    pub(super) fn lang(&self) -> ReportLang {
+        self.lang
+    }
+
     pub(super) fn word(&self, key: &str) -> String {
         escape(word(self.lang, key))
     }
@@ -92,7 +96,12 @@ impl Page {
 
     pub(super) fn small_heading(&mut self, key: &str) {
         let text = self.word(key);
-        self.out.push_str(&format!("<h3>{text}</h3>\n"));
+        self.small_heading_html(&text);
+    }
+
+    /// One whose words are HTML already.
+    pub(super) fn small_heading_html(&mut self, html: &str) {
+        self.out.push_str(&format!("<h3>{html}</h3>\n"));
     }
 
     /// Markup made elsewhere, its values HTML already.
@@ -195,6 +204,7 @@ impl Page {
             }
             StepKind::Assert => self.assertion(params),
             StepKind::Sbom => super::inventory::step(self, params),
+            StepKind::Audit => super::audit::step(self, params),
         };
         match &step.target {
             Some(target) => format!(
@@ -250,6 +260,13 @@ impl Page {
             );
         }
         if let Some(probe) = params["probe"].as_object() {
+            if let Some(only) = probe.get("tcp_only").and_then(Value::as_array) {
+                let ports: Vec<String> = only.iter().map(Value::to_string).collect();
+                return match ports.is_empty() {
+                    true => self.word("step.assert.probe_none"),
+                    false => self.say("step.assert.probe_only", &[("ports", ports.join(", "))]),
+                };
+            }
             let word = match (
                 probe.contains_key("ssh_password"),
                 probe.get("expect").and_then(Value::as_str) == Some("closed"),
@@ -478,6 +495,7 @@ pub(super) fn render(facts: &Facts, lang: ReportLang) -> String {
         page.paragraph(&none);
     }
 
+    facts.looks.write(&mut page);
     facts.inventories.write(&mut page);
 
     // Before and after.

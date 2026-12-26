@@ -53,6 +53,9 @@ pub(super) fn step_name(step: &StepRecord) -> String {
                     | "expect_stdout_contains"
                     | "src"
                     | "dst"
+                    | "system"
+                    | "fail_on"
+                    | "openscap"
             )
         })
         .map(|key| format!(" {key}"))

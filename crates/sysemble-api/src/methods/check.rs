@@ -454,6 +454,8 @@ pub enum CheckStep {
     Assert(AssertStep),
     /// Design 0036.
     Sbom(super::SbomStep),
+    /// A look at the target's disk from outside, before anything ran on it.
+    Audit(super::AuditStep),
 }
 
 /// The kinds of step.
@@ -467,6 +469,7 @@ pub enum StepKind {
     Fault,
     Assert,
     Sbom,
+    Audit,
 }
 
 impl CheckStep {
@@ -479,6 +482,7 @@ impl CheckStep {
             CheckStep::Fault(_) => StepKind::Fault,
             CheckStep::Assert(_) => StepKind::Assert,
             CheckStep::Sbom(_) => StepKind::Sbom,
+            CheckStep::Audit(_) => StepKind::Audit,
         }
     }
 }
@@ -496,6 +500,7 @@ impl CheckStep {
             CheckStep::Fault(step) => step.target(),
             CheckStep::Assert(step) => step.target.as_deref(),
             CheckStep::Sbom(step) => step.target.as_deref(),
+            CheckStep::Audit(step) => step.target.as_deref(),
         }
     }
 
@@ -730,23 +735,36 @@ impl CheckDefinition {
     /// never be a pass (L9).
     pub fn has_assert(&self) -> bool {
         self.steps.iter().any(|step| match step {
-            CheckStep::Assert(_) => true,
+            CheckStep::Assert(_) | CheckStep::Audit(_) => true,
             CheckStep::Sbom(sbom) => sbom.asserts(),
             _ => false,
         })
     }
 
     /// Files under `/work` the steps refer to: the `src` of every copy into
-    /// the target. Together with the target definitions' own files, these
-    /// are what must exist before anything starts.
+    /// the target, and the declarations. Together with the target
+    /// definitions' own files, these are what must exist before anything
+    /// starts.
     pub fn referenced_files(&self) -> Vec<&str> {
         self.steps
             .iter()
             .filter_map(|step| match step {
                 CheckStep::Copy(copy) if copy.to.is_some() => copy.src.as_deref(),
+                CheckStep::Audit(audit) => audit.system.as_deref(),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The steps that look at a disk, with their place in the definition.
+    pub fn audits(&self) -> impl Iterator<Item = (usize, &super::AuditStep)> {
+        self.steps
+            .iter()
+            .enumerate()
+            .filter_map(|(index, step)| match step {
+                CheckStep::Audit(audit) => Some((index, audit)),
+                _ => None,
+            })
     }
 
     /// Images a matrix names, which must exist too (N10).
@@ -954,16 +972,17 @@ impl CheckDefinition {
             ));
         }
         // The first step: `boot` (L9). In check/v2 `clock` steps may come
-        // before it (N9, the amendment to L9).
-        let first = if v2 {
-            self.steps
-                .iter()
-                .position(|step| !matches!(step, CheckStep::Fault(fault) if fault.clock.is_some()))
-        } else {
-            (!self.steps.is_empty()).then_some(0)
-        };
+        // before it (N9, the amendment to L9), and in both an `audit`: it is
+        // about the disk as handed in and needs no machine that runs, so a
+        // definition may also consist of nothing else.
+        let first = self.steps.iter().position(|step| match step {
+            CheckStep::Fault(fault) => !(v2 && fault.clock.is_some()),
+            CheckStep::Audit(_) => false,
+            _ => true,
+        });
         match first.map(|index| &self.steps[index]) {
             None if self.steps.is_empty() => problems.push("steps: there are no steps".to_string()),
+            None if self.audits().next().is_some() => {}
             None => problems.push(
                 "steps: there is nothing but `clock`; the first other step must be `boot`"
                     .to_string(),
@@ -971,11 +990,18 @@ impl CheckDefinition {
             Some(CheckStep::Boot(_)) => {}
             Some(_) => {
                 let index = first.unwrap_or(0);
-                problems.push(if v2 && index > 0 {
-                    format!("steps[{index}]: the first step that is not `clock` must be `boot`")
-                } else {
-                    format!("steps[{index}]: the first step must be `boot`")
-                });
+                problems.push(
+                    if self.steps[..index]
+                        .iter()
+                        .any(|step| matches!(step, CheckStep::Audit(_)))
+                    {
+                        format!("steps[{index}]: the first step that is not `audit` must be `boot`")
+                    } else if v2 && index > 0 {
+                        format!("steps[{index}]: the first step that is not `clock` must be `boot`")
+                    } else {
+                        format!("steps[{index}]: the first step must be `boot`")
+                    },
+                );
             }
         }
         let cells = self.matrix_problems(targets, &mut problems);
@@ -1207,6 +1233,10 @@ impl CheckDefinition {
                 CheckStep::Sbom(sbom) => {
                     problems.extend(sbom.problems(&field));
                     problems.extend(super::inventory::repeated_step(self, index, sbom));
+                }
+                CheckStep::Audit(audit) => {
+                    problems.extend(audit.problems(&field));
+                    problems.extend(super::audit::repeated_audit(self, index, audit));
                 }
             }
         }
@@ -1523,6 +1553,11 @@ pub enum Reason {
     /// manager that is known, or one that did not answer whole (design
     /// 0036). Only on an `sbom` step. Not a reason that stops the run.
     NoInventory,
+    /// The disk was not read, or not so that its answer can be relied on: no
+    /// root file system was found, the reader broke or ran out of time, or a
+    /// rule that counts has no answer or did not notice a defect planted
+    /// for it. Only on an `audit` step. Not a reason that stops the run.
+    NotRead,
 }
 
 impl Reason {
@@ -1836,6 +1871,9 @@ pub struct StepRecord {
     /// `sbom` 步骤：清单在哪、有多少、怎么得来的（设计 0036）；别的步骤没有这一项。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sbom: Option<super::SbomRecord>,
+    /// `audit` 步骤：报告在哪、各条规则的结果有几条；没有读出盘时、别的步骤没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<super::AuditRecord>,
 }
 
 /// What a fault step actually did (N11).
@@ -2302,6 +2340,7 @@ mod tests {
                         fault: None,
                         probe: None,
                         sbom: None,
+                        audit: None,
                     },
                     StepRecord {
                         index: 2,
@@ -2320,6 +2359,7 @@ mod tests {
                         fault: None,
                         probe: None,
                         sbom: None,
+                        audit: None,
                     },
                     StepRecord {
                         index: 3,
@@ -2338,6 +2378,7 @@ mod tests {
                         fault: None,
                         probe: None,
                         sbom: None,
+                        audit: None,
                     },
                 ],
             }],

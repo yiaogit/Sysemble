@@ -38,6 +38,16 @@ pub fn compiled_repo_root() -> Option<PathBuf> {
     }
 }
 
+/// The repository a program may take its parts from. One of a Linux package has
+/// its own and takes none from elsewhere: the path it was built in means
+/// nothing on the machine it is installed on, and there may be something there.
+fn repo_root_for(exe: Option<&std::path::Path>) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") && exe.and_then(tree_for_exe).is_some() {
+        return None;
+    }
+    compiled_repo_root()
+}
+
 /// `Contents/Resources` when `exe` is `<bundle>.app/Contents/MacOS/<name>`;
 /// on Linux also `Resources` of the package's tree.
 pub fn resource_dir_for_exe(exe: &std::path::Path) -> Option<PathBuf> {
@@ -197,6 +207,12 @@ impl HostOptions {
         self
     }
 
+    /// Whether this is the app of a Linux package: it has its own resources and
+    /// takes nothing from a repository.
+    pub fn packaged_on_linux(&self) -> bool {
+        cfg!(target_os = "linux") && self.resource_dir.is_some() && self.repo_root.is_none()
+    }
+
     pub fn from_process(background: bool) -> Self {
         let mut options = Self::for_home(home_from_env());
         options.background = background;
@@ -209,7 +225,7 @@ impl HostOptions {
                     .map(PathBuf::from)
             })
             .unwrap_or_else(|| options.home.clone());
-        options.repo_root = compiled_repo_root();
+        options.repo_root = repo_root_for(std::env::current_exe().ok().as_deref());
         options.resource_dir = std::env::current_exe()
             .ok()
             .and_then(|exe| resource_dir_for_exe(&exe));
@@ -331,10 +347,19 @@ mod tests {
         let link = root.join("started-as");
         std::os::unix::fs::symlink(&exe, &link).unwrap();
         assert_eq!(tree_for_exe(&link), Some(tree.clone()));
+        // What it was built from is no part of it.
+        assert_eq!(repo_root_for(Some(&exe)), None);
+        let mut options = HostOptions::for_home(root.join("home"));
+        options.repo_root = compiled_repo_root();
+        assert!(!options.packaged_on_linux());
+        options.resource_dir = resource_dir_for_exe(&exe);
+        options.repo_root = repo_root_for(Some(&exe));
+        assert!(options.packaged_on_linux());
         // `/usr/bin/<name>` is in a `bin` too.
         std::fs::remove_dir(tree.join("Helpers")).unwrap();
         assert_eq!(tree_for_exe(&exe), None);
         assert_eq!(resource_dir_for_exe(&exe), None);
+        assert!(repo_root_for(Some(&exe)).is_some(), "a build of one's own");
         let _ = std::fs::remove_dir_all(&root);
     }
 

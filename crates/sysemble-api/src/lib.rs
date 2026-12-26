@@ -42,6 +42,13 @@ pub const PROTOCOL_VERSION: u32 = 11;
 /// the same app bundle and report this value through `hello`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// What a sentence calls the machine the runtime runs on.
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+
 /// Maximum size of one event's `data` string, in bytes (contract K3).
 pub const EVENT_DATA_MAX_BYTES: usize = 64 * 1024;
 

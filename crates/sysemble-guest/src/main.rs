@@ -8,7 +8,9 @@
 //!   read-only, or two ordinary directory trees) and report what changed;
 //! * `target` -- start, inspect, drive and stop a test target (Linux only);
 //! * `credential` -- the `git` credential helper that asks the runtime's
-//!   credential channel for an attached token.
+//!   credential channel for an attached token;
+//! * `disk` -- in the disk reader, a machine of its own: look at the disk of a
+//!   system that is not running (Linux only).
 //!
 //! The binary is built for aarch64 Linux (musl, fully static) so it runs on any
 //! distribution. This crate is also a normal workspace member: on macOS the
@@ -17,6 +19,7 @@
 
 mod credential;
 mod diff;
+mod disk;
 mod exit;
 mod freeze;
 #[cfg(target_os = "linux")]
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         }
         Some("freeze") => freeze::main(rest),
         Some("diff") => diff::cli(rest),
+        Some("disk") => disk::main(rest),
         Some("credential") => credential::main(rest),
         Some("target") => return target::main(rest),
         #[cfg(target_os = "linux")]
@@ -82,6 +86,7 @@ usage:
   sysemble-guest freeze --thaw-after-ms <N> [--path <MOUNTPOINT>]
   sysemble-guest diff --old <DEVICE|DIR> --new <DEVICE|DIR> [--json] [--full]
                       [--exclude-file <FILE>]
+  sysemble-guest disk read --judged <DEVICE> --exchange <DEVICE>
   sysemble-guest target <up|status|down|serial|frame|textbuf|keys|serial-write> ...
   sysemble-guest net <up|down|probe|probe-connect> ...
   sysemble-guest credential <get|store|erase>
@@ -94,6 +99,9 @@ commands:
            files, package changes, service enablement and account changes.
            Block devices are mounted read-only without journal replay (Linux
            only); directories are compared in place on any platform.
+  disk     In the disk reader: mount a copy of another system's disk for
+           reading only, its journals replayed, hold the rules against it,
+           answer on the exchange disk. Linux only.
   target   Start, inspect, drive and stop a test target inside this guest.
            Linux only; see `sysemble-guest target --help`.
   net      Create, remove and probe the named networks that targets use.

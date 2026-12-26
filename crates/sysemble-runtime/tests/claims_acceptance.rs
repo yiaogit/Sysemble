@@ -274,6 +274,186 @@ fn the_same_check_before_and_after_the_work_shows_what_the_work_did() {
     bench.nothing_left();
 }
 
+/// A check that has a file of its own brought in, and says `word`.
+const WITH_A_FILE: &str = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nsteps:\n  - boot: {}\n  - copy: {to: /var/tmp/words, src: words}\n  - assert: {exec: \"grep -qx firewall $DISK\"}\n";
+
+#[test]
+fn the_state_before_the_work_is_judged_once_while_nothing_changes() {
+    let (bench, base) = Bench::worked("cl-once");
+    bench.write("words", "one\n");
+    bench.write("file.yaml", WITH_A_FILE);
+    let again = |check: &str, fresh: bool| {
+        let mut params = json!({"env": "dev", "check": check, "base": base});
+        if fresh {
+            params["fresh"] = json!(true);
+        }
+        bench.job("verify.compare", params)["result"].clone()
+    };
+    let first = again("file.yaml", false);
+    assert!(first["base"].get("judged_at").is_none(), "{first}");
+    assert_eq!(first["effect"], "caused");
+    let kept = first["base"]["evidence"].clone();
+
+    // On goes the work, and the question is asked again.
+    bench.disk("firewall\nmore\n");
+    let machines = bench.executor.machines.lock().unwrap().len();
+    let second = again("file.yaml", false);
+    assert_eq!(second["base"]["evidence"], kept);
+    assert_eq!(second["base"]["result"], "fail");
+    assert_eq!(second["base"]["checkpoint"], json!(base));
+    assert_eq!(
+        second["base"]["judged_at"],
+        bench.manifest(&kept)["created_at"]
+    );
+    // The state after it is always judged.
+    assert!(second["head"].get("judged_at").is_none(), "{second}");
+    assert_ne!(second["head"]["evidence"], first["head"]["evidence"]);
+    assert_eq!(second["effect"], "caused");
+    assert_eq!(bench.evidence().len(), 3);
+    let seen = bench.executor.machines.lock().unwrap()[machines..].to_vec();
+    let mut dirs: Vec<PathBuf> = seen.into_iter().map(|one| one.dir).collect();
+    dirs.dedup();
+    assert_eq!(dirs.len(), 1, "one machine, for the state after the work");
+    // The record of the pair says which evidence, and from when.
+    let said = oplog(bench.fixture.home.path())
+        .into_iter()
+        .rfind(|line| line["method"] == "verify.compare" && line["actor"] == "system")
+        .unwrap();
+    let said = said["summary"].as_str().unwrap();
+    let judged = second["base"]["judged_at"].as_str().unwrap();
+    assert!(
+        said.contains(&format!("e1 fail on {base}, judged {judged}")),
+        "{said}"
+    );
+    let got = bench.ok("evidence.get", json!({"id": second["head"]["evidence"]}));
+    assert_eq!(got["pair"]["other"], kept);
+
+    // A third time, from the second's record, it is still the first one's.
+    let third = again("file.yaml", false);
+    assert_eq!(third["base"], second["base"]);
+    // Whoever wants it judged anew says so, and then that one counts.
+    let fresh = again("file.yaml", true);
+    assert!(fresh["base"].get("judged_at").is_none(), "{fresh}");
+    assert_ne!(fresh["base"]["evidence"], kept);
+    assert_eq!(
+        again("file.yaml", false)["base"]["evidence"],
+        fresh["base"]["evidence"]
+    );
+    bench.nothing_left();
+}
+
+#[test]
+fn an_earlier_verdict_is_not_used_when_anything_it_rests_on_changed() {
+    let (bench, base) = Bench::worked("cl-anew");
+    bench.write("words", "one\n");
+    bench.write("file.yaml", WITH_A_FILE);
+    let compare = |base: &str| bench.compare("file.yaml", base)["result"].clone();
+    let anew = |pair: &Value| pair["base"].get("judged_at").is_none();
+    assert!(anew(&compare(&base)));
+    assert!(!anew(&compare(&base)));
+
+    // A file the check brings in.
+    bench.write("words", "two\n");
+    assert!(anew(&compare(&base)));
+    assert!(!anew(&compare(&base)));
+    // The check itself, and what it is judged on.
+    bench.write(
+        "file.yaml",
+        &format!("# said in other words\n{WITH_A_FILE}"),
+    );
+    assert!(anew(&compare(&base)));
+    assert!(!anew(&compare(&base)));
+    bench.write("target.yaml", &TARGET.replace("1024", "2048"));
+    assert!(anew(&compare(&base)));
+    assert!(!anew(&compare(&base)));
+
+    // Another checkpoint: with another disk no, with the same disk yes.
+    let same = bench.checkpoint();
+    let pair = compare(&same);
+    assert!(
+        !anew(&pair),
+        "the head of the last one, judged then: {pair}"
+    );
+    assert_eq!(pair["base"]["checkpoint"], json!(same));
+    bench.disk("another\n");
+    let other = bench.checkpoint();
+    assert!(anew(&compare(&other)));
+
+    // The machine that judges: the helper, or a program it uses.
+    let helper = bench.fixture.helper.clone();
+    let mut text = fs::read_to_string(&helper).unwrap();
+    text.push_str("# another build\n");
+    write_executable(&helper, text.as_bytes());
+    assert!(anew(&compare(&other)));
+    assert!(!anew(&compare(&other)));
+    let emulator = bench.fixture.home.path().join("qemu");
+    fs::write(&emulator, "an emulator").unwrap();
+    let probe = helper.with_file_name("probe.json");
+    let says = json!({"supported": true, "qemu": {"path": emulator, "version": "11"}});
+    fs::write(&probe, says.to_string()).unwrap();
+    assert!(anew(&compare(&other)), "installed after it was judged");
+    assert!(anew(
+        &bench.job(
+            "verify.compare",
+            json!({"env": "dev", "check": "file.yaml", "base": other, "fresh": true})
+        )["result"]
+    ));
+    assert!(!anew(&compare(&other)));
+    // Not known: not used.
+    fs::write(&probe, "no JSON").unwrap();
+    assert!(anew(&compare(&other)));
+    fs::remove_file(&probe).unwrap();
+    let last = compare(&other);
+    assert!(!anew(&last));
+
+    // Evidence that is not what was registered is evidence of nothing.
+    let id = last["base"]["evidence"].as_str().unwrap();
+    let check = bench
+        .fixture
+        .home
+        .path()
+        .join("evidence")
+        .join(id)
+        .join("check.yaml");
+    let _ = std::process::Command::new("chmod")
+        .arg("u+w")
+        .arg(&check)
+        .status();
+    fs::write(&check, "something else\n").unwrap();
+    let pair = compare(&other);
+    assert_ne!(pair["base"]["evidence"], json!(id));
+}
+
+#[test]
+fn a_verdict_with_a_defect_or_without_a_conclusion_is_not_used_again() {
+    let (bench, base) = Bench::worked("cl-not-these");
+    // The state with `firewall`: a probe judges it, with and without.
+    bench.write("take-away.sh", &defect("echo nothing > $DISK"));
+    let head = bench.checkpoint();
+    let probed = bench.job(
+        "verify.probe",
+        json!({"env": "dev", "check": "firewall.yaml", "defect": "take-away.sh"}),
+    );
+    assert_eq!(probed["result"]["sensitive"], true, "{probed}");
+    bench.disk("firewall\nmore\n");
+    let pair = bench.compare("firewall.yaml", &head)["result"].clone();
+    assert!(pair["base"].get("judged_at").is_none(), "{pair}");
+    assert_eq!(pair["base"]["result"], "pass");
+    // One that came to no conclusion says nothing about the state.
+    let asked = |params: Value| bench.job("verify.compare", params)["result"].clone();
+    *bench.executor.before.lock().unwrap() = None;
+    let sshd = json!({"env": "dev", "check": "sshd.yaml", "base": base});
+    let first = asked(sshd.clone());
+    assert!(first["base"].get("judged_at").is_none());
+    let file = bench.workspace().join("comparisons.json");
+    let text = fs::read_to_string(&file).unwrap();
+    let mut runs: Value = serde_json::from_str(&text).unwrap();
+    let last = runs["runs"].as_array_mut().unwrap().last_mut().unwrap();
+    last["compare"]["base"]["result"] = json!("inconclusive");
+    fs::write(&file, runs.to_string()).unwrap();
+    assert!(asked(sshd)["base"].get("judged_at").is_none());
+}
+
 #[test]
 fn the_machines_are_sealed_and_one_at_a_time() {
     let (bench, base) = Bench::worked("cl-sealed");

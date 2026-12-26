@@ -888,8 +888,13 @@ fn autostart_runs_open_with_the_contract_command_and_then_succeeds() {
 
 #[test]
 fn symlinked_cli_autostart_finds_the_real_app_bundle() {
-    if Path::new("/Applications/Sysemble.app").exists() {
-        eprintln!("skipping: a real /Applications/Sysemble.app would win the fallback");
+    let installed = if cfg!(target_os = "linux") {
+        "/usr/lib/sysemble/bin/Sysemble"
+    } else {
+        "/Applications/Sysemble.app"
+    };
+    if Path::new(installed).exists() {
+        eprintln!("skipping: a real {installed} would win the fallback");
         return;
     }
     for two_level in [false, true] {

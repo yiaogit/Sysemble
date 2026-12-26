@@ -1,0 +1,49 @@
+#!/bin/busybox sh
+# The first program of the disk reader (docs/plan/AU-contract.md): its few
+# drivers, its own read-only root from the second partition, and one look at
+# the disk that was put beside it. No network card, no login, nothing that
+# stays. The answer goes to the third disk; what is printed here goes to the
+# console, for a person to read.
+
+bb=/bin/busybox
+
+say() { echo "reader-init: $*"; }
+
+stop() {
+  say "$*"
+  $bb sync
+  # The machine ends, and the runtime sees at once that it has.
+  $bb poweroff -f
+  while :; do $bb sleep 60; done
+}
+
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+$bb mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+
+# In the order they need each other; the build wrote the list. What the
+# kernel has built in is not in it.
+while read -r module; do
+  [ -n "$module" ] || continue
+  $bb insmod "/modules/$module" || say "cannot load $module"
+done </modules/list
+
+# The disks appear a moment after their driver: this machine's own (vda), the
+# one to look at (vdb), and the one with the job (vdc).
+tries=0
+until [ -b /dev/vda2 ] && [ -b /dev/vdb ] && [ -b /dev/vdc ]; do
+  tries=$((tries + 1))
+  [ "$tries" -le 200 ] || stop "not all three disks within 10 s: $($bb ls /sys/class/block)"
+  $bb sleep 0.05
+done
+
+$bb mount -t "$($bb cat /root-filesystem)" -o ro /dev/vda2 /root || stop "its own root cannot be mounted"
+$bb mount -t proc proc /root/proc
+$bb mount -t sysfs sysfs /root/sys
+$bb mount -t devtmpfs devtmpfs /root/dev
+$bb mount -t tmpfs -o mode=0755 tmpfs /root/run
+$bb mount -t tmpfs -o mode=1777 tmpfs /root/tmp
+
+$bb chroot /root /bin/sysemble-guest disk read --judged /dev/vdb --exchange /dev/vdc
+stop "the look ended with $?"

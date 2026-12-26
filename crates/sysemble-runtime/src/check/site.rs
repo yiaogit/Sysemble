@@ -12,11 +12,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, ErrorCode, InputSink, Outcome, OutsideProbeRecord, SbomVia, TargetCopyResult,
-    TargetExecResult, TargetStatusResult, TargetUiResult, TargetWaitResult,
+    About, ApiError, AuditStep, ErrorCode, InputSink, Outcome, OutsideProbeRecord, SbomVia,
+    TargetCopyResult, TargetExecResult, TargetStatusResult, TargetUiResult, TargetWaitResult,
 };
 
-use super::bench::{Asked, Bench, Refusal, Stopped};
+use super::bench::{not_here, Asked, Bench, Refusal, Stopped};
+use crate::audit::Look;
 use crate::target::change::{ClockChange, LinkChange};
 use crate::target::driver::{ExecReport, Moved};
 use crate::target::launch::in_workspace;
@@ -114,6 +115,18 @@ pub trait Site {
         _document: &[u8],
         _raw: &[(String, Vec<u8>)],
     ) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+    /// See [`Bench::look_at_disk`].
+    fn look_at_disk(
+        &self,
+        _step: &AuditStep,
+        _wanted: &dyn Fn() -> bool,
+    ) -> Result<Look, ApiError> {
+        Err(not_here("have a disk looked at"))
+    }
+    /// See [`Bench::keep_look`].
+    fn keep_look(&self, _look: &Look, _report: Option<&[u8]>) -> std::io::Result<Option<String>> {
         Ok(None)
     }
 }
@@ -462,5 +475,13 @@ impl<S: Site> Bench for SiteBench<'_, S> {
         raw: &[(String, Vec<u8>)],
     ) -> std::io::Result<Option<String>> {
         self.site.keep_inventory(document, raw)
+    }
+
+    fn look_at_disk(&self, step: &AuditStep, wanted: &dyn Fn() -> bool) -> Result<Look, ApiError> {
+        self.site.look_at_disk(step, wanted)
+    }
+
+    fn keep_look(&self, look: &Look, report: Option<&[u8]>) -> std::io::Result<Option<String>> {
+        self.site.keep_look(look, report)
     }
 }

@@ -14,6 +14,7 @@ use sysemble_api::{
 use super::*;
 use crate::oplog::OplogEntry;
 
+mod audit_tests;
 mod inventory_tests;
 
 const CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nsecurity_baseline: {id: ssh-no-root-login, title: \"Root cannot log in\", level: warning}\nsteps:\n  - boot: {}\n  - assert: {exec: \"cat /etc/version\", expect_stdout: \"1.0\"}\n";
@@ -55,6 +56,7 @@ fn step(index: u32, kind: StepKind, params: Value, verdict: Verdict) -> StepReco
         fault: None,
         probe: None,
         sbom: None,
+        audit: None,
     }
 }
 
@@ -508,6 +510,8 @@ fn a_look_from_outside_is_told_as_one_in_each_language() {
         look(2, json!({"tcp": 23, "expect": "closed"})),
         look(3, json!({"tcp": 80, "expect": "closed", "or_silent": true})),
         look(4, json!({"ssh_password": "refused"})),
+        look(5, json!({"tcp_only": [22, 8080]})),
+        look(6, json!({"tcp_only": []})),
     ];
     let id = home.seal("jlooksabcde", CHECK, steps);
     for (lang, sentences) in [
@@ -519,6 +523,8 @@ fn a_look_from_outside_is_told_as_one_in_each_language() {
                 "80 must refuse",
                 "or not answer it",
                 "no login with a password",
+                "only these may take a connection: 22, 8080.",
+                "none may take a connection",
             ],
         ),
         (
@@ -529,6 +535,8 @@ fn a_look_from_outside_is_told_as_one_in_each_language() {
                 "端口 80 必须被拒绝，",
                 "或者没有回应",
                 "不能有口令",
+                "只有这些可以开着：22, 8080。",
+                "一个都不许开着",
             ],
         ),
         (
@@ -539,6 +547,8 @@ fn a_look_from_outside_is_told_as_one_in_each_language() {
                 "puerto TCP 80",
                 "o no responder",
                 "acceso con contraseña",
+                "solo estos pueden aceptar una conexión: 22, 8080.",
+                "ninguno puede aceptar una conexión",
             ],
         ),
     ] {
@@ -641,6 +651,7 @@ fn the_reports_catalogs_have_the_same_sentences_and_every_word_the_code_makes() 
         Reason::FaultNotApplied,
         Reason::BaselineTargetMissing,
         Reason::NoInventory,
+        Reason::NotRead,
     ];
     for key in reasons
         .iter()

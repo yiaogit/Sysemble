@@ -17,6 +17,7 @@
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
+use super::sweep::{SweepAnswer, SweepAsk};
 use super::{be16, be32, fold, ip_at, sum16, Stack, F_ACK, F_RST, F_SYN};
 
 /// Attempts in the time allowed, evenly spread.
@@ -64,13 +65,32 @@ pub(super) struct Ask {
     answer: Sender<PortAnswer>,
 }
 
+pub(super) enum Asked {
+    One(Ask),
+    /// Every port ([`sweep`](super::sweep)).
+    All(SweepAsk),
+}
+
 /// The way to ask a running forwarder.
 #[derive(Clone)]
-pub struct Ports(Sender<Ask>);
+pub struct Ports(Sender<Asked>);
 
-pub(super) fn channel() -> (Ports, Receiver<Ask>) {
+pub(super) fn channel() -> (Ports, Receiver<Asked>) {
     let (sender, receiver) = mpsc::channel();
     (Ports(sender), receiver)
+}
+
+impl Ports {
+    /// `false` when the forwarder has ended.
+    pub(super) fn ask_all(&self, ask: SweepAsk) -> bool {
+        self.0.send(Asked::All(ask)).is_ok()
+    }
+
+    /// Look at every TCP port, for `limit` at most, and stop when `wanted`
+    /// says no.
+    pub fn sweep(&self, limit: Duration, wanted: &dyn Fn() -> bool) -> SweepAnswer {
+        super::sweep::ask(self, limit, wanted)
+    }
 }
 
 impl PortProbe for Ports {
@@ -81,11 +101,11 @@ impl PortProbe for Ports {
             elapsed_ms: 0,
         };
         let (answer, answered) = mpsc::channel();
-        let asked = self.0.send(Ask {
+        let asked = self.0.send(Asked::One(Ask {
             port,
             limit_ms: limit.as_millis() as u64,
             answer,
-        });
+        }));
         if asked.is_err() {
             return ended;
         }
@@ -123,7 +143,14 @@ impl Stack {
     /// those whose time is up.
     pub(super) fn look_at_ports(&mut self) {
         let now = self.now();
-        while let Ok(ask) = self.asks.try_recv() {
+        while let Ok(asked) = self.asks.try_recv() {
+            let ask = match asked {
+                Asked::One(ask) => ask,
+                Asked::All(ask) => {
+                    self.sweeps_waiting.push_back(ask);
+                    continue;
+                }
+            };
             let lport = self.take_lport();
             self.looks.push(Look {
                 ask,
@@ -231,12 +258,12 @@ impl Stack {
         if let Some(index) = found {
             self.end_look(index, PortSeen::Refused, Some(icmp[1]));
         }
-        found.is_some()
+        found.is_some() || self.refuses_the_sweep(sport, dport, seq)
     }
 
     /// A segment without data to a port of the guest's. `false` when it did
     /// not go.
-    fn send_bare(
+    pub(super) fn send_bare(
         &mut self,
         lport: u16,
         port: u16,

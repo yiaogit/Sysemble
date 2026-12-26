@@ -6,7 +6,7 @@ use super::*;
 
 /// What the guest does with a connection to a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Does {
+pub(super) enum Does {
     Takes,
     Resets,
     /// The ICMP message of a firewall that rejects, with this code.
@@ -45,8 +45,8 @@ fn icmp_about(code: u8, sent: &[u8], change_seq: bool) -> Vec<u8> {
     from_guest(GW, 1, &body)
 }
 
-struct Machine {
-    forwarder: Forwarder,
+pub(super) struct Machine {
+    pub(super) forwarder: Forwarder,
     _dir: TempDir,
     stop: Arc<AtomicBool>,
     guest: Option<std::thread::JoinHandle<Vec<Tcp>>>,
@@ -56,8 +56,20 @@ impl Machine {
     /// `there`: whether it answers address resolution; `after`: how many
     /// questions it leaves unanswered first.
     fn new(tag: &str, there: bool, after: u32) -> Machine {
+        Machine::ruled(tag, there, after, Config::default(), rule)
+    }
+
+    /// The same with another configuration, and `does` for what the guest
+    /// does with a connection to a port.
+    pub(super) fn ruled(
+        tag: &str,
+        there: bool,
+        after: u32,
+        config: Config,
+        mut does: impl FnMut(u16) -> Does + Send + 'static,
+    ) -> Machine {
         let dir = TempDir::new(tag);
-        let (forwarder, card) = Forwarder::start(&dir.path().join("n.sock"), 22).unwrap();
+        let (forwarder, card) = Forwarder::start_as(&dir.path().join("n.sock"), config).unwrap();
         let card = UnixDatagram::from(card);
         card.set_read_timeout(Some(Duration::from_millis(20)))
             .unwrap();
@@ -100,7 +112,7 @@ impl Machine {
                     from_guest(GW, 6, &bytes)
                 };
                 let next = tcp.seq.wrapping_add(1);
-                let answers = match rule(tcp.dport) {
+                let answers = match does(tcp.dport) {
                     Does::Takes => vec![segment(F_SYN | F_ACK, next)],
                     Does::Resets => vec![segment(F_RST | F_ACK, next)],
                     Does::Says(code) => vec![icmp_about(code, frame, false)],
@@ -135,7 +147,7 @@ impl Machine {
     }
 
     /// Everything the guest was sent over TCP.
-    fn sent(mut self) -> Vec<Tcp> {
+    pub(super) fn sent(mut self) -> Vec<Tcp> {
         self.stop.store(true, Ordering::SeqCst);
         self.guest.take().unwrap().join().unwrap()
     }

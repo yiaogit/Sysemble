@@ -6,6 +6,7 @@
 //! nothing here restates them. This module only walks the steps on a
 //! [`Bench`] and writes down what happened.
 
+mod audit_step;
 pub mod bench;
 pub mod fake;
 mod inventory_step;
@@ -119,6 +120,7 @@ fn params_of(step: &CheckStep) -> Value {
         CheckStep::Fault(step) => serde_json::to_value(step),
         CheckStep::Assert(step) => serde_json::to_value(step),
         CheckStep::Sbom(step) => serde_json::to_value(step),
+        CheckStep::Audit(step) => serde_json::to_value(step),
     };
     written.unwrap_or(Value::Null)
 }
@@ -144,6 +146,7 @@ fn kind_text(step: &CheckStep) -> String {
             .to_string()
         }
         CheckStep::Sbom(_) => "sbom",
+        CheckStep::Audit(_) => "audit",
     };
     kind.to_string()
 }
@@ -181,6 +184,21 @@ fn unexecuted(index: u32, step: &CheckStep, reason: Reason, detail: Option<Strin
         fault: None,
         probe: None,
         sbom: None,
+        audit: None,
+    }
+}
+
+/// Of the reports that go with the result itself, only the first of each
+/// target stays: every execution looks at the same disk, and a hundred
+/// copies of what is on it help nobody.
+fn one_report_each(runs: &mut [RunRecord]) {
+    let mut told = std::collections::BTreeSet::new();
+    for step in runs.iter_mut().flat_map(|run| &mut run.steps) {
+        if let Some(audit) = step.audit.as_mut().filter(|audit| audit.report.is_some()) {
+            if !told.insert(step.target.clone()) {
+                audit.report = None;
+            }
+        }
     }
 }
 
@@ -357,6 +375,7 @@ impl RigExecutor<'_> {
                 fault: done.fault,
                 probe: done.probe,
                 sbom: done.sbom,
+                audit: done.audit,
             },
             done.limitation,
         )
@@ -395,6 +414,7 @@ impl RigExecutor<'_> {
             limitations.append(&mut noted);
             runs.push(record);
         }
+        one_report_each(&mut runs);
         let verdicts: Vec<Verdict> = runs.iter().map(|run| run.verdict).collect();
         let tally = Tally::of(&verdicts);
         let verdict = tally.verdict();
@@ -432,3 +452,6 @@ mod v2_tests;
 
 #[cfg(test)]
 mod inventory_step_tests;
+
+#[cfg(test)]
+mod audit_step_tests;

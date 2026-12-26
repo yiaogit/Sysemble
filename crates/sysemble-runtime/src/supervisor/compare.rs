@@ -40,8 +40,12 @@ pub(super) fn side_text(side: Option<&VerdictSide>) -> String {
     side.map_or_else(
         || "not judged".to_string(),
         |side| {
+            let judged = side
+                .judged_at
+                .as_ref()
+                .map_or_else(String::new, |at| format!(", judged {at}"));
             format!(
-                "{} {} on {}",
+                "{} {} on {}{judged}",
                 side.evidence,
                 verdict_name(side.result),
                 side.checkpoint.as_deref().unwrap_or("-")
@@ -109,9 +113,9 @@ impl Supervisor {
             &params.base,
             params.head.as_deref().or(now.as_deref()),
         )?;
-        let (base, head) = (params.base.clone(), params.head.clone());
+        let (base, head, fresh) = (params.base.clone(), params.head.clone(), params.fresh);
         self.start_state_job(COMPARE, plan, session, move |supervisor, plan, job| {
-            supervisor.compare(plan, &base, head, job)
+            supervisor.compare(plan, &base, head, fresh, job)
         })
     }
 
@@ -120,6 +124,7 @@ impl Supervisor {
         plan: &StatePlan,
         base: &str,
         head: Option<String>,
+        fresh: bool,
         job: &HostJobContext,
     ) -> Result<Judged, ApiError> {
         // Both save points are spoken for until both pieces of evidence
@@ -161,6 +166,18 @@ impl Supervisor {
                     break;
                 }
                 let _ = job.progress(&format!("{which}: {checkpoint}"));
+                // The state before the work is the same for as long as the
+                // work goes on; the one after it is what is asked about.
+                if which == "base" && !fresh {
+                    if let Some(before) = self.judged_before(plan, checkpoint, &inputs, job) {
+                        let _ = job.progress(&format!(
+                            "{which}: nothing has changed since {}",
+                            side_text(Some(&before))
+                        ));
+                        *place = Some(before);
+                        continue;
+                    }
+                }
                 let one = Judging {
                     name: format!("{}-{which}", job.job),
                     repeat: plan.repeat,

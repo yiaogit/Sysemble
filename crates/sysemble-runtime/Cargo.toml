@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 sysemble-api = { path = "../sysemble-api" }
+sysemble-audit = { path = "../sysemble-audit" }
 sysemble-env = { path = "../sysemble-env" }
 sysemble-verify = { path = "../sysemble-verify" }
 serde = { version = "1", features = ["derive"] }

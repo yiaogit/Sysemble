@@ -11,21 +11,24 @@
 //! which is what the other one comes to.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    About, AccessChannel, ApiError, AssertKind, CheckDefinition, CheckResult, CheckRunStarted,
-    CheckStep, DisplayMode, ErrorCode, EvidenceEnvironment, EvidenceInputs, EvidenceManifest,
-    EvidenceOrigin, InputFile, InputSink, MachineDevices, MachineDisplay, MachineHelper,
-    MachineRecord, Outcome, Protection, Reason, Sealed, StepKind, TargetBackend, TargetCopyResult,
-    TargetDefinition, TargetExecResult, TargetState, TargetStatusResult, TargetUiResult,
-    TargetWaitResult, TextSource, EXEC_OUTPUT_MAX_BYTES,
+    About, AccessChannel, ApiError, AssertKind, AuditStep, CheckDefinition, CheckResult,
+    CheckRunStarted, CheckStep, DisplayMode, ErrorCode, EvidenceEnvironment, EvidenceInputs,
+    EvidenceManifest, EvidenceOrigin, InputFile, InputSink, MachineDevices, MachineDisplay,
+    MachineHelper, MachineRecord, Outcome, Protection, Reason, Sealed, StepKind, TargetBackend,
+    TargetCopyResult, TargetDefinition, TargetExecResult, TargetState, TargetStatusResult,
+    TargetUiResult, TargetWaitResult, TextSource, Verdict, VerdictSide, EXEC_OUTPUT_MAX_BYTES,
 };
 use sysemble_env::ResolvedImage;
 
+use super::audit_looks::{DiskFile, Looks};
+use super::peers::kept_for_reader;
 use super::verdict_inventory::KeptAt;
 use super::verdicts::{
     hex, host_system, not_an_input, peer_helper_version, wanted, Definitions, DefinitionsEntry,
@@ -33,6 +36,7 @@ use super::verdicts::{
 };
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
+use crate::audit::Look;
 use crate::check::bench::{not_here, Asked, Bench, Lone, Refusal, Stopped};
 use crate::check::{exit_code_of, RigExecutor, WallClock};
 use crate::evidence::Staging;
@@ -124,13 +128,13 @@ pub(super) fn entry_refusal(
                     .is_none()
                     .then_some("a `wait` for text on the serial console or the screen"),
                 CheckStep::Input(_) => Some("`input`"),
-                CheckStep::Sbom(_) => None,
+                CheckStep::Sbom(_) | CheckStep::Audit(_) => None,
             }?;
             Some(refusal(
                 &format!(
                     "steps[{index}]: {what} is not there for a `backend: workspace` target"
                 ),
-                "it has `boot`, `wait` for a stage, `copy` into the machine, `assert exec`, `assert file_sha256`, `sbom` and `fault power_cut` with `after_s`; write what the others would do as a command",
+                "it has `boot`, `wait` for a stage, `copy` into the machine, `assert exec`, `assert file_sha256`, `sbom`, `audit` and `fault power_cut` with `after_s`; write what the others would do as a command",
                 Some(index + 1),
             ))
         })
@@ -293,7 +297,8 @@ impl Supervisor {
     }
 
     /// What can be told before there is a job, then the job: `work` holds
-    /// the one place for a verdict while it runs.
+    /// the one place for a verdict while it runs. A plan that was given has
+    /// no shared directory, and whoever gave it has looked at its inputs.
     pub(super) fn start_state_job(
         self: &Arc<Self>,
         kind: &str,
@@ -303,6 +308,8 @@ impl Supervisor {
             + Send
             + 'static,
     ) -> Result<CheckRunStarted, ApiError> {
+        let looks =
+            self.looks_ahead(&plan.definition, &BTreeMap::new(), &plan.shared_root, true)?;
         let room = self.peer_verdict_room(plan.target.memory_mb(), false)?;
         let place = self.verdict.take(()).map_err(|occupied| match occupied.0 {
             Some(job) => ApiError::new(
@@ -325,6 +332,7 @@ impl Supervisor {
             .jobs
             .spawn_host_judged(kind, Some(workspace), session, move |job| {
                 let _held = held;
+                let _reader = looks.inspect(|looks| kept_for_reader(&looks.room, &job.job));
                 let _room = room.of_job(&job.job, &supervisor);
                 match work(&supervisor, &plan, &job) {
                     Err(error) if error.code == ErrorCode::SysembleCancelled && job.cancelled() => {
@@ -440,6 +448,112 @@ impl Supervisor {
         self.judge_disk(plan, &judged, one, job)
     }
 
+    /// The verdict of an earlier comparison on the state that `checkpoint`
+    /// holds, where one would come out the same: the disk, the check with
+    /// every file it uses and the machine that judges are what they were.
+    /// `None` when there is none, or when any of it cannot be told.
+    pub(super) fn judged_before(
+        &self,
+        plan: &StatePlan,
+        checkpoint: &str,
+        inputs: &[InputFile],
+        job: &HostJobContext,
+    ) -> Option<VerdictSide> {
+        // What a look at the disk says is also up to the reader's image, with
+        // the rules in it, and to the declaration: neither is compared below.
+        if plan.definition.audits().next().is_some() {
+            return None;
+        }
+        let record = self.record(&plan.workspace)?;
+        let disk = self.checkpoint_disk_path(&plan.workspace, checkpoint)?;
+        let image = self.resolve_image(Some(&record.image.reference)).ok()?;
+        let helper = std::fs::read(&self.config.helper_program).ok()?;
+        let machine =
+            self.state_machine_record(plan, &image.reference, &hex(Sha256::digest(&helper)));
+        let target_sha256 = hex(Sha256::digest(&plan.target_text));
+        let runs = self.runs_of(&plan.workspace).ok()?;
+        // Of comparisons only: a probe judges the same check with a defect
+        // in the machine, and its evidence looks much the same.
+        let before = runs
+            .runs
+            .iter()
+            .rev()
+            .filter(|run| run.kind == super::compare::COMPARE)
+            .filter(|run| run.check_sha256 == plan.check_sha256)
+            .filter_map(|run| Some((run, run.compare.as_ref()?)))
+            .flat_map(|(run, pair)| [(run, pair.base.as_ref()), (run, pair.head.as_ref())])
+            .filter_map(|(run, side)| Some((run, side?)))
+            .filter(|(_, side)| side.judged_at.is_none() && side.result != Verdict::Inconclusive);
+        let mut digest = None;
+        for (run, side) in before {
+            let Some(manifest) = self.evidence().manifest_of(&side.evidence) else {
+                continue;
+            };
+            let Some(mut judge) = manifest.machine.clone() else {
+                continue;
+            };
+            let judged_disk = judge.checkpoint_sha256.take();
+            let alike = manifest.job == run.job
+                && manifest.verdict == side.result
+                && judge == machine
+                && manifest.inputs.check_sha256 == plan.check_sha256
+                && manifest.inputs.target_sha256 == target_sha256
+                && manifest.inputs.files == inputs
+                && manifest.inputs.runtime_version == env!("CARGO_PKG_VERSION")
+                && manifest.inputs.base_image_sha256.as_ref() == Some(&record.image.disk_sha256)
+                && manifest.runs.len() == plan.repeat as usize;
+            if !alike || judged_disk.is_none() {
+                continue;
+            }
+            // Read through once at most, and only when the rest is alike.
+            let now = match &digest {
+                Some(now) => now,
+                None => {
+                    let (now, _) = self
+                        .carried
+                        .digests
+                        .of(&disk, &|| !job.cancelled())
+                        .ok()??;
+                    digest.insert(now)
+                }
+            };
+            if judged_disk.as_ref() != Some(now) || !self.same_programs_since(&run.at) {
+                continue;
+            }
+            // It still is what was registered.
+            let intact = self
+                .oplog()
+                .and_then(|oplog| self.evidence().verify(oplog, Some(&side.evidence)))
+                .is_ok_and(|verified| verified.checked == [side.evidence.clone()]);
+            if intact {
+                return Some(VerdictSide {
+                    checkpoint: Some(checkpoint.to_string()),
+                    evidence: side.evidence.clone(),
+                    result: side.result,
+                    judged_at: Some(manifest.created_at),
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether the host's programs that make a machine are those of `at`.
+    /// The evidence does not name them; on macOS there are none.
+    fn same_programs_since(&self, at: &str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Some(at) = crate::oplog::parse_timestamp(at) else {
+            return false;
+        };
+        crate::doctor::host_programs(&self.config.helper_program).is_some_and(|programs| {
+            programs.iter().all(|program| {
+                // By when the file was put there: its own time is the
+                // packager's.
+                std::fs::metadata(program)
+                    .is_ok_and(|found| found.ctime() * 1000 + found.ctime_nsec() / 1_000_000 < at)
+            })
+        })
+    }
+
     /// One sealed verdict on a copy of `judged`, with its evidence.
     pub(super) fn judge_disk(
         self: &Arc<Self>,
@@ -455,6 +569,7 @@ impl Supervisor {
         if job.cancelled() {
             return Err(cancelled());
         }
+        let looks = self.looks_on(one.definition, one.inputs, job)?;
         let helper_sha256 = std::fs::read(&self.config.helper_program)
             .map(|bytes| hex(Sha256::digest(&bytes)))
             .unwrap_or_else(|_| "unknown".to_string());
@@ -493,6 +608,8 @@ impl Supervisor {
                 staging: &staging,
                 repeated: repeat > 1,
                 inputs: one.inputs,
+                looks: looks.as_ref(),
+                disk: &judged.disk,
                 wanted: &wanted,
                 state: RefCell::default(),
             };
@@ -744,6 +861,10 @@ struct StateBench<'a> {
     repeated: bool,
     /// What was taken for `copy`, by the path the check names.
     inputs: &'a [InputFile],
+    /// For a check that wants the disk itself looked at: this one, which no
+    /// machine has written to.
+    looks: Option<&'a Looks<'a>>,
+    disk: &'a std::path::Path,
     wanted: &'a dyn Fn() -> bool,
     state: RefCell<BenchState>,
 }
@@ -1189,6 +1310,24 @@ impl Bench for StateBench<'_> {
         }
         .keep(document, raw)
         .map(Some)
+    }
+
+    fn look_at_disk(&self, step: &AuditStep, wanted: &dyn Fn() -> bool) -> Result<Look, ApiError> {
+        match self.looks {
+            Some(looks) => looks.for_step(step, &DiskFile::open(self.disk)?, wanted),
+            None => Err(not_here("have a disk looked at")),
+        }
+    }
+
+    fn keep_look(&self, look: &Look, report: Option<&[u8]>) -> std::io::Result<Option<String>> {
+        let state = self.state.borrow();
+        KeptAt {
+            staging: self.staging,
+            run: self.repeated.then_some(state.run),
+            index: state.index,
+            target: None,
+        }
+        .keep_look(look, report)
     }
 }
 

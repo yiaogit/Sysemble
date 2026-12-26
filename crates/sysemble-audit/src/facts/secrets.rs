@@ -1,0 +1,752 @@
+//! What every copy of an image would share and must not: private keys, what a
+//! machine is known by, and what somebody typed.
+
+use super::search::Word;
+use crate::text::from_base64;
+use crate::tree::{split, within, Meta};
+
+fn position(bytes: &[u8], what: &[u8]) -> Option<usize> {
+    bytes.windows(what.len()).position(|window| window == what)
+}
+
+/// The kind of private key in a file, or in a part of one; `first` says that
+/// it is the part it begins with. A text that only speaks of keys has the
+/// heading too, but no key below it.
+pub(crate) fn private_key(path: &[u8], bytes: &[u8], first: bool) -> Option<&'static str> {
+    if let Some(kind) = pem(bytes) {
+        return Some(kind);
+    }
+    if pem_in_base64(bytes) {
+        return Some("a private key (written in base64)");
+    }
+    const AGE: Word = Word::new(b"AGE-SECRET-KEY-1");
+    let mut from = 0;
+    while let Some(at) = AGE.find(bytes, from) {
+        from = at + 16;
+        let letters = bytes[from..].iter();
+        if letters.take_while(|b| b.is_ascii_alphanumeric()).count() >= 40 {
+            return Some("a private key (age)");
+        }
+    }
+    let (directory, name) = split(path);
+    let ends = |end: &[u8]| name.ends_with(end);
+    // Each program that sets WireGuard up has a name of its own for it.
+    let connections = directory.ends_with(b"/system-connections");
+    let named: &[&[u8]] = if ends(b".conf") || ends(b".netdev") {
+        &[b"PrivateKey"]
+    } else if ends(b".nmconnection") || connections {
+        &[b"private-key"]
+    } else if (ends(b".yaml") || ends(b".yml")) && position(bytes, b"wireguard").is_some() {
+        &[b"key", b"private"]
+    } else if path == b"/etc/config/network" {
+        // OpenWrt's.
+        &[b"private_key"]
+    } else {
+        &[]
+    };
+    // By itself such a line looks like a public one: `wg genkey > privatekey`.
+    let is_called_one = position(name, b"priv").is_some() || ends(b".key");
+    let is_alone = first && directory == b"/etc/wireguard" && is_called_one;
+    if !named.is_empty() && wireguard(bytes, named) || is_alone && is_one_of_wireguard(bytes) {
+        return Some("a private key (WireGuard)");
+    }
+    let json = ends(b".json") || ends(b".jwk") || ends(b".jwks");
+    if json && jwk(bytes) {
+        return Some("a private key (JWK)");
+    }
+    // The mark of a wrapped private key among the parts of a PKCS #12 file.
+    const WRAPPED: Word = Word::new(&[
+        0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c, 0x0a, 0x01, 0x02,
+    ]);
+    let is_one = ends(b".p12") || ends(b".pfx") || first && begins_like_pkcs12(bytes);
+    if is_one && WRAPPED.is_in(bytes) {
+        return Some("a private key (PKCS #12)");
+    }
+    if !first {
+        return None;
+    }
+    if let Some(kind) = in_a_store_of_java(bytes) {
+        return Some(kind);
+    }
+    if bytes.starts_with(b"PuTTY-User-Key-File-") {
+        return Some("a private SSH key (PuTTY)");
+    }
+    if bytes.starts_with(b"== ed25519v1-secret: type0 ==") && bytes.len() > 64 {
+        return Some("a private key (Tor)");
+    }
+    if name.starts_with(b"dropbear_") && ends(b"_host_key") && bytes.len() > 32 {
+        return Some("the private key of an SSH server (Dropbear)");
+    }
+    if directory.ends_with(b"/private-keys-v1.d") && ends(b".key") {
+        let has = |word: &[u8]| position(bytes, word).is_some();
+        // The key itself is on a card, and here is only which one.
+        if has(b"shadowed-private-key") {
+            return None;
+        }
+        return Some(match has(b"protected-private-key") {
+            true => "a private key behind a password (GnuPG)",
+            false => "a private key (GnuPG)",
+        });
+    }
+    if ends(b".keytab") && bytes.starts_with(&[5, 2]) && bytes.len() > 16 {
+        return Some("the key of a Kerberos service");
+    }
+    let der = [&b".key"[..], b".der", b".priv", b".pk8"];
+    let found = der.iter().any(|end| ends(end)) && der_key(bytes);
+    found.then_some("a private key (DER)")
+}
+
+/// A sequence that begins with the version 3 and another sequence. Java makes
+/// its stores so today, and calls them `.keystore`, `.jks` or anything.
+fn begins_like_pkcs12(bytes: &[u8]) -> bool {
+    let inside = match bytes {
+        [0x30, 0x83, _, _, _, inside @ ..] | [0x30, 0x82, _, _, inside @ ..] => inside,
+        [0x30, 0x81, _, inside @ ..] | [0x30, 0x80, inside @ ..] => inside,
+        _ => return false,
+    };
+    inside.starts_with(&[0x02, 0x01, 0x03, 0x30])
+}
+
+/// The older stores of Java, JKS and JCEKS: a mark, a version, how many entries
+/// there are, and for each what it is, its name and when it was made. Those that
+/// only say whom the system trusts have nothing but certificates in them.
+fn in_a_store_of_java(bytes: &[u8]) -> Option<&'static str> {
+    let part = |at: usize, length: usize| bytes.get(at..at.checked_add(length)?);
+    let long = |at: usize| Some(u32::from_be_bytes(part(at, 4)?.try_into().ok()?));
+    // A text or a certificate says first how long it is.
+    let behind_text = |at: usize| {
+        let length = u16::from_be_bytes(part(at, 2)?.try_into().ok()?);
+        Some(at + 2 + usize::from(length))
+    };
+    let behind = |at: usize| (at + 4).checked_add(long(at)? as usize);
+    if !matches!(long(0)?, 0xfeed_feed | 0xcece_cece) || !matches!(long(4)?, 1 | 2) {
+        return None;
+    }
+    let mut at = 12;
+    for _ in 0..long(8)? {
+        match long(at)? {
+            1 => return Some("a private key (in a store of Java)"),
+            3 => return Some("a secret key (in a store of Java)"),
+            2 => {}
+            _ => return None,
+        }
+        at = behind_text(at + 4)? + 8;
+        if long(4)? == 2 {
+            at = behind_text(at)?;
+        }
+        at = behind(at)?;
+    }
+    None
+}
+
+/// `-----BEGIN … PRIVATE KEY-----` with a key below it.
+fn pem(bytes: &[u8]) -> Option<&'static str> {
+    const BEGIN: Word = Word::new(b"-----BEGIN ");
+    let mut from = 0;
+    while let Some(at) = BEGIN.find(bytes, from) {
+        let start = at + 11;
+        from = start;
+        let rest = &bytes[start..];
+        let line = &rest[..rest.len().min(48)];
+        let Some(end) = position(line, b"-----") else {
+            continue;
+        };
+        let kind = &line[..end];
+        if !kind.ends_with(b"PRIVATE KEY") && !kind.ends_with(b"PRIVATE KEY BLOCK") {
+            continue;
+        }
+        let below = &rest[end + 5..];
+        let Some(letters) = key_follows(below) else {
+            continue;
+        };
+        if !is_one(kind, below, letters) {
+            continue;
+        }
+        return Some(match kind {
+            b"OPENSSH PRIVATE KEY" if is_locked_by_ssh(below) => {
+                "a private SSH key behind a password"
+            }
+            b"OPENSSH PRIVATE KEY" => "a private SSH key",
+            b"PGP PRIVATE KEY BLOCK" => "a private key (OpenPGP)",
+            b"ENCRYPTED PRIVATE KEY" => "a private key behind a password",
+            _ if is_locked_by_openssl(below) => "a private key behind a password",
+            _ => "a private key",
+        });
+    }
+    None
+}
+
+/// Whether the letters below the heading begin as a key of this kind does. A
+/// page that shows what somebody gets back has the heading as well, and other
+/// letters below it: a certificate, or a key with a word written over it.
+fn is_one(kind: &[u8], below: &[u8], letters: &[u8]) -> bool {
+    let bytes = from_base64(letters);
+    match kind {
+        b"OPENSSH PRIVATE KEY" => bytes.starts_with(b"openssh-key-v1\0"),
+        b"ENCRYPTED PRIVATE KEY" => inside_of(&bytes).is_some_and(|inside| inside[..1] == [0x30]),
+        b"PRIVATE KEY" | b"RSA PRIVATE KEY" | b"EC PRIVATE KEY" | b"DSA PRIVATE KEY" => {
+            is_locked_by_openssl(below) || der_key(&bytes)
+        }
+        // Nobody can say how one of these begins.
+        _ => true,
+    }
+}
+
+/// Whether an SSH key is kept with a cipher: behind its mark, `openssh-key-v1`,
+/// stands how that is called, and `none` for a key that is open to read.
+fn is_locked_by_ssh(below: &[u8]) -> bool {
+    // Both with 64 letters, as far as no letter hangs on what comes next.
+    const MARK: &[u8] = b"b3BlbnNzaC1rZXktdjEAAAAA";
+    const NONE: &[u8] = b"BG5vbm";
+    let behind = behind_a_line_end(below).strip_prefix(MARK);
+    behind.is_some_and(|behind| !behind.starts_with(NONE))
+}
+
+/// The older form says so in a line above the key.
+fn is_locked_by_openssl(below: &[u8]) -> bool {
+    let head = &below[..below.len().min(64)];
+    position(head, b"Proc-Type: 4,ENCRYPTED").is_some()
+}
+
+/// How many letters of a key stand at the beginning.
+fn letters_at(rest: &[u8]) -> usize {
+    let is_one = |b: &&u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
+    rest.iter().take_while(is_one).count()
+}
+
+/// What stands behind the end of a line and before the next one, also written as
+/// `\n`, in JSON and in source code, with quotes.
+fn behind_a_line_end(mut rest: &[u8]) -> &[u8] {
+    loop {
+        let before = rest.len();
+        rest = rest.trim_ascii_start();
+        for between in [&b"\\n"[..], b"\\r", b"\"", b"'", b"\\", b"+"] {
+            rest = rest.strip_prefix(between).unwrap_or(rest);
+        }
+        if rest.len() == before {
+            return rest;
+        }
+    }
+}
+
+/// The first line of the letters of a key, where these come next, after line
+/// ends and lines such as `Proc-Type: 4,ENCRYPTED`. Nobody writes more of
+/// these, or longer ones. A text that shows how a key looks has a line of it,
+/// and then three dots.
+fn key_follows(mut rest: &[u8]) -> Option<&[u8]> {
+    const LINES: usize = 64;
+    const LONG: usize = 1024;
+    const AND_SO_ON: [&[u8]; 2] = [b"...", "\u{2026}".as_bytes()];
+    for _ in 0..LINES {
+        rest = behind_a_line_end(rest);
+        let letters = letters_at(rest);
+        if letters >= 32 {
+            let first = &rest[..letters];
+            for _ in 0..4 * LINES {
+                match letters_at(rest) {
+                    0 => break,
+                    letters => rest = behind_a_line_end(&rest[letters..]),
+                }
+            }
+            let goes_on = AND_SO_ON.iter().any(|dots| rest.starts_with(dots));
+            return (!goes_on).then_some(first);
+        }
+        let line = &rest[..rest.len().min(LONG)];
+        let end = line.iter().position(|b| *b == b'\n');
+        // In JSON a line ends with the two letters.
+        let written = position(line, b"\\n");
+        let end = match (end, written) {
+            (Some(end), Some(written)) => end.min(written),
+            (end, written) => end.or(written).unwrap_or(line.len()),
+        };
+        if !line[..end].contains(&b':') {
+            return None;
+        }
+        rest = &rest[end..];
+    }
+    None
+}
+
+/// A key that is written with 64 letters as a whole, with its heading, the way
+/// settings keep files: `client-key-data: LS0tLS1CRUdJTi…`. A certificate can
+/// come before it.
+fn pem_in_base64(bytes: &[u8]) -> bool {
+    // `-----BEGIN `, as far as no letter hangs on what comes next.
+    const BEGIN: Word = Word::new(b"LS0tLS1CRUdJTi");
+    /// Nobody keeps more in one.
+    const LONG: usize = 64 * 1024;
+    let mut from = 0;
+    while let Some(at) = BEGIN.find(bytes, from) {
+        let mut rest = &bytes[at..bytes.len().min(at + LONG)];
+        let mut letters = Vec::new();
+        while let Some((letter, more)) = rest.split_first() {
+            rest = match letter {
+                // A line end written as two letters.
+                b'\\' if matches!(more.first(), Some(b'n' | b'r')) => &more[1..],
+                b'+' | b'/' => more,
+                _ if letter.is_ascii_alphanumeric() || letter.is_ascii_whitespace() => more,
+                _ => break,
+            };
+            letters.push(*letter);
+        }
+        if pem(&from_base64(&letters)).is_some() {
+            return true;
+        }
+        from = at + letters.len().max(BEGIN.len());
+    }
+    false
+}
+
+/// `PrivateKey = <44 letters>`, or by another of these names, and in quotes.
+fn wireguard(bytes: &[u8], named: &[&[u8]]) -> bool {
+    const LENGTH: usize = 44;
+    let is_letter = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/');
+    let of_a_name = |b: &u8| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_');
+    bytes.split(|b| *b == b'\n').any(|line| {
+        let ends = |b: &u8| !b.is_ascii_whitespace() && !b"\"'},".contains(b);
+        let line = &line[..line.iter().rposition(ends).map_or(0, |last| last + 1)];
+        let Some((before, key)) = line.len().checked_sub(LENGTH).map(|at| line.split_at(at)) else {
+            return false;
+        };
+        let end = before
+            .iter()
+            .rposition(of_a_name)
+            .map_or(0, |last| last + 1);
+        let name = &before[..end];
+        let begin = name
+            .iter()
+            .rposition(|b| !of_a_name(b))
+            .map_or(0, |at| at + 1);
+        end < before.len()
+            && key.ends_with(b"=")
+            && key[..LENGTH - 1].iter().all(is_letter)
+            && named
+                .iter()
+                .any(|one| name[begin..].eq_ignore_ascii_case(one))
+    })
+}
+
+/// A whole file with nothing but 32 bytes in it, written with 64 letters.
+fn is_one_of_wireguard(bytes: &[u8]) -> bool {
+    let line = bytes.trim_ascii();
+    let is_letter = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/');
+    line.len() == 44 && line.ends_with(b"=") && line[..43].iter().all(is_letter)
+}
+
+/// A key as JSON has it: what kind it is, and the number that only its owner
+/// knows. Without that one it is a public key.
+fn jwk(bytes: &[u8]) -> bool {
+    const KIND: Word = Word::new(b"\"kty\"");
+    const NUMBER: Word = Word::new(b"\"d\"");
+    let mut from = 0;
+    while let Some(at) = NUMBER.find(bytes, from) {
+        from = at + NUMBER.len();
+        let rest = bytes[from..].trim_ascii_start();
+        let rest = rest
+            .strip_prefix(b":")
+            .unwrap_or_default()
+            .trim_ascii_start();
+        let letters = rest.strip_prefix(b"\"").unwrap_or_default().iter();
+        let letters = letters.take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if letters.count() >= 40 && KIND.is_in(bytes) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What is in a sequence, the first of all things in the binary form of a key.
+fn inside_of(bytes: &[u8]) -> Option<&[u8]> {
+    let inside = match bytes {
+        [0x30, 0x82, _, _, inside @ ..] | [0x30, 0x81, _, inside @ ..] => inside,
+        [0x30, length, inside @ ..] if *length < 0x80 => inside,
+        _ => return None,
+    };
+    (!inside.is_empty()).then_some(inside)
+}
+
+/// A sequence that begins with a version, as private keys do and certificates
+/// and public keys do not.
+fn der_key(bytes: &[u8]) -> bool {
+    // Version 0, then the kind of key or its first number; version 1 for one
+    // over a curve, and for one that has its public half with it.
+    matches!(
+        inside_of(bytes),
+        Some([0x02, 0x01, 0x00, 0x30 | 0x02, ..] | [0x02, 0x01, 0x01, 0x04 | 0x30 | 0x02, ..])
+    )
+}
+
+/// Where it is, what it means for a copy, and whether what is in the file is one.
+type Identity = (&'static str, &'static str, fn(&[u8]) -> bool);
+
+/// What a machine is known by, or draws its secrets from. An image has an empty
+/// file there, or one that says how to make it at the first start.
+pub(crate) const IDENTITIES: &[Identity] = &[
+    ("/etc/machine-id", NUMBER, is_machine_number),
+    ("/var/lib/dbus/machine-id", NUMBER, is_machine_number),
+    ("/etc/hostid", NUMBER, is_there),
+    ("/var/lib/systemd/random-seed", SEED, is_there),
+    ("/var/lib/urandom/random-seed", SEED, is_there),
+    ("/var/lib/seedrng/seed.credit", SEED, is_there),
+    ("/var/lib/seedrng/seed.no-credit", SEED, is_there),
+    ("/etc/urandom.seed", SEED, is_there),
+    (
+        "/var/lib/systemd/credential.secret",
+        "The key this machine locks its secrets with: every copy of the image would have the same one.",
+        is_there,
+    ),
+    (
+        "/var/lib/NetworkManager/secret_key",
+        "The key this machine makes its network addresses from: every copy of the image would have the same one.",
+        is_there,
+    ),
+    ("/etc/nvme/hostid", TO_STORAGE, is_machine_number),
+    ("/etc/nvme/hostnqn", TO_STORAGE, |says| {
+        let at = position(says, b"uuid:");
+        at.is_some_and(|at| is_machine_number(&says[at + 5..]))
+    }),
+    ("/etc/iscsi/initiatorname.iscsi", TO_STORAGE, |says| {
+        let value = |line: &[u8]| {
+            let value = line.trim_ascii_start().strip_prefix(b"InitiatorName=");
+            value.is_some_and(|value| !value.trim_ascii().is_empty())
+        };
+        says.split(|b| *b == b'\n').any(value)
+    }),
+    ("/var/lib/dhcpcd/duid", TO_THE_NETWORK, is_there),
+    ("/etc/dhcpcd.duid", TO_THE_NETWORK, is_there),
+    (
+        "/etc/udev/rules.d/70-persistent-net.rules",
+        "The network card of one machine by its address: on every copy of the image the card is \
+         another one, and does not get the name that the settings of the network go by.",
+        names_a_card,
+    ),
+];
+
+const NUMBER: &str =
+    "The number this machine is known by: every copy of the image would have the same one.";
+const SEED: &str = "The stored start of its random numbers: every copy of the image would begin \
+                    with the same one.";
+const TO_STORAGE: &str = "The name by which this machine asks for disks over the network: every \
+                          copy of the image would ask for the same ones.";
+const TO_THE_NETWORK: &str = "The number by which this machine asks for its addresses: every copy \
+                              of the image would ask for the same ones.";
+
+fn is_there(says: &[u8]) -> bool {
+    !says.is_empty()
+}
+
+/// `ATTR{address}=="52:54:00:12:34:56"`
+fn names_a_card(says: &[u8]) -> bool {
+    const BY_ADDRESS: &[u8] = b"ATTR{address}==\"";
+    let is_address = |text: &[u8]| {
+        let mut parts = text.split(|b| *b == b':');
+        let is_byte = |part: &[u8]| part.len() == 2 && part.iter().all(u8::is_ascii_hexdigit);
+        parts.by_ref().take(6).filter(|part| is_byte(part)).count() == 6 && parts.next().is_none()
+    };
+    let lines = says.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
+    let mut lines = lines.filter(|line| !line.starts_with(b"#"));
+    lines.any(|line| {
+        let value = position(line, BY_ADDRESS).map(|at| &line[at + BY_ADDRESS.len()..]);
+        value
+            .and_then(|value| value.get(..17))
+            .is_some_and(is_address)
+    })
+}
+
+/// A machine number that stands for one: an image has an empty file or
+/// `uninitialized` in it, and gets its number at the first start.
+pub(crate) fn is_machine_number(bytes: &[u8]) -> bool {
+    let text = bytes.trim_ascii();
+    text.len() >= 32 && text.iter().all(|b| b.is_ascii_hexdigit() || *b == b'-')
+}
+
+/// A file a program keeps what was typed in.
+pub(crate) fn is_history(path: &[u8], meta: &Meta) -> bool {
+    // By a name that says so with a dot in front, or without one in a directory
+    // that a home has for such things.
+    const DOTTED: &[&[u8]] = &[
+        b".lesshst",
+        b".viminfo",
+        b".histfile",
+        b".zhistory",
+        b".history",
+    ];
+    const PLACES: &[&[u8]] = &[
+        b"/.local/state/",
+        b"/.local/share/",
+        b"/.config/",
+        b"/.nano/",
+    ];
+    const KEPT: &[&[u8]] = &[
+        b"history",
+        b"history.db",
+        b"history.sqlite3",
+        b"history.txt",
+        b"lesshst",
+        b"main.shada",
+        b"viminfo",
+    ];
+    let (_, name) = split(path);
+    let ends = |ends: &[&[u8]]| ends.iter().any(|end| name.ends_with(end));
+    let dotted = name.starts_with(b".") && ends(&[b"_history", b"-history"]);
+    let in_a_home = || PLACES.iter().any(|place| position(path, place).is_some());
+    let kept = KEPT.contains(&name) || ends(&[b"_history", b"_history.txt"]);
+    meta.is_file()
+        && meta.size > 0
+        && (DOTTED.contains(&name) || name == b"fish_history" || dotted || kept && in_a_home())
+}
+
+/// Whether what a file begins with says that it is compressed: nobody finds a
+/// key in it by reading. In a program it stands as it is.
+pub(crate) fn is_packed(head: &[u8]) -> bool {
+    [
+        &[0x1f, 0x8b][..],
+        b"\xfd7zXZ\0",
+        &[0x28, 0xb5, 0x2f, 0xfd],
+        b"BZh",
+        &[0x04, 0x22, 0x4d, 0x18],
+        b"\x89PNG",
+        &[0xff, 0xd8, 0xff],
+    ]
+    .iter()
+    .any(|start| head.starts_with(start))
+}
+
+/// Whether something is packed together in a file, and what is in it can be
+/// compressed: a zip or a jar, a squashfs, an initial memory disk, which often
+/// begins with something for the processor that is not.
+pub(crate) fn is_an_archive(head: &[u8]) -> bool {
+    let starts = [
+        &b"PK\x03\x04"[..],
+        b"hsqs",
+        b"7z\xbc\xaf\x27\x1c",
+        b"070701",
+        b"070702",
+    ];
+    starts.iter().any(|start| head.starts_with(start))
+}
+
+/// Whether a file is there to be read by people, with examples among it.
+pub(crate) fn is_documentation(path: &[u8]) -> bool {
+    [
+        "/usr/share/doc",
+        "/usr/share/man",
+        "/usr/share/info",
+        "/usr/share/help",
+        "/usr/share/gtk-doc",
+        "/usr/share/examples",
+        "/usr/local/share/doc",
+        "/usr/local/share/man",
+    ]
+    .iter()
+    .any(|place| within(path, place.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Written in two parts, so that nothing takes this file for a key.
+    fn pem(kind: &str, below: &str) -> Vec<u8> {
+        format!(
+            "-----BEGIN {kind}{} KEY-----\n{below}\n-----END\n",
+            " PRIVATE"
+        )
+        .replace("BEGIN  ", "BEGIN ")
+        .into_bytes()
+    }
+
+    fn known(path: &[u8], bytes: &[u8]) -> Option<&'static str> {
+        private_key(path, bytes, true)
+    }
+
+    #[test]
+    fn a_key_is_known_by_what_is_below_the_heading() {
+        let key = "MC4CAQAwBQYDK2VwBCIEIExampleExampleExampleExample";
+        let of_ssh = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB";
+        for (kind, below, says) in [
+            ("", key.to_string(), "a private key"),
+            ("OPENSSH", of_ssh.to_string(), "a private SSH key"),
+            (
+                "RSA",
+                format!("Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123\n\n{key}"),
+                "a private key behind a password",
+            ),
+            // What `ssh-keygen` makes without a password, and with one.
+            (
+                "OPENSSH",
+                format!("b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ{key}"),
+                "a private SSH key",
+            ),
+            (
+                "OPENSSH",
+                format!("b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAG{key}"),
+                "a private SSH key behind a password",
+            ),
+        ] {
+            assert_eq!(known(b"/x", &pem(kind, &below)), Some(says), "{kind}");
+        }
+        let in_json = String::from_utf8(pem("", key))
+            .unwrap()
+            .replace('\n', "\\n");
+        assert!(known(b"/x.json", in_json.as_bytes()).is_some());
+        let mut behind = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".to_vec();
+        assert_eq!(known(b"/x.pem", &behind), None);
+        behind.extend(pem("", key));
+        assert!(known(b"/x.pem", &behind).is_some());
+        // In source code, line by line.
+        let quoted = "\\n\"\n  \"";
+        let in_c = String::from_utf8(pem("RSA", key))
+            .unwrap()
+            .replace('\n', quoted);
+        assert!(known(b"/x.c", in_c.as_bytes()).is_some(), "{in_c}");
+        let with_heads = format!("Proc-Type: 4,ENCRYPTED\\nDEK-Info: AES-128-CBC,01\\n\\n{key}");
+        assert!(known(b"/x.json", &pem("RSA", &with_heads)).is_some());
+        // One line of a key and three dots are none, nor behind a quote.
+        for dots in ["...", "    ...", "\u{2026}"] {
+            assert_eq!(
+                known(b"/x.yaml", &pem("RSA", &format!("{key}\n{dots}"))),
+                None
+            );
+        }
+        let two_lines = format!("{key}\n{key}\n...");
+        assert_eq!(known(b"/x", &pem("RSA", &two_lines)), None);
+        // Below the heading is a certificate, or a word is written over a key.
+        for (kind, below) in [
+            (
+                "RSA",
+                "MIICiTCCAfICCQD6m7oRw0uXOjANBgkqhkiG9w0BAQUFADCBiDELMAkGA1UE",
+            ),
+            (
+                "RSA",
+                "EXAMPLETCCAfICCQD6m7oRw0uXOjANBgkqhkiG9w0BAQUFADCBiDELMAkGA1U",
+            ),
+            (
+                "",
+                "EXAMPLEAAKCAQEAqKvL8xkZEXAMPLEzJt0zL8xkZqKvL8xkZEXAMPLEzJt0zA",
+            ),
+            ("OPENSSH", key),
+        ] {
+            assert_eq!(known(b"/x.rst", &pem(kind, below)), None, "{kind}: {below}");
+        }
+        // One that has its public half with it.
+        let both = "MFMCAQEwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlAAAA";
+        assert!(known(b"/x", &pem("", both)).is_some());
+        // A program that looks for keys is none.
+        assert_eq!(known(b"/x.py", &pem("", "\") in text:")), None);
+    }
+
+    #[test]
+    fn other_forms_are_known_by_their_names_and_marks() {
+        let wireguard = format!("[Interface]\nPrivateKey = {}=\n", "a".repeat(43));
+        assert!(known(b"/etc/wireguard/wg0.conf", wireguard.as_bytes()).is_some());
+        assert!(known(b"/etc/other", wireguard.as_bytes()).is_none());
+        let alone = format!("{}=\n", "a".repeat(43));
+        assert!(known(b"/etc/wireguard/privatekey", alone.as_bytes()).is_some());
+        assert!(known(b"/etc/wireguard/publickey", alone.as_bytes()).is_none());
+        let router = format!(
+            "config interface 'wg0'\n\toption private_key '{}='\n",
+            "a".repeat(43)
+        );
+        assert!(known(b"/etc/config/network", router.as_bytes()).is_some());
+        let key = [0x30, 0x82, 4, 0xbd, 2, 1, 0, 0x30, 0x0d, 6, 9];
+        let certificate = [0x30, 0x82, 4, 0xbd, 0x30, 0x82, 3, 0xa5, 0xa0, 3, 2];
+        assert!(known(b"/x/MOK.priv", &key).is_some());
+        assert!(known(b"/x/MOK.der", &certificate).is_none());
+        assert!(known(
+            b"/etc/krb5.keytab",
+            &[5, 2, 0, 0, 0, 0x4e, 0, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1]
+        )
+        .is_some());
+    }
+
+    /// The stores that Java's `keytool` makes, entry by entry.
+    #[test]
+    fn a_store_of_java_has_a_key_when_one_of_its_entries_is_one() {
+        const JKS: u32 = 0xfeed_feed;
+        const JCEKS: u32 = 0xcece_cece;
+        let text = |says: &str| [&(says.len() as u16).to_be_bytes()[..], says.as_bytes()].concat();
+        let blob =
+            |length: usize| [&(length as u32).to_be_bytes()[..], &vec![0x5a; length]].concat();
+        let store = |mark: u32, version: u32, kinds: &[u32]| {
+            let head = [mark, version, kinds.len() as u32].map(u32::to_be_bytes);
+            let mut all = head.concat();
+            for kind in kinds {
+                all.extend(kind.to_be_bytes());
+                all.extend(text("a name"));
+                all.extend(1_700_000_000_000_u64.to_be_bytes());
+                if *kind == 1 {
+                    all.extend(blob(300));
+                    all.extend(1_u32.to_be_bytes());
+                }
+                if version == 2 {
+                    all.extend(text("X.509"));
+                }
+                all.extend(blob(700));
+            }
+            all.extend([7; 20]);
+            all
+        };
+        for (mark, version, kinds, says) in [
+            (JKS, 2, &[1][..], true),
+            (JKS, 1, &[2, 2, 1], true),
+            (JCEKS, 2, &[2, 1], true),
+            // A key for a cipher.
+            (JCEKS, 2, &[2, 3], true),
+            (JKS, 2, &[2, 2, 2], false),
+            (JCEKS, 1, &[2], false),
+            (JKS, 2, &[], false),
+            (0xfeed_face, 2, &[1], false),
+        ] {
+            let bytes = store(mark, version, kinds);
+            assert_eq!(known(b"/x", &bytes).is_some(), says, "{mark:x} {kinds:?}");
+            // Cut off where a certificate is.
+            assert!(says || known(b"/x", &bytes[..bytes.len().min(400)]).is_none());
+        }
+        // The other form there is, under any name.
+        let wrapped = [
+            0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c, 0x0a, 0x01, 0x02,
+        ];
+        let begins = [0x30, 0x82, 4, 0x16, 2, 1, 3, 0x30, 0x82, 3, 0xc0];
+        let whole = [&begins[..], &wrapped].concat();
+        assert!(known(b"/opt/x/.keystore", &whole).is_some());
+        assert!(known(b"/opt/x/.keystore", &begins).is_none());
+        assert!(known(b"/usr/lib/libx.so", &wrapped).is_none());
+    }
+
+    #[test]
+    fn a_key_is_found_in_any_part_of_a_file() {
+        let key = "MC4CAQAwBQYDK2VwBCIEIExampleExampleExampleExample";
+        assert!(private_key(b"/x", &pem("", key), false).is_some());
+        let putty = b"PuTTY-User-Key-File-3: ssh-rsa";
+        assert!(private_key(b"/x", putty, true).is_some());
+        assert!(private_key(b"/x", putty, false).is_none());
+        let text = format!("AGE-SECRET-KEY-1 or AGE-SECRET-KEY-1{}", "Q".repeat(58));
+        assert!(private_key(b"/x", text.as_bytes(), false).is_some());
+        assert!(is_packed(&[0x1f, 0x8b, 8]) && is_packed(b"\xfd7zXZ\0\0"));
+        assert!(!is_packed(b"\x7fELF\x02") && !is_packed(b"text") && !is_packed(b""));
+        assert!(is_an_archive(b"PK\x03\x04") && !is_an_archive(b"PKG") && !is_an_archive(b""));
+    }
+
+    #[test]
+    fn a_key_of_gnupg_says_whether_it_has_a_password() {
+        let path = b"/root/.gnupg/private-keys-v1.d/AB.key";
+        for (says, is) in [
+            (&b"(11:private-key(3:rsa"[..], Some("a private key (GnuPG)")),
+            (
+                b"Key: (protected-private-key (rsa",
+                Some("a private key behind a password (GnuPG)"),
+            ),
+            (b"(20:shadowed-private-key(3:rsa", None),
+        ] {
+            assert_eq!(known(path, says), is);
+        }
+    }
+
+    #[test]
+    fn an_empty_machine_number_is_none() {
+        assert!(is_machine_number(b"0123456789abcdef0123456789abcdef\n"));
+        assert!(!is_machine_number(b""));
+        assert!(!is_machine_number(b"uninitialized\n"));
+    }
+}

@@ -2,6 +2,11 @@
 # Fake M1-K5 helper used by the runtime tests. It speaks the real control
 # channel format documented in engine/vm/macos/README.md.
 set -u
+# Which programs of the host it starts machines with: none, or as a test says.
+if [ "${1:-}" = probe ]; then
+    cat "${0%/*}/probe.json" 2>/dev/null || echo '{"supported": true}'
+    exit 0
+fi
 state_dir=""
 name=""
 image_dir=""

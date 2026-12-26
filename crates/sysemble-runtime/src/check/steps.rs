@@ -46,6 +46,8 @@ pub struct Done {
     pub probe: Option<StepProbe>,
     /// The inventory an `sbom` step took.
     pub sbom: Option<sysemble_api::SbomRecord>,
+    /// What an `audit` step found.
+    pub audit: Option<sysemble_api::AuditRecord>,
 }
 
 impl Done {
@@ -59,6 +61,7 @@ impl Done {
             fault: None,
             probe: None,
             sbom: None,
+            audit: None,
         }
     }
 
@@ -151,6 +154,7 @@ impl Hands<'_> {
             CheckStep::Fault(fault) => self.fault(fault),
             CheckStep::Assert(assert) => self.assert(assert),
             CheckStep::Sbom(sbom) => super::inventory_step::run(self, sbom),
+            CheckStep::Audit(audit) => super::audit_step::run(self, audit),
         }
     }
 

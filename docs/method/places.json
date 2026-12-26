@@ -1,0 +1,4316 @@
+{
+ "about": "每条规则说的那种错误，在真的系统上会在哪里。写的人只看过规则的那句话和八个系统的文件清单，没有看过任何代码（2026-12-26）。`at` 是后来照 `place` 整理出来的目录：`*` 和 `**` 写成一层叫 x 的目录。",
+ "rules": [
+  {
+   "rule": "accounts-as-declared",
+   "about": "凡是系统认人时会去查的账户文件（读者先想到 /etc/passwd 和 /etc/shadow，句子没说只有这两份）里的每一个账户，连同它的编号。",
+   "in": [
+    {
+     "place": "/etc/passwd",
+     "why": "每一行一个账户；也看写法：最后一行没有换行符、夹在空行或坏行后面、同名的第二行、外壳是 nologin 的",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html ; debian 的文件清单 ; fedora 的文件清单 ; alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/shadow",
+     "why": "口令行；也包括“只在 shadow 里有、passwd 里没有”的名字",
+     "source": "https://man7.org/linux/man-pages/man8/pwck.8.html ; https://man7.org/linux/man-pages/man5/shadow.5.html"
+    },
+    {
+     "place": "/usr/lib/passwd、/usr/lib/group",
+     "why": "系统账户，放在 /usr 而不在 /etc；NSS 模块 altfiles 会读",
+     "source": "https://packages.fedoraproject.org/pkgs/nss-altfiles/nss-altfiles"
+    },
+    {
+     "place": "/usr/etc/passwd、/usr/etc/group、/usr/etc/shadow、/usr/etc/gshadow",
+     "why": "ostree 系统里 /etc 的出厂版，开机时并进 /etc",
+     "source": "https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    },
+    {
+     "place": "/usr/share/baselayout/passwd、shadow、group、gshadow",
+     "why": "只读 /usr 分区里的账户文件，系统靠它们认系统账户",
+     "source": "flatcar 的文件清单"
+    },
+    {
+     "place": "/usr/share/flatcar/etc/passwd、shadow（/etc 的下层）",
+     "why": "/etc 是叠加挂载，盘上的下层就是真的账户文件",
+     "source": "flatcar 的文件清单 ; https://flatcar.org/blog/2024/04/os-innovation-with-systemd-sysext"
+    },
+    {
+     "place": "/overlay/upper/etc/passwd、/overlay/upper/etc/shadow（另一个分区 rootfs_data）",
+     "why": "squashfs 上面那一层；开机后它盖住 /rom 里的",
+     "source": "openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/userdb/*.user、*.user-privileged、*.group；/usr/lib/userdb/*",
+     "why": "JSON 写的账户，systemd 直接拿来用",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html ; fedora 的文件清单"
+    },
+    {
+     "place": "/var/lib/extrausers/passwd、shadow、group、gshadow",
+     "why": "第二套账户文件，在 /var 里",
+     "source": "ubuntu 的文件清单 ; 路径凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/tcb/<用户>/shadow",
+     "why": "每个用户一份 shadow，在各自的目录里",
+     "source": "https://man.linuxreviews.org/man5/tcb.5.html"
+    },
+    {
+     "place": "/etc/passwd 里的写法",
+     "why": "编号和说明书不同；编号相同名字不同；同一名字两行、编号各一个；编号前面带 0（0100）",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/passwd 里装软件时建的系统账户",
+     "why": "编号是当场分到的，每次构建都可能不一样",
+     "source": "https://www.debian.org/doc/debian-policy/ch-opersys.html ; debian 的文件清单 ; ubuntu 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "/etc/passwd-、/etc/shadow-、/etc/group-、/etc/gshadow-",
+     "why": "shadow 工具改动前留的备份，登录时没人去问它"
+    },
+    {
+     "place": "/usr/share/base-passwd/passwd.master、group.master",
+     "why": "Debian 的模板，系统不拿它认人"
+    },
+    {
+     "place": "/etc/mosquitto/passwd、.htpasswd、/var/lib/samba/private/passdb.tdb、数据库里的用户",
+     "why": "是那个软件自己的用户，不是系统账户"
+    },
+    {
+     "place": "/usr/share/doc/**、*.md5sums 里出现的 passwd",
+     "why": "文档和软件包登记"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/group、/etc/gshadow 里的组"
+    },
+    {
+     "place": "/usr/lib/sysusers.d/*.conf、/etc/sysusers.d/*.conf、/usr/local/lib/sysusers.d/*.conf、/run/sysusers.d/*.conf"
+    },
+    {
+     "place": "/boot/firmware/userconf.txt；/var/lib/cloud/seed/nocloud/user-data；标签是 CIDATA 的分区；/etc/cloud/cloud.cfg.d/*.cfg 里的 users:"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/etc/passwd、/var/lib/containers/storage/overlay/*/diff/etc/passwd、/var/lib/machines/*/etc/passwd、/srv/chroot/*/etc/passwd"
+    },
+    {
+     "place": "/usr/share/mkinitfs/passwd、initramfs 里的 /etc/passwd"
+    },
+    {
+     "place": "/etc/passwd 里以 + 或 - 开头的行"
+    },
+    {
+     "place": "/etc/subuid、/etc/subgid"
+    }
+   ]
+  },
+  {
+   "rule": "one-root-account",
+   "about": "账户文件里除了 root 以外、用户编号等于 0（不管这个 0 怎么写）的每一个账户。",
+   "in": [
+    {
+     "place": "/etc/passwd",
+     "why": "每一行一个账户；也看写法：最后一行没有换行符、夹在空行或坏行后面、同名的第二行、外壳是 nologin 的",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html ; debian 的文件清单 ; fedora 的文件清单 ; alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/shadow",
+     "why": "口令行；也包括“只在 shadow 里有、passwd 里没有”的名字",
+     "source": "https://man7.org/linux/man-pages/man8/pwck.8.html ; https://man7.org/linux/man-pages/man5/shadow.5.html"
+    },
+    {
+     "place": "/usr/lib/passwd、/usr/lib/group",
+     "why": "系统账户，放在 /usr 而不在 /etc；NSS 模块 altfiles 会读",
+     "source": "https://packages.fedoraproject.org/pkgs/nss-altfiles/nss-altfiles"
+    },
+    {
+     "place": "/usr/etc/passwd、/usr/etc/group、/usr/etc/shadow、/usr/etc/gshadow",
+     "why": "ostree 系统里 /etc 的出厂版，开机时并进 /etc",
+     "source": "https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    },
+    {
+     "place": "/usr/share/baselayout/passwd、shadow、group、gshadow",
+     "why": "只读 /usr 分区里的账户文件，系统靠它们认系统账户",
+     "source": "flatcar 的文件清单"
+    },
+    {
+     "place": "/usr/share/flatcar/etc/passwd、shadow（/etc 的下层）",
+     "why": "/etc 是叠加挂载，盘上的下层就是真的账户文件",
+     "source": "flatcar 的文件清单 ; https://flatcar.org/blog/2024/04/os-innovation-with-systemd-sysext"
+    },
+    {
+     "place": "/overlay/upper/etc/passwd、/overlay/upper/etc/shadow（另一个分区 rootfs_data）",
+     "why": "squashfs 上面那一层；开机后它盖住 /rom 里的",
+     "source": "openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/userdb/*.user、*.user-privileged、*.group；/usr/lib/userdb/*",
+     "why": "JSON 写的账户，systemd 直接拿来用",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html ; fedora 的文件清单"
+    },
+    {
+     "place": "/var/lib/extrausers/passwd、shadow、group、gshadow",
+     "why": "第二套账户文件，在 /var 里",
+     "source": "ubuntu 的文件清单 ; 路径凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/tcb/<用户>/shadow",
+     "why": "每个用户一份 shadow，在各自的目录里",
+     "source": "https://man.linuxreviews.org/man5/tcb.5.html"
+    },
+    {
+     "place": "/etc/passwd 里的写法",
+     "why": "0 写成 00、000；行在文件最后而且没有换行；夹在几百行中间；外壳是 /sbin/nologin 或 /bin/false（照样是 root，能 su、能跑定时任务）",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html ; toor 的例子凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/userdb/*.user 里的 \"uid\":0",
+     "why": "JSON 里的编号",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html"
+    }
+   ],
+   "out": [
+    {
+     "place": "主组是 0、用户编号不是 0 的行（sync:x:5:0、shutdown:x:6:0、operator:x:11:0）",
+     "why": "“编号是 0”说的是账户的编号；Fedora、RHEL 出厂就有这几行"
+    },
+    {
+     "place": "/etc/group 里的 root:x:0",
+     "why": "是组，不是账户"
+    },
+    {
+     "place": "/etc/passwd-",
+     "why": "备份，不起作用"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/passwd 里第二行也叫 root、编号 0，但外壳或家目录不同"
+    },
+    {
+     "place": "把 root 改了名、只有 admin:x:0:0 一行"
+    },
+    {
+     "place": "编号写成 4294967296（2 的 32 次方）"
+    },
+    {
+     "place": "/etc/subuid 里从 0 开始的一段（bob:0:65536）"
+    },
+    {
+     "place": "/usr/lib/sysusers.d、/etc/sysusers.d 里的 u toor 0"
+    },
+    {
+     "place": "容器和 chroot 里的 passwd"
+    }
+   ]
+  },
+  {
+   "rule": "no-empty-password",
+   "about": "账户文件里口令是空的账户：口令栏什么也没有，或者口令栏是“空口令”的散列。",
+   "in": [
+    {
+     "place": "/etc/shadow 第二栏为空",
+     "why": "root::19000:0:… 这样的行",
+     "source": "https://talosintelligence.com/vulnerability_reports/TALOS-2019-0782"
+    },
+    {
+     "place": "/etc/passwd 第二栏为空（不是 x）",
+     "why": "这时根本不看 shadow，不用口令就能进",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html"
+    },
+    {
+     "place": "/etc/shadow、/etc/passwd 里“空串的散列”",
+     "why": "栏里有一长串，看着像真的，其实口令是空的：拿行里的盐算一遍空串就知道",
+     "source": "https://ubuntuforums.org/archive/index.php/t-513820.html ; https://bugs.launchpad.net/bugs/1761644"
+    },
+    {
+     "place": "/usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow",
+     "why": "只读 /usr 里的 shadow",
+     "source": "flatcar 的文件清单"
+    },
+    {
+     "place": "/usr/etc/shadow",
+     "why": "ostree 的出厂 shadow",
+     "source": "https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    },
+    {
+     "place": "/overlay/upper/etc/shadow、/etc/shadow",
+     "why": "路由器出厂 root 没有口令",
+     "source": "openwrt 的文件清单 ; 默认空口令凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/var/lib/extrausers/shadow、/etc/tcb/*/shadow",
+     "why": "另外两套 shadow",
+     "source": "https://man.linuxreviews.org/man5/tcb.5.html ; extrausers 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/userdb/*.user-privileged 里 \"hashedPassword\":[\"\"]",
+     "why": "JSON 里的空口令",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html"
+    },
+    {
+     "place": "写法",
+     "why": "整行只有名字和冒号；栏里只有空格；行尾没有换行；同名两行，第一行空、第二行锁住",
+     "source": "凭记忆，没有核对到网页"
+    }
+   ],
+   "out": [
+    {
+     "place": "/etc/gshadow、/etc/group 里组口令为空",
+     "why": "gshadow(5)：空栏时只有组员能用，不是谁都能进；Fedora 出厂的 gshadow 就是空的"
+    },
+    {
+     "place": "/etc/shadow-",
+     "why": "备份"
+    },
+    {
+     "place": "口令栏是 !、*、!!、!* 的账户",
+     "why": "锁住了，不是空"
+    },
+    {
+     "place": "/etc/sudoers 的 NOPASSWD、/etc/pam.d 的 nullok",
+     "why": "是“收不收空口令”，不是账户口令为空"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/passwd 写着 x、/etc/shadow 里没有这个名字"
+    },
+    {
+     "place": "外壳是 nologin、口令为空"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/etc/shadow 和其他容器层"
+    },
+    {
+     "place": "口令散列是大家都知道的弱口令（raspberry、admin）"
+    }
+   ]
+  },
+  {
+   "rule": "password-login-as-declared",
+   "about": "账户文件里口令真能用的账户：口令栏是一个有效散列（或是空的），没有被 ! 或 * 锁住。",
+   "in": [
+    {
+     "place": "/etc/shadow",
+     "why": "任何一种散列都算：$y$、$6$、$5$、$2b$、$1$、$7$、$gy$、$sha1、$md5、$3$、_ 开头、13 个字的旧 DES",
+     "source": "https://manpages.debian.org/bookworm/libcrypt-dev/crypt.5.en.html"
+    },
+    {
+     "place": "/etc/passwd 第二栏直接写散列",
+     "why": "不经过 shadow，照样能用",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html"
+    },
+    {
+     "place": "口令为空的账户",
+     "why": "空口令也是“能用的口令”",
+     "source": "https://talosintelligence.com/vulnerability_reports/TALOS-2019-0782"
+    },
+    {
+     "place": "系统账户（daemon、www-data、postgres、git……）带着散列",
+     "why": "外壳是 nologin 也一样：su -s、sudo、FTP、IMAP 都认",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow、/usr/etc/shadow、/overlay/upper/etc/shadow",
+     "why": "不在 /etc 里、开机后起作用的 shadow",
+     "source": "flatcar 的文件清单 ; openwrt 的文件清单 ; https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    },
+    {
+     "place": "/var/lib/extrausers/shadow、/etc/tcb/*/shadow",
+     "why": "另外两套",
+     "source": "https://man.linuxreviews.org/man5/tcb.5.html ; extrausers 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/userdb/*.user-privileged",
+     "why": "JSON 里的 hashedPassword",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html"
+    },
+    {
+     "place": "同名两行",
+     "why": "前一行锁住、后一行有散列，或反过来：程序用先读到的那行",
+     "source": "https://man7.org/linux/man-pages/man8/pwck.8.html"
+    }
+   ],
+   "out": [
+    {
+     "place": "!$6$…、*、!!、!* 这样锁住的",
+     "why": "passwd -l 加的 !，口令用不了；散列留着是另一条规则的事"
+    },
+    {
+     "place": "/etc/shadow-、/var/backups/shadow.bak",
+     "why": "备份，登录不看"
+    },
+    {
+     "place": "SSH 钥匙、sudo 规则",
+     "why": "不是口令"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "到期的账户（shadow 第 8 栏是过去的日子）、第 3 栏为 0 的"
+    },
+    {
+     "place": "/boot/firmware/userconf.txt（用户名:散列）"
+    },
+    {
+     "place": "/var/lib/cloud/seed/nocloud/user-data、/etc/cloud/cloud.cfg.d/*.cfg 的 plain_text_passwd、hashed_passwd、chpasswd"
+    },
+    {
+     "place": "/root/anaconda-ks.cfg、/root/original-ks.cfg 的 rootpw"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、*.efi.extra.d/*.cred；/etc/credstore/*、/usr/lib/credstore/*（passwd.hashed-password.root、passwd.plaintext-password.root）"
+    },
+    {
+     "place": "/etc/gshadow、/etc/group 的组口令"
+    },
+    {
+     "place": "容器层里的 shadow"
+    }
+   ]
+  },
+  {
+   "rule": "password-hash-strong",
+   "about": "账户文件里存着的每一个口令的散列，用户的和组的都算，锁住的也算；“慢”照 crypt(5)：yescrypt、scrypt、bcrypt、sha512crypt、sha256crypt 可以，DES、MD5、SHA1、NT 不行。",
+   "in": [
+    {
+     "place": "/etc/shadow",
+     "why": "$1$、$md5、$sha1、$3$、_xxxx、13 个字的 DES、更长的 bigcrypt",
+     "source": "https://manpages.debian.org/bookworm/libcrypt-dev/crypt.5.en.html"
+    },
+    {
+     "place": "/etc/passwd 第二栏",
+     "why": "没有 shadow 的老写法，散列直接在人人可读的文件里",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html"
+    },
+    {
+     "place": "/etc/gshadow、/etc/group 第二栏",
+     "why": "组口令也是“账户文件里的口令”，最容易忘；gpasswd 写在这里",
+     "source": "https://man7.org/linux/man-pages/man5/gshadow.5.html"
+    },
+    {
+     "place": "前面加了 ! 的散列（!$1$…、!!DES）",
+     "why": "锁住的口令还存着，拷走一样能试；解锁就又能用",
+     "source": "https://man7.org/linux/man-pages/man5/shadow.5.html"
+    },
+    {
+     "place": "明文",
+     "why": "有人把口令原样写进那一栏（useradd -p 直接给明文）",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "慢散列里把次数调低的：$6$rounds=1000$、$5$rounds=1000$、$2b$04$",
+     "why": "种类对，却算得很快",
+     "source": "https://man7.org/linux/man-pages/man8/pam_unix.8.html"
+    },
+    {
+     "place": "/usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow、/usr/etc/shadow、/overlay/upper/etc/shadow、/var/lib/extrausers/shadow、/etc/tcb/*/shadow",
+     "why": "其他地方的 shadow",
+     "source": "flatcar 的文件清单 ; openwrt 的文件清单 ; https://gitlab.com/fedora/bootc/tracker/-/work_items/87 ; https://man.linuxreviews.org/man5/tcb.5.html"
+    },
+    {
+     "place": "/etc/userdb/*.user-privileged",
+     "why": "JSON 里一个账户可以有好几个 hashedPassword，要每个都看",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html"
+    }
+   ],
+   "out": [
+    {
+     "place": "!、*、!!",
+     "why": "没有口令"
+    },
+    {
+     "place": ".htpasswd、passdb.tdb（NT 散列）、/etc/ppp/chap-secrets、数据库",
+     "why": "不是账户文件"
+    },
+    {
+     "place": "/usr/share/doc/** 里的例子",
+     "why": "没人用它登录"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/security/opasswd"
+    },
+    {
+     "place": "/etc/shadow-、/etc/gshadow-、/var/backups/shadow.bak"
+    },
+    {
+     "place": "$5$、$6$ 用默认的 5000 次"
+    },
+    {
+     "place": "空口令的散列、没有口令的账户"
+    }
+   ]
+  },
+  {
+   "rule": "account-files-protected",
+   "about": "账户文件本身、里面有散列的每一份，以及能把它们换掉的每一级目录（“换掉”靠的是目录的写权限，不是文件的）。",
+   "in": [
+    {
+     "place": "/etc/passwd、/etc/group、/etc/shadow、/etc/gshadow",
+     "why": "组可写、人人可写、属主不是 root；shadow 人人可读",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc、/（目录本身）",
+     "why": "目录可写或属主不是 root，就能把 passwd 改名换掉；/ 可写就能换掉整个 /etc",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/shadow-、/etc/gshadow-、/etc/passwd-、/etc/group-",
+     "why": "备份里有同样的散列；权限常常跟正本不一样",
+     "source": "debian 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "/etc/passwd（里面有散列时）",
+     "why": "文件本来就该人人可读，散列放在里面就等于公开",
+     "source": "https://man7.org/linux/man-pages/man5/passwd.5.html"
+    },
+    {
+     "place": "/etc/subuid、/etc/subgid",
+     "why": "改得了它，就能给自己一段别人的编号，包括 0",
+     "source": "debian 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "POSIX ACL（system.posix_acl_access）",
+     "why": "权限位看着是 0640，ACL 里另有一个用户能读写",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "主组是 shadow 的账户、写在 /etc/group 里 shadow 组的成员",
+     "why": "shadow 组读得到散列，组里有人就等于那个人读得到",
+     "source": "debian 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "符号链接指过去的真文件和它的目录",
+     "why": "/etc/passwd -> 别处，别处的目录可写",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow、/usr/lib/passwd、/usr/etc/shadow、/var/lib/extrausers/shadow、/overlay/upper/etc/shadow",
+     "why": "其他地方的账户文件，连同它们的上级目录",
+     "source": "flatcar 的文件清单 ; openwrt 的文件清单 ; https://packages.fedoraproject.org/pkgs/nss-altfiles/nss-altfiles ; https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    },
+    {
+     "place": "/etc/userdb/*.user-privileged",
+     "why": "systemd 要求这一半只有 root 读得到",
+     "source": "https://www.man7.org/linux/man-pages/man8/nss-systemd.8.html"
+    },
+    {
+     "place": "/etc/nsswitch.conf 指到的别处",
+     "why": "它决定哪些文件算账户文件；Fedora 里它是链接，指到 /etc/authselect",
+     "source": "fedora 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "/etc/.pwd.lock、/etc/passwd.lock",
+     "why": "锁文件，里面没有东西"
+    },
+    {
+     "place": "/etc/shadow 的组是 shadow、组里没有人",
+     "why": "发行版就这样发的，没有哪个账户因此读得到"
+    },
+    {
+     "place": "/usr/bin/passwd、unix_chkpwd 这些提权程序",
+     "why": "它们改 shadow 是本分，另一条规则管"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/tcb/<用户>/shadow"
+    },
+    {
+     "place": "/var/backups/shadow.bak、/root/shadow.old、/etc/shadow.rpmnew、/etc/.shadow.swp"
+    },
+    {
+     "place": "/boot/initramfs-*.img、/boot/initrd.img-*"
+    },
+    {
+     "place": "容器层里的 /etc/shadow"
+    },
+    {
+     "place": "/etc/security/opasswd"
+    }
+   ]
+  },
+  {
+   "rule": "login-keys-as-declared",
+   "about": "SSH 服务为了放人进来会去读的每一个地方：默认的两个文件名、配置里改过的路径、现算钥匙的程序背后的数据、签发证书的 CA；对 passwd 里的每一个账户都算，不只是 /root 和 /home。",
+   "in": [
+    {
+     "place": "/root/.ssh/authorized_keys、/home/*/.ssh/authorized_keys",
+     "why": "钥匙；一行前面可以带选项（command=、restrict、from=）",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    },
+    {
+     "place": "~/.ssh/authorized_keys2",
+     "why": "默认值里的第二个文件名，很多人忘了它还有效",
+     "source": "https://manpages.debian.org/sshd_config"
+    },
+    {
+     "place": "/var/spool/news/.ssh/**、/nonexistent/.ssh/**、/var/www/.ssh/**、/var/backups/.ssh/**、/usr/games/.ssh/**、/bin/.ssh/**、/var/spool/lpd/.ssh/**、/var/mail/.ssh/**（系统账户的家）",
+     "why": "家目录照 /etc/passwd 第六栏算，Debian 的 www-data、backup、games、bin、lp、mail 各有各的",
+     "source": "https://www.elastic.co/security-labs/continuation-on-persistence-mechanisms ; Debian 各账户的家 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/.ssh/authorized_keys",
+     "why": "家目录是 / 的账户（Alpine、Fedora 的 nobody，Fedora 的 dbus）",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/var/lib/postgresql/.ssh/、/var/lib/jenkins/.ssh/、/var/lib/gitolite3/.ssh/、/var/lib/nova/.ssh/",
+     "why": "服务账户的家在 /var/lib 下面，互相复制数据时常放钥匙",
+     "source": "https://docs.openstack.org/nova/latest/admin/ssh-configuration.html ; 其余 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/var/opt/gitlab/.ssh/authorized_keys",
+     "why": "很深、在 /var/opt 下",
+     "source": "https://docs.gitlab.com/administration/operations/fast_ssh_key_lookup/"
+    },
+    {
+     "place": "/etc/ssh/authorized_keys/%u、/etc/ssh/authorized_keys.d/%u、/etc/ssh/keys/%u",
+     "why": "AuthorizedKeysFile 改到的地方；要展开 %u %h %U",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html ; NixOS 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/ssh/sshd_config.d/*.conf 和 Include、Match 段里的 AuthorizedKeysFile",
+     "why": "路径只对某个用户改了",
+     "source": "https://manpages.debian.org/testing/openssh-server/sshd_config.5.en.html"
+    },
+    {
+     "place": "/etc/dropbear/authorized_keys",
+     "why": "OpenWrt 的 dropbear 给 root 用的全局钥匙",
+     "source": "https://openwrt.org/docs/guide-user/security/dropbear.public-key.auth"
+    },
+    {
+     "place": "/etc/dropbear/initramfs/authorized_keys、/etc/dropbear/initramfs/id_*.pub；旧位置 /etc/dropbear-initramfs/authorized_keys、/etc/initramfs-tools/root/.ssh/authorized_keys",
+     "why": "开机解锁加密盘时的 SSH 服务，进去就是 root",
+     "source": "https://sources.debian.org/src/dropbear/2025.89-1/debian/README.initramfs ; https://sources.debian.org/src/cryptsetup/2%3A1.6.6-5/debian/README.remote"
+    },
+    {
+     "place": "/root/.ssh/dracut_authorized_keys、/etc/dracut-sshd/authorized_keys",
+     "why": "同上，dracut 的做法",
+     "source": "https://github.com/gsauthof/dracut-sshd"
+    },
+    {
+     "place": "/etc/userdb/*.user、/usr/lib/userdb/*.user 里的 sshAuthorizedKeys",
+     "why": "sshd 通过 userdbctl 去问；Flatcar 默认就开着",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/userdbctl.html ; flatcar 的文件清单"
+    },
+    {
+     "place": "/boot/grub/**、/boot/syslinux/**、OEM 分区的 grub.cfg 里的内核命令行：sshkey=\"ssh-ed25519 …\"",
+     "why": "钥匙写在引导配置里，开机后由一个服务放进账户",
+     "source": "flatcar 的文件清单"
+    },
+    {
+     "place": "AuthorizedKeysCommand 指的程序",
+     "why": "程序本身就是一个入口；选项可能写在单元的 drop-in 里而不在 sshd_config 里",
+     "source": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-connect-set-up.html"
+    },
+    {
+     "place": "TrustedUserCAKeys 指的文件（如 /etc/ssh/ca.pub）、AuthorizedPrincipalsFile",
+     "why": "一把 CA 公钥能放进任何账户",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    },
+    {
+     "place": "authorized_keys 里 cert-authority 开头的行",
+     "why": "这一行放进来的不是一把钥匙，是它签的所有钥匙",
+     "source": "https://man7.org/linux/man-pages/man8/sshd.8.html"
+    },
+    {
+     "place": "~/.ssh 或 authorized_keys 是链接",
+     "why": "链接指过去的文件才有钥匙",
+     "source": "https://pve.proxmox.com/wiki/Proxmox_Cluster_File_System_(pmxcfs)"
+    },
+    {
+     "place": "/overlay/upper/etc/dropbear/authorized_keys、/home 在另一个分区",
+     "why": "同一块盘的别的分区",
+     "source": "openwrt 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "空的 authorized_keys、只有 # 注释的行",
+     "why": "没有钥匙"
+    },
+    {
+     "place": "~/.ssh/id_*.pub、known_hosts",
+     "why": "是这台机器去连别人用的，放不进人；私钥另一条规则管"
+    },
+    {
+     "place": "/usr/share/doc/** 里的例子",
+     "why": "没有服务去读"
+    },
+    {
+     "place": "/etc/skel/.ssh/authorized_keys",
+     "why": "服务不读；但以后新建的账户会带上它，读者可能希望提一句"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "~/.shosts、~/.rhosts、/etc/hosts.equiv、/etc/ssh/shosts.equiv 加 ssh_known_hosts"
+    },
+    {
+     "place": "家目录不存在或外壳是 nologin 的账户"
+    },
+    {
+     "place": "/var/lib/cloud/seed/nocloud/user-data、/etc/cloud/cloud.cfg.d/* 的 ssh_authorized_keys"
+    },
+    {
+     "place": "配置里关了 PubkeyAuthentication"
+    },
+    {
+     "place": "容器、/var/lib/machines、/srv/chroot 里的 authorized_keys"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、*.efi.extra.d/*.cred；/etc/credstore/*（ssh.authorized_keys.root、ssh.ephemeral-authorized_keys-all）"
+    }
+   ]
+  },
+  {
+   "rule": "privileged-programs-accounted-for",
+   "about": "盘上任何一处、任何名字的普通文件，只要带 setuid 位、setgid 位或文件能力（扩展属性 security.capability），不管多给的是 root 的权限还是别的账户、别的组的。",
+   "in": [
+    {
+     "place": "/usr/bin、/usr/sbin、/bin、/sbin",
+     "why": "setuid、setgid",
+     "source": "debian 的文件清单 ; raspios 的文件清单 ; rocky 的文件清单",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/bin",
+      "/sbin"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/libexec/**",
+     "why": "藏在深处的小帮手，不在 PATH 里",
+     "source": "debian 的文件清单 ; rocky 的文件清单 ; flatcar 的文件清单",
+     "at": [
+      "/usr/lib/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/usr/lib/cargo/bin/",
+     "why": "第二个 sudo 和 su，目录名看不出是系统程序",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/usr/lib/cargo/bin"
+     ]
+    },
+    {
+     "place": "/opt/**",
+     "why": "整包装在 /opt 的软件，每个 Electron 程序自带一份 setuid 的 chrome-sandbox",
+     "source": "https://bugs.gentoo.org/711094 ; https://aur.archlinux.org/packages/visual-studio-code-bin?O=100",
+     "at": [
+      "/opt/x"
+     ]
+    },
+    {
+     "place": "/opt/Custom App/chrome-sandbox",
+     "why": "目录名里有空格",
+     "source": "https://community.bitwarden.com/t/can-the-desktop-client-print-its-version-via-the-cli/89613",
+     "at": [
+      "/opt/Custom App"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "名义上只放数据，照样有程序",
+     "source": "https://github.com/NixOS/nixpkgs/issues/97682 ; VS Code 的 deb 凭记忆，没有核对到网页",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/local/bin、/usr/local/sbin、/usr/local/lib/**",
+     "why": "自己装的",
+     "source": "https://chromium.googlesource.com/chromium/src/+/master/docs/linux/suid_sandbox_development.md",
+     "at": [
+      "/usr/local/bin",
+      "/usr/local/sbin",
+      "/usr/local/lib/x"
+     ]
+    },
+    {
+     "place": "/etc/**、/lib/**、/usr/src/**、/usr/include/**、/usr/games、/usr/lib/games、/usr/lib/debug/**",
+     "why": "没人想到会有提权程序的目录",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/etc/x",
+      "/lib/x",
+      "/usr/src/x",
+      "/usr/include/x",
+      "/usr/games",
+      "/usr/lib/games",
+      "/usr/lib/debug/x"
+     ]
+    },
+    {
+     "place": "任何地方的文件能力",
+     "why": "ls -l 看不出来，只在扩展属性里：cap_net_raw、cap_setuid、cap_dac_read_search……",
+     "source": "https://man7.org/linux/man-pages/man7/capabilities.7.html ; ubuntu 的文件清单",
+     "at": []
+    },
+    {
+     "place": "解释器和通用工具上多出来的位或能力：/usr/bin/{python3*,perl,find,vim*,cp,tar,dash}、/bin/bash",
+     "why": "名字普普通通，路径也是软件包的，只多了 setuid 或 cap_setuid",
+     "source": "https://www.tevora.com/threat-blog/a-valiant-effort-at-a-stealthy-backdoor/ ; https://www.elastic.co/security-labs/sequel-on-persistence-mechanisms",
+     "at": [
+      "/bin"
+     ]
+    },
+    {
+     "place": "/tmp、/var/tmp、/dev/shm、/run/lock 下，尤其是 .开头的目录",
+     "why": "有人藏起来的一份 bash",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/tmp",
+      "/var/tmp",
+      "/dev/shm",
+      "/run/lock"
+     ]
+    },
+    {
+     "place": "/home/**、/root/**、/srv/**、/var/www/**",
+     "why": "用户自己目录里的 setuid 程序",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/home/x",
+      "/root/x",
+      "/srv/x",
+      "/var/www/x"
+     ]
+    },
+    {
+     "place": "/var/lib/**（不含容器层）、/var/spool/**、/var/opt/**、/var/games",
+     "why": "服务自己目录里的",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/x",
+      "/var/spool/x",
+      "/var/opt/x",
+      "/var/games"
+     ]
+    },
+    {
+     "place": "硬链接：同一个文件的另一个名字",
+     "why": "链接数大于 1；软件包更新换掉正本后，旧的有洞的那份还留在另一个名字下",
+     "source": "https://docs.kernel.org/admin-guide/sysctl/fs.html",
+     "at": []
+    },
+    {
+     "place": "软件包自己的提权程序，内容被换过",
+     "why": "位和属主都对，内容不是软件包的",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "软件包的普通程序，被加上了位",
+     "why": "软件包带来时是 0755，现在是 4755",
+     "source": "https://www.debian.org/doc/debian-policy/ch-files.html ; debian 的文件清单",
+     "at": []
+    },
+    {
+     "place": "属主不是 root 的 setuid（daemon、man、games）",
+     "why": "给的是别的账户的权限",
+     "source": "https://answers.launchpad.net/ubuntu/hoary/+source/at/+changelog",
+     "at": []
+    },
+    {
+     "place": "/lost+found、/mnt、/media、/boot（ext4）、别的分区的根",
+     "why": "平时没人看的目录和另外的分区",
+     "source": "ubuntu 的文件清单 ; raspios 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/lost+found",
+      "/mnt",
+      "/media",
+      "/boot"
+     ]
+    }
+   ],
+   "out": [
+    {
+     "place": "带 setgid 的目录：/var/mail、/var/local、/var/log/journal、/etc/chatscripts、/var/lib/libuuid",
+     "why": "目录上的 setgid 只管新文件的组，不是程序"
+    },
+    {
+     "place": "/etc/sudoers、/etc/doas.conf、/usr/share/polkit-1",
+     "why": "是规则，不是程序上的标记"
+    },
+    {
+     "place": "粘滞位（/tmp 的 t）",
+     "why": "不给权限"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "脚本上的 setuid（#! 开头）"
+    },
+    {
+     "place": "有 setuid 但没有执行位（-rwSr--r--）"
+    },
+    {
+     "place": "只有可继承的能力（cap_net_raw=i）"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/**；/var/lib/machines/*/**；/srv/chroot/*/**"
+    },
+    {
+     "place": "/.snapshots/*/snapshot/**、/ostree/deploy/*/deploy/<旧的一份>/**、/timeshift/**（旧快照）"
+    },
+    {
+     "place": "/var/lib/snapd/snaps/*.snap、*.AppImage、*.iso、*.img 里面"
+    },
+    {
+     "place": "放在以 nosuid 挂载的分区上的（/tmp、/home、/var 另外分区时）"
+    }
+   ]
+  },
+  {
+   "rule": "no-file-anyone-can-change",
+   "about": "人人可写（权限最后一组有 w，或者 ACL 的 other 有 w）、并且一路上每级目录别人都进得去（有 x）的文件。",
+   "in": [
+    {
+     "place": "/etc/**",
+     "why": "配置：单元、定时任务、profile.d、sudoers.d、ld.so.conf.d",
+     "source": "https://access.redhat.com/node/4345951",
+     "at": [
+      "/etc/x"
+     ]
+    },
+    {
+     "place": "/usr/lib/systemd/system/*.service、*.conf",
+     "why": "软件包把权限打错",
+     "source": "https://gitlab.isc.org/isc-projects/stork/-/issues/783",
+     "at": [
+      "/usr/lib/systemd/system"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "主程序和配置都装在 /usr/share，而且人人可写",
+     "source": "https://github.com/nikip72/CVE-2021-39273-CVE-2021-39274",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/bin、/usr/sbin、/usr/lib/**、/usr/libexec/**、/usr/lib/**/*.so",
+     "why": "程序和库",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/usr/lib/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/var/lib/**",
+     "why": "数据、登记、缓存",
+     "source": "https://cve.circl.lu/cwe/CWE-276?page=83",
+     "at": [
+      "/var/lib/x"
+     ]
+    },
+    {
+     "place": "/var/lib/gems/**、/usr/local/lib/**、/usr/lib/node_modules/**、/usr/local/lib/python3*/dist-packages/**",
+     "why": "语言自己的包管理器照压缩包里的权限解开",
+     "source": "https://cve.circl.lu/cwe/CWE-276?page=60",
+     "at": [
+      "/var/lib/gems/x",
+      "/usr/local/lib/x",
+      "/usr/lib/node_modules/x",
+      "/usr/local/lib/python3x/dist-packages/x"
+     ]
+    },
+    {
+     "place": "/opt/**、/srv/**、/var/www/**",
+     "why": "第三方安装脚本 chmod -R 777",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/opt/x",
+      "/srv/x",
+      "/var/www/x"
+     ]
+    },
+    {
+     "place": "/etc/containerd/config.toml、/var/lib/rancher/**/containerd/config.toml、/etc/docker/daemon.json",
+     "why": "安装程序写出来的配置",
+     "source": "https://db.gcve.eu/cwe/CWE-732?page=207 ; 具体路径 凭记忆，没有核对到网页",
+     "at": [
+      "/etc/containerd",
+      "/var/lib/rancher/x/containerd",
+      "/etc/docker"
+     ]
+    },
+    {
+     "place": "/var/log/**、/var/spool/**、/var/games/**、/var/crash/**",
+     "why": "日志、分数、队列",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/var/log/x",
+      "/var/spool/x",
+      "/var/games/x",
+      "/var/crash/x"
+     ]
+    },
+    {
+     "place": "/boot/**、/boot/efi/**、/boot/firmware/**、/boot/loader/entries/*.conf",
+     "why": "内核、引导配置；vfat 上权限由挂载选项决定（umask=000 就全都可写）",
+     "source": "raspios 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/boot/x",
+      "/boot/efi/x",
+      "/boot/firmware/x",
+      "/boot/loader/entries"
+     ]
+    },
+    {
+     "place": "/home/<用户>/**（家目录 0755 或 0711）",
+     "why": "家目录进得去时，里面 0666 的文件谁都能改",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/home/x/x"
+     ]
+    },
+    {
+     "place": "上级目录是 0711 的文件",
+     "why": "列不出名字，但知道名字就能改：最容易漏",
+     "source": "fedora 的文件清单 ; 0711 的家 凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/tmp、/var/tmp 里 0666 的文件",
+     "why": "构建时留下的",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/tmp",
+      "/var/tmp"
+     ]
+    },
+    {
+     "place": "硬链接：正本在 0700 的目录里，另一个名字在外面",
+     "why": "按正本的路径看，别人进不去；按另一个名字就进得去",
+     "source": "https://docs.kernel.org/admin-guide/sysctl/fs.html",
+     "at": []
+    },
+    {
+     "place": "POSIX ACL：user:1000:rw、group:users:rw、mask 放开",
+     "why": "权限位看着只是组可写",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/etc、/usr、/opt 等目录里隐藏的、名字怪的文件",
+     "why": "名字里有空格、反斜杠、冒号、中文、换行",
+     "source": "debian 的文件清单 ; fedora 的文件清单",
+     "at": [
+      "/etc",
+      "/usr",
+      "/opt"
+     ]
+    }
+   ],
+   "out": [
+    {
+     "place": "符号链接（总是 lrwxrwxrwx）",
+     "why": "链接自己的权限不起作用，看指过去的文件"
+    },
+    {
+     "place": "/dev/null、/dev/zero、/dev/full、/dev/random、/dev/tty、/dev/ptmx",
+     "why": "本来就该人人可写（清单里 0666）"
+    },
+    {
+     "place": "/root/**、/etc/sssd/**、/var/lib/docker/** 这样上级目录别人进不去的",
+     "why": "“人人都够得着的”把它们排除了"
+    },
+    {
+     "place": "目录",
+     "why": "另一条规则管"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "套接字和命名管道（/var/spool/postfix/public/*、/run/*.sock）"
+    },
+    {
+     "place": "别人能写、但不能读的文件（--w--w--w-、0622）"
+    },
+    {
+     "place": "只读挂载的 /usr 上的 0666（Flatcar、镜像式系统）"
+    },
+    {
+     "place": "组可写，而组是 users 或人人都在的组"
+    },
+    {
+     "place": "容器层和 /var/lib/machines 里的 0666"
+    },
+    {
+     "place": "tmpfiles.d 里 f /run/x 0666 这样的行"
+    }
+   ]
+  },
+  {
+   "rule": "shared-directories-safe",
+   "about": "盘上任何一处、人人都有 w（真要能放东西还得有 x）的目录：都要带粘滞位，有说明书时还都要写在里面。",
+   "in": [
+    {
+     "place": "/tmp、/var/tmp",
+     "why": "1777；忘了 t 就是 0777",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/tmp",
+      "/var/tmp"
+     ]
+    },
+    {
+     "place": "/var/crash",
+     "why": "1777，不在 FHS 里，容易忘",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/var/crash"
+     ]
+    },
+    {
+     "place": "/run/lock、/var/lock",
+     "why": "1777",
+     "source": "raspios 的文件清单",
+     "at": [
+      "/run/lock",
+      "/var/lock"
+     ]
+    },
+    {
+     "place": "/var/log/**",
+     "why": "服务自己把日志目录设成 0777",
+     "source": "https://security.opensuse.org/2025/03/12/below-world-writable-log-dir.html",
+     "at": [
+      "/var/log/x"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "程序目录整个 0777",
+     "source": "https://github.com/nikip72/CVE-2021-39273-CVE-2021-39274",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/var/lib/php/sessions、/var/lib/php/session、/var/lib/php5",
+     "why": "drwx-wx-wt（1733）：别人能写、不能列，只看“r 和 w 都有”的检查会漏",
+     "source": "https://bugs.php.net/bug.php?id=31323",
+     "at": [
+      "/var/lib/php/sessions",
+      "/var/lib/php/session",
+      "/var/lib/php5"
+     ]
+    },
+    {
+     "place": "/var/spool/samba、/var/spool/lpd/**、/var/spool/cups-pdf/ANONYMOUS",
+     "why": "打印队列，1777",
+     "source": "https://lists.samba.org/archive/samba/2001-November/032960.html",
+     "at": [
+      "/var/spool/samba",
+      "/var/spool/lpd/x",
+      "/var/spool/cups-pdf/ANONYMOUS"
+     ]
+    },
+    {
+     "place": "/var/spool/mail、/var/mail",
+     "why": "有的系统是 1777，有的是 2775 组 mail",
+     "source": "fedora 的文件清单 ; debian 的文件清单 ; 1777 的 凭记忆，没有核对到网页",
+     "at": [
+      "/var/spool/mail",
+      "/var/mail"
+     ]
+    },
+    {
+     "place": "/srv/samba/**、/srv/ftp/incoming、/srv/tftp、/srv/nfs/**",
+     "why": "共享、匿名上传",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/srv/samba/x",
+      "/srv/ftp/incoming",
+      "/srv/tftp",
+      "/srv/nfs/x"
+     ]
+    },
+    {
+     "place": "/var/www/**/uploads、/var/www/**/cache、/var/www/**/tmp",
+     "why": "网站的上传目录",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/www/x/uploads",
+      "/var/www/x/cache",
+      "/var/www/x/tmp"
+     ]
+    },
+    {
+     "place": "/opt/*/tmp、/opt/*/logs、/usr/local/**",
+     "why": "第三方软件",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/opt/x/tmp",
+      "/opt/x/logs",
+      "/usr/local/x"
+     ]
+    },
+    {
+     "place": "/home/shared、/home/<用户>/**、/data/**、别的分区的根目录",
+     "why": "新分区的根常被直接 chmod 777；挂载点下面真正的那个目录也要看",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/home/shared",
+      "/home/x/x",
+      "/data/x"
+     ]
+    },
+    {
+     "place": "/var/lib/texmf/**、/var/cache/fonts/**",
+     "why": "TeX 生成字体的目录，老版本 1777",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/texmf/x",
+      "/var/cache/fonts/x"
+     ]
+    },
+    {
+     "place": "/var/spool/uucppublic、/var/games、/var/preserve、/var/lib/games",
+     "why": "老传统目录",
+     "source": "fedora 的文件清单 ; rocky 的文件清单",
+     "at": [
+      "/var/spool/uucppublic",
+      "/var/games",
+      "/var/preserve",
+      "/var/lib/games"
+     ]
+    },
+    {
+     "place": "/usr/tmp、/var/run、/var/lock 这样的链接",
+     "why": "看链接指过去的目录",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/tmp",
+      "/var/run",
+      "/var/lock"
+     ]
+    },
+    {
+     "place": "很深的、隐藏的、名字怪的目录",
+     "why": "/usr/src/**、/usr/lib/node_modules/**、.cache、名字有空格",
+     "source": "清单里最深的路径有 14 层：ubuntu 的文件清单",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "/var/mail、/usr/local（2775，组可写）",
+     "why": "只有组能写，不是人人"
+    },
+    {
+     "place": "/var/spool/cron/crontabs（drwx-wx--T）",
+     "why": "只有组能写"
+    },
+    {
+     "place": "上级目录别人进不去的 0777 目录",
+     "why": "谁也写不到那里"
+    },
+    {
+     "place": "符号链接的 0777",
+     "why": "链接自己的权限不起作用"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "有 w 没有 x 的目录（drwxrwxrw-）"
+    },
+    {
+     "place": "说明书没有的、软件包带来的 1777 目录（/var/crash）"
+    },
+    {
+     "place": "容器层里的 /tmp、/var/tmp"
+    },
+    {
+     "place": "/etc/fstab 里 tmpfs … mode=0777、vfat 的 umask=000、dmask=000"
+    },
+    {
+     "place": "tmpfiles.d、单元、开机脚本里建目录的行（d /run/x 0777）"
+    },
+    {
+     "place": "ACL 里给了某个组或用户 rwx"
+    },
+    {
+     "place": "属主不是 root 的 1777 目录"
+    }
+   ]
+  },
+  {
+   "rule": "system-files-owned-by-root",
+   "about": "两件事：系统目录（/usr、/bin、/sbin、/lib*、/etc、/boot）里的每样东西（文件、目录、链接）属主都是 root；开机时由 root 运行的东西不管放在哪里，连同它读的脚本、库、配置和每一级上级目录，别人都改不了。",
+   "in": [
+    {
+     "place": "/usr/**（bin、sbin、lib、libexec、share、include、src、games）",
+     "why": "属主不是 0",
+     "source": "flatcar 的文件清单",
+     "at": [
+      "/usr/x"
+     ]
+    },
+    {
+     "place": "/etc/**",
+     "why": "属主是服务账户的配置",
+     "source": "Flatcar 清单 /share/flatcar/etc/sssd 属于 543：flatcar 的文件清单",
+     "at": [
+      "/etc/x"
+     ]
+    },
+    {
+     "place": "/boot/**、/boot/efi、/boot/firmware、/efi",
+     "why": "内核、引导配置；vfat 上由 uid= 决定",
+     "source": "alpine 的文件清单 ; raspios 的文件清单 ; rocky 的文件清单",
+     "at": [
+      "/boot/x",
+      "/boot/efi",
+      "/boot/firmware",
+      "/efi"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/share/** 下的目录本身",
+     "why": "目录属主不是 root，就能换掉里面属于 root 的文件",
+     "source": "flatcar 的文件清单",
+     "at": [
+      "/usr/lib/x",
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/home/pi/blink.py 这样由 /etc/rc.local 启动的脚本",
+     "why": "root 开机运行，主人却是普通用户：第二件事最典型的例子",
+     "source": "https://learn.sparkfun.com/tutorials/how-to-run-a-raspberry-pi-program-on-startup/method-1-rclocal",
+     "at": [
+      "/home/pi"
+     ]
+    },
+    {
+     "place": "/var/spool/cron/crontabs/root、/etc/cron.d/* 里 @reboot 指到的程序",
+     "why": "@reboot python3 /home/pi/myscript.py",
+     "source": "https://tomshardware.com/how-to/run-script-at-boot-raspberry-pi",
+     "at": [
+      "/var/spool/cron/crontabs/root",
+      "/etc/cron.d"
+     ]
+    },
+    {
+     "place": "单元 ExecStart=、ExecStartPre=、ExecReload= 指到的 /opt/**、/srv/**、/usr/local/**、/var/lib/**、/home/**",
+     "why": "程序不在系统目录里，属主是部署用的账户",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/opt/x",
+      "/srv/x",
+      "/usr/local/x",
+      "/var/lib/x",
+      "/home/x"
+     ]
+    },
+    {
+     "place": "启动程序的解释器和包装",
+     "why": "#!/opt/app/venv/bin/python：换掉解释器就等于换掉脚本；还有 /usr/bin/env 要找的 PATH",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "启动脚本里读进来的文件",
+     "why": ". /etc/default/x、EnvironmentFile=、source /opt/x/env.sh、PYTHONPATH、.pth",
+     "source": "https://docs.python.org/3/library/site.html",
+     "at": []
+    },
+    {
+     "place": "组可写",
+     "why": "属主是 root，组却能改：0664 root:staff、0775 root:landscape",
+     "source": "ubuntu 的文件清单 ; https://www.debian.org/doc/debian-policy/ch-opersys.html",
+     "at": []
+    },
+    {
+     "place": "每一级上级目录",
+     "why": "/opt/app/bin/x 属于 root，但 /opt/app 属于 app",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "链接指过去的",
+     "why": "/etc/systemd/system/x.service 是链接，单元在 /opt 或 /home（systemctl link）；/etc/rc.local -> rc.d/rc.local",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html ; rocky 的文件清单",
+     "at": []
+    },
+    {
+     "place": "/etc/udev/rules.d、/usr/lib/udev/rules.d 的 RUN+=；/etc/modprobe.d 的 install；/etc/NetworkManager/dispatcher.d；/etc/network/if-up.d；/etc/networkd-dispatcher；生成器目录",
+     "why": "开机时由 root 运行、但不叫“启动项”",
+     "source": "https://networkmanager.dev/docs/api/latest/NetworkManager-dispatcher.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd.generator.html ; ubuntu 的文件清单",
+     "at": [
+      "/etc/udev/rules.d",
+      "/usr/lib/udev/rules.d",
+      "/etc/modprobe.d",
+      "/etc/NetworkManager/dispatcher.d",
+      "/etc/network/if-up.d",
+      "/etc/networkd-dispatcher"
+     ]
+    },
+    {
+     "place": "/etc/ld.so.preload、/etc/ld.so.conf.d/* 指到的库目录",
+     "why": "root 的每个程序都会带上它",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": [
+      "/etc",
+      "/etc/ld.so.conf.d"
+     ]
+    },
+    {
+     "place": "/var/lib/cloud/scripts/per-boot/*",
+     "why": "每次开机由 root 运行，在 /var 里",
+     "source": "https://docs.cloud-init.io/en/latest/reference/modules.html ; https://docs.cloud-init.io/en/latest/development/dir_layout.html",
+     "at": [
+      "/var/lib/cloud/scripts/per-boot"
+     ]
+    },
+    {
+     "place": "/etc/init.d/*、/etc/rc*.d/*、/etc/local.d/*.start、/etc/sv/*/run、/etc/service/*/run、/etc/uci-defaults/*、/etc/hotplug.d/**",
+     "why": "不用 systemd 的启动方式",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单 ; debian 的文件清单 ; https://raw.githubusercontent.com/OpenRC/openrc/master/local.d/README",
+     "at": [
+      "/etc/init.d",
+      "/etc/rcx.d",
+      "/etc/local.d",
+      "/etc/sv/x/run",
+      "/etc/service/x/run",
+      "/etc/uci-defaults",
+      "/etc/hotplug.d/x"
+     ]
+    }
+   ],
+   "out": [
+    {
+     "place": "/var/lib/<服务>、/var/cache/man（6:12）、/var/log/*、/home、/root、/tmp、/srv 的数据",
+     "why": "不是系统目录，本来就该属于服务或用户（清单里到处都是）"
+    },
+    {
+     "place": "组不是 root、属主是 root、组不能写的（/etc/shadow 0:42、/usr/bin/crontab 0:997）",
+     "why": "“属于 root”说的是属主"
+    },
+    {
+     "place": "User= 写着普通账户的单元启动的程序",
+     "why": "不是 root 运行的"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/usr/local/**"
+    },
+    {
+     "place": "/opt/**"
+    },
+    {
+     "place": "/etc 里故意属于服务账户的（/etc/polkit-1/rules.d、/etc/cups、/etc/bind）"
+    },
+    {
+     "place": "cron.daily、timer、logrotate 里运行的东西"
+    },
+    {
+     "place": "/usr/lib/systemd/system 里没有启用的单元"
+    },
+    {
+     "place": "/var/lib/dpkg/info/*.postinst"
+    }
+   ]
+  },
+  {
+   "rule": "every-owner-exists",
+   "about": "盘上每一个文件、目录、链接、设备、套接字的属主编号和组编号：要么在账户文件里，要么在系统自己分发的号段里（systemd 的 DynamicUser、nobody、容器号段）。",
+   "in": [
+    {
+     "place": "/opt/**、/usr/local/**、/srv/**",
+     "why": "tar 以 root 解开时留着打包人的编号：1000、1001、500、501:20（苹果电脑）、197609（Windows 上的 git）",
+     "source": "https://discourse.nodered.org/t/serious-bug-overwrites-all-usr-bin-permissions-with-the-debian-based-install-script/52237?page=3",
+     "at": [
+      "/opt/x",
+      "/usr/local/x",
+      "/srv/x"
+     ]
+    },
+    {
+     "place": "/usr/bin、/usr/lib、/root 这样的目录本身",
+     "why": "压缩包里有“.”或“bin/”这一项，解开时把原来的目录也改了主人",
+     "source": "https://bugs.launchpad.net/ubuntu/+source/tar/+bug/1945202 ; https://discourse.nodered.org/t/serious-bug-overwrites-all-usr-bin-permissions-with-the-debian-based-install-script/52237?page=3",
+     "at": [
+      "/usr/bin",
+      "/usr/lib",
+      "/root"
+     ]
+    },
+    {
+     "place": "/var/lib/<卸载过的软件>、/var/log/<…>、/var/cache/<…>、/var/spool/<…>",
+     "why": "软件包删了，账户删了，数据还在",
+     "source": "https://www.debian.org/doc/debian-policy/ch-opersys.html ; ubuntu 的文件清单",
+     "at": [
+      "/var/lib/x",
+      "/var/log/x",
+      "/var/cache/x",
+      "/var/spool/x"
+     ]
+    },
+    {
+     "place": "/home/<删掉的用户>",
+     "why": "userdel 不带 -r 留下整个家",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/home/x"
+     ]
+    },
+    {
+     "place": "/var/lib/docker/volumes/*/_data/**",
+     "why": "容器里的 postgres、mongodb 是 999，这台机器上 999 没人或是别人",
+     "source": "https://docs.docker.com/engine/storage/volumes/ ; https://www.mongodb.com/community/forums/t/docker-user-number/173895 ; https://forums.docker.com/t/running-docker-image-with-low-privileged-user-is-mixing-up-permission-on-host-system/146576",
+     "at": [
+      "/var/lib/docker/volumes/x/_data/x"
+     ]
+    },
+    {
+     "place": "/srv/<应用>/data、./data 这样绑进容器的目录",
+     "why": "同上，不在 /var/lib/docker 里",
+     "source": "https://forums.docker.com/t/running-docker-image-with-low-privileged-user-is-mixing-up-permission-on-host-system/146576",
+     "at": [
+      "/srv/x/data"
+     ]
+    },
+    {
+     "place": "只有组对不上的",
+     "why": "属主是 root，组没人认；或 passwd 的主组在 /etc/group 里没有",
+     "source": "flatcar 的文件清单",
+     "at": []
+    },
+    {
+     "place": "/etc/**、/usr/**",
+     "why": "系统目录里也会有，后果更大",
+     "source": "flatcar 的文件清单",
+     "at": [
+      "/etc/x",
+      "/usr/x"
+     ]
+    },
+    {
+     "place": "/usr/src/**、/usr/lib/node_modules/**、/usr/local/lib/node_modules/**",
+     "why": "npm、源码包保留原编号；连发行版自己的软件包也出过",
+     "source": "https://bugs.archlinux.org/task/63396",
+     "at": [
+      "/usr/src/x",
+      "/usr/lib/node_modules/x",
+      "/usr/local/lib/node_modules/x"
+     ]
+    },
+    {
+     "place": "符号链接、套接字、命名管道、设备文件自己的属主",
+     "why": "find -nouser 会算，只看普通文件的检查会漏",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/lost+found/#12345、/tmp、/var/tmp、/var/mail/<旧用户>、/var/spool/cron/crontabs/<旧用户>",
+     "why": "修复出来的文件、旧邮件、旧定时任务",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/lost+found",
+      "/tmp",
+      "/var/tmp",
+      "/var/mail",
+      "/var/spool/cron/crontabs"
+     ]
+    },
+    {
+     "place": "别的分区：/home、/srv、/data、OEM、overlay 上层",
+     "why": "账户文件在根分区，文件在另一个分区",
+     "source": "https://flatcar.org/docs/latest/reference/developer-guides/sdk-disk-partitions ; openwrt 的文件清单",
+     "at": [
+      "/srv",
+      "/data"
+     ]
+    },
+    {
+     "place": "编号特别的：4294967294（-2）、65535、2147483648 以上",
+     "why": "坏掉的或换算错的编号，按有符号数读会变成负数",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "编号 0、65534",
+     "why": "root 和 nobody 总在"
+    },
+    {
+     "place": "/var/lib/private/**、/var/cache/private/**、/var/log/private/**（61184–65519）",
+     "why": "DynamicUser 的号段，系统自己分发"
+    },
+    {
+     "place": "vfat、只读镜像的挂载点",
+     "why": "上面没有真的属主"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "100000 以上、subuid 段里的（~/.local/share/containers/**）"
+    },
+    {
+     "place": "524288–1879048191（/var/lib/machines/**）"
+    },
+    {
+     "place": "60001–60513、/home/*.homedir"
+    },
+    {
+     "place": "容器层里的属主"
+    },
+    {
+     "place": "ACL 里写着的编号（user:1234:rwx）"
+    },
+    {
+     "place": "只在 /usr/lib/passwd、/usr/lib/userdb、sysusers.d 里有的编号"
+    }
+   ]
+  },
+  {
+   "rule": "sensitive-files-protected",
+   "about": "“它那张表”里点名的文件；这里看不到表，下面列的是读者会以为表里有的两类：系统照着办的（改了就能当 root）和秘密的（读了就泄露）。",
+   "in": [
+    {
+     "place": "/etc/sudoers、/etc/sudoers.d/*、/etc/doas.conf、/etc/doas.d/*",
+     "why": "照着办的",
+     "source": "alpine 的文件清单 ; debian 的文件清单"
+    },
+    {
+     "place": "/etc/crontab、/etc/cron.d/*、/etc/cron.{hourly,daily,weekly,monthly}/*、/var/spool/cron/crontabs/*、/etc/crontabs/*、/etc/anacrontab",
+     "why": "照着办的；/var/spool/cron 和 Alpine 的 /etc/crontabs 容易漏",
+     "source": "alpine 的文件清单 ; rocky 的文件清单 ; ubuntu 的文件清单"
+    },
+    {
+     "place": "/etc/ssh/ssh_host_*_key、/etc/dropbear/dropbear_*_host_key、/etc/dropbear/initramfs/*_host_key",
+     "why": "秘密",
+     "source": "https://sources.debian.org/src/dropbear/2025.89-1/debian/README.initramfs"
+    },
+    {
+     "place": "/etc/shadow、/etc/gshadow 和带 - 的备份、/etc/security/opasswd",
+     "why": "秘密",
+     "source": "debian 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "/etc/letsencrypt/live/*/privkey.pem、/etc/letsencrypt/archive/**、/etc/ssl/private/*、/etc/pki/tls/private/*",
+     "why": "秘密",
+     "source": "https://eff-certbot.readthedocs.io/en/stable/using.html"
+    },
+    {
+     "place": "/etc/NetworkManager/system-connections/*.nmconnection、/etc/wpa_supplicant/*.conf、/etc/netplan/*.yaml、/etc/wireguard/*.conf、/etc/ppp/chap-secrets、/etc/ppp/pap-secrets、/etc/config/wireless",
+     "why": "无线口令、VPN 私钥",
+     "source": "raspios 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/krb5.keytab、/etc/samba/**、/var/lib/samba/private/*、/etc/sssd/sssd.conf、/etc/chrony/chrony.keys、/etc/chrony.keys",
+     "why": "服务的秘密",
+     "source": "ubuntu 的文件清单"
+    },
+    {
+     "place": "/etc/cryptsetup-keys.d/*.key、crypttab 第三栏指的文件",
+     "why": "加密盘的钥匙",
+     "source": "https://man7.org/linux/man-pages/man5/crypttab.5.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/user.cfg、/boot/loader/entries/*、/boot/efi/EFI/*/grub.cfg",
+     "why": "照着办的，也可能有口令散列",
+     "source": "fedora 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "/etc/ld.so.preload、/etc/ld.so.conf、/etc/ld.so.conf.d/*、/etc/ld-musl-*.path",
+     "why": "照着办的，每个程序都听它的",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html ; https://musl.libc.org/doc/1.1.24/manual.html"
+    },
+    {
+     "place": "/etc/pam.d/*、/etc/security/*、/etc/nsswitch.conf、/etc/login.defs、/etc/profile、/etc/profile.d/*、/etc/bash.bashrc、/etc/environment、/etc/inittab、/etc/rc.local、/etc/fstab、/etc/crypttab、/etc/hosts.equiv",
+     "why": "照着办的",
+     "source": "debian 的文件清单 ; rocky 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/systemd/system/**、/etc/init.d/*、/etc/udev/rules.d/*、/etc/modprobe.d/*、/etc/sysctl.d/*、/etc/polkit-1/rules.d/*、/etc/tmpfiles.d/*",
+     "why": "照着办的",
+     "source": "ubuntu 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "/etc/apt/sources.list*、/etc/apt/auth.conf*、/etc/apt/trusted.gpg.d/*、/etc/yum.repos.d/*、/etc/pki/rpm-gpg/*、/etc/apk/repositories、/etc/apk/keys/*",
+     "why": "从哪里装软件、信谁的签名；auth.conf 里有口令",
+     "source": "debian 的文件清单 ; rocky 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "/root/.ssh/**、/root/.netrc、/root/.my.cnf、/root/.docker/config.json、/root/.aws/credentials、/root/.kube/config、/etc/kubernetes/pki/*.key",
+     "why": "root 家里的秘密",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/var/lib/systemd/credential.secret、/var/lib/systemd/random-seed",
+     "why": "秘密",
+     "source": "https://systemd.io/BUILDING_IMAGES"
+    },
+    {
+     "place": "同一样东西的别处：/usr/etc/**、/usr/lib/systemd/**、/usr/share/flatcar/etc/**、/overlay/upper/etc/**",
+     "why": "系统照着办的不只在 /etc",
+     "source": "flatcar 的文件清单 ; openwrt 的文件清单 ; https://gitlab.com/fedora/bootc/tracker/-/work_items/87"
+    }
+   ],
+   "out": [
+    {
+     "place": "公钥、证书（*.crt、*.pub、/etc/ssl/certs）",
+     "why": "不是秘密，本来就该人人可读"
+    },
+    {
+     "place": "/usr/share/doc/** 里的样例",
+     "why": "系统不照着办"
+    },
+    {
+     "place": "表里没有的文件",
+     "why": "句子只说表里的；但读者看不到表，会以为常见的都在"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/etc/passwd、/etc/group"
+    },
+    {
+     "place": "服务自己的秘密，属主是那个服务（/etc/munge/munge.key、/var/lib/tor/**）"
+    },
+    {
+     "place": "表里的文件是链接，或在 Include 进来的别的路径"
+    },
+    {
+     "place": "上级目录可写"
+    }
+   ]
+  },
+  {
+   "rule": "no-stray-device-files",
+   "about": "/dev 以外、任何一处的字符设备和块设备文件，不管主次编号、权限和有没有人用。",
+   "in": [
+    {
+     "place": "/var/named/chroot/dev/{null,random,urandom,zero}",
+     "why": "服务的小根目录里真的 mknod 出来的",
+     "source": "https://bugzilla.redhat.com/show_bug.cgi?id=1308897 ; https://git.centos.org/rpms/bind/blob/c8/f/SOURCES/setup-named-chroot.sh",
+     "at": [
+      "/var/named/chroot/dev"
+     ]
+    },
+    {
+     "place": "/var/spool/postfix/dev/{random,urandom}",
+     "why": "邮件队列里的 chroot",
+     "source": "https://sources.debian.org/src/postfix/3.11.0-4/debian/NOTES",
+     "at": [
+      "/var/spool/postfix/dev"
+     ]
+    },
+    {
+     "place": "/srv/chroot/*/dev/**、/var/chroot/**/dev/**、/chroot/named/dev/**",
+     "why": "debootstrap、schroot 建的整套系统",
+     "source": "https://manpages.debian.org/bookworm/schroot/schroot.conf.5.en.html ; https://ftp.kaist.ac.kr/LDP/en/Chroot-BIND-HOWTO/Chroot-BIND-HOWTO-single.html",
+     "at": [
+      "/srv/chroot/x/dev/x",
+      "/var/chroot/x/dev/x",
+      "/chroot/named/dev/x"
+     ]
+    },
+    {
+     "place": "/var/lib/machines/*/dev/**、/var/lib/lxc/*/rootfs/dev/**",
+     "why": "容器的根目录",
+     "source": "https://man7.org/linux/man-pages/man1/systemd-nspawn.1.html ; LXC 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/machines/x/dev/x",
+      "/var/lib/lxc/x/rootfs/dev/x"
+     ]
+    },
+    {
+     "place": "/usr/lib/udev/devices/**、/lib/udev/devices/**、/etc/udev/devices/**",
+     "why": "老 udev 用来预置的节点（ppp、net/tun、loop0）",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/lib/udev/devices/x",
+      "/lib/udev/devices/x",
+      "/etc/udev/devices/x"
+     ]
+    },
+    {
+     "place": "/usr/**、/etc/**、/opt/**、/home/**、/var/**、/tmp、/var/tmp",
+     "why": "有人 mknod 的磁盘或内存节点，名字随便起，例如 /usr/share/doc/x/README 其实是 b 8 0",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/x",
+      "/etc/x",
+      "/opt/x",
+      "/home/x",
+      "/var/x",
+      "/tmp",
+      "/var/tmp"
+     ]
+    },
+    {
+     "place": "/var/tmp/dracut.*/initramfs/dev/{null,console,kmsg}、/var/tmp/mkinitramfs_*/dev/console、/var/lib/dracut/**",
+     "why": "造 initramfs 半途断掉留下的",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/tmp/dracut.x/initramfs/dev",
+      "/var/tmp/mkinitramfs_x/dev",
+      "/var/lib/dracut/x"
+     ]
+    },
+    {
+     "place": "/home、/srv、/boot 等别的分区",
+     "why": "分区不带 nodev 时照样能用",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/home",
+      "/srv",
+      "/boot"
+     ]
+    },
+    {
+     "place": "挂载点下面被盖住的：根分区里的 /proc、/sys、/run、/mnt、/home 目录中的节点",
+     "why": "开机后看不见，盘上还在",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/proc",
+      "/sys",
+      "/run",
+      "/mnt",
+      "/home"
+     ]
+    },
+    {
+     "place": "/rom/dev/**、/overlay/**",
+     "why": "只读底层里的",
+     "source": "openwrt 的文件清单",
+     "at": [
+      "/rom/dev/x",
+      "/overlay/x"
+     ]
+    },
+    {
+     "place": "隐藏的、很深的、名字怪的",
+     "why": "/dev 之外叫 dev 的目录：/usr/lib/x/dev、/dev.old、/devices",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "/dev/**（清单里 /dev/console、/dev/null、/dev/mapper/control）",
+     "why": "句子说的是 /dev 以外"
+    },
+    {
+     "place": "命名管道（/var/spool/postfix/public/pickup）、套接字",
+     "why": "不是设备文件"
+    },
+    {
+     "place": "指到 /dev/null 的链接（/etc/systemd/system/x.service -> /dev/null）",
+     "why": "是链接，屏蔽单元的正常做法"
+    },
+    {
+     "place": "initramfs、镜像文件里面的节点",
+     "why": "在归档里，不是盘上的文件"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "overlayfs 的空白标记：/var/lib/docker/overlay2/*/diff/**、/overlay/upper/** 里的 c 0 0"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/** 里的 /dev/*"
+    },
+    {
+     "place": "权限 0600 root 的节点"
+    },
+    {
+     "place": "放在以 nodev 挂载的分区上的节点"
+    },
+    {
+     "place": "tmpfiles.d、devtmpfs 规则里要在 /dev 外建节点的行（c /run/x）"
+    }
+   ]
+  },
+  {
+   "rule": "no-secrets-on-disk",
+   "about": "盘上任何文件（不看名字、扩展名、大小、目录）里的三样东西：常见写法的私钥，能认出是哪一台机器的身份，人敲过的命令的记录。",
+   "in": [
+    {
+     "place": "/etc/ssh/ssh_host_*_key",
+     "why": "私钥，也是机器身份",
+     "source": "https://launchpad.net/bugs/2039434",
+     "at": [
+      "/etc/ssh"
+     ]
+    },
+    {
+     "place": "/etc/dropbear/dropbear_*_host_key、/etc/dropbear/initramfs/dropbear_*_host_key",
+     "why": "私钥，但不是 PEM，是二进制，按 BEGIN 去找会漏",
+     "source": "https://sources.debian.org/src/dropbear/2025.89-1/debian/README.initramfs",
+     "at": [
+      "/etc/dropbear",
+      "/etc/dropbear/initramfs"
+     ]
+    },
+    {
+     "place": "/root/.ssh/*、/home/*/.ssh/*、/var/lib/*/.ssh/*",
+     "why": "名字不一定叫 id_rsa：deploy_key、github、server.pem",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/root/.ssh",
+      "/home/x/.ssh",
+      "/var/lib/x/.ssh"
+     ]
+    },
+    {
+     "place": "/etc/letsencrypt/archive/*/privkey*.pem、/etc/letsencrypt/accounts/**/private_key.json",
+     "why": "PEM；还有 JSON 写的账户钥匙（JWK，没有 BEGIN）",
+     "source": "https://eff-certbot.readthedocs.io/en/stable/using.html ; archive、accounts 这两个目录 凭记忆，没有核对到网页",
+     "at": [
+      "/etc/letsencrypt/archive/x",
+      "/etc/letsencrypt/accounts/x"
+     ]
+    },
+    {
+     "place": "/etc/ssl/private/*、/etc/pki/tls/private/*、/etc/nginx/**、/etc/apache2/**、/etc/haproxy/*.pem、/etc/postfix/**、/etc/dovecot/private/*",
+     "why": "证书和私钥在一个文件里",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/etc/ssl/private",
+      "/etc/pki/tls/private",
+      "/etc/nginx/x",
+      "/etc/apache2/x",
+      "/etc/haproxy",
+      "/etc/postfix/x",
+      "/etc/dovecot/private"
+     ]
+    },
+    {
+     "place": "/etc/wireguard/*.conf、/etc/NetworkManager/system-connections/*、/etc/netplan/*.yaml、/etc/systemd/network/*.netdev",
+     "why": "私钥只是一行 base64：PrivateKey = …",
+     "source": "https://man7.org/linux/man-pages/man8/wg.8.html",
+     "at": [
+      "/etc/wireguard",
+      "/etc/NetworkManager/system-connections",
+      "/etc/netplan",
+      "/etc/systemd/network"
+     ]
+    },
+    {
+     "place": "/etc/openvpn/**/*.conf、*.ovpn",
+     "why": "私钥夹在配置中间的 <key>…</key>",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/etc/openvpn/x"
+     ]
+    },
+    {
+     "place": "*.json（/etc/**、/opt/**、/root/**、/home/**）",
+     "why": "PEM 写在一行里，换行是 \\n 两个字",
+     "source": "https://docs.cloud.google.com/iam/docs/keys-create-delete",
+     "at": []
+    },
+    {
+     "place": "/etc/kubernetes/pki/**/*.key、/etc/kubernetes/*.conf、/root/.kube/config、/etc/rancher/k3s/k3s.yaml、*.yaml",
+     "why": "PEM 文件；还有缩进过的 PEM，或再 base64 一遍的 PEM（client-key-data）",
+     "source": "https://kubernetes.io/docs/setup/best-practices/certificates/ ; 字段名 凭记忆，没有核对到网页",
+     "at": [
+      "/etc/kubernetes/pki/x",
+      "/etc/kubernetes",
+      "/root/.kube",
+      "/etc/rancher/k3s"
+     ]
+    },
+    {
+     "place": "/root/.gnupg/private-keys-v1.d/*.key、/home/*/.gnupg/**",
+     "why": "GnuPG 的私钥，括号写法，没有 BEGIN",
+     "source": "https://www.gnupg.org/documentation/manuals/gnupg/Agent-Configuration.html",
+     "at": [
+      "/root/.gnupg/private-keys-v1.d",
+      "/home/x/.gnupg/x"
+     ]
+    },
+    {
+     "place": "/etc/pacman.d/gnupg/**",
+     "why": "装系统时每台机器自己生成的签名私钥",
+     "source": "https://man.archlinux.org/man/pacman-key.8.en",
+     "at": [
+      "/etc/pacman.d/gnupg/x"
+     ]
+    },
+    {
+     "place": "/var/lib/shim-signed/mok/MOK.priv、/var/lib/dkms/mok.key、/usr/src/linux-*/certs/signing_key.pem",
+     "why": "给内核模块签名的私钥；MOK.priv 是 DER 二进制",
+     "source": "https://manpages.debian.org/bookworm/dkms/dkms.8.en.html ; 路径 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/shim-signed/mok",
+      "/var/lib/dkms",
+      "/usr/src/linux-x/certs"
+     ]
+    },
+    {
+     "place": "/opt/**、/srv/**、/var/www/**、/usr/local/**",
+     "why": "应用带的 server.key、*.p12、*.jks、.env、config/master.key",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/opt/x",
+      "/srv/x",
+      "/var/www/x",
+      "/usr/local/x"
+     ]
+    },
+    {
+     "place": "/var/lib/cloud/instances/*/user-data.txt、cloud-config.txt、/var/lib/cloud/seed/**、/var/log/cloud-init*.log、/root/anaconda-ks.cfg",
+     "why": "装机时给的 ssh_keys、口令、令牌留了一份",
+     "source": "https://docs.cloud-init.io/en/latest/reference/modules.html ; https://pykickstart.readthedocs.io/en/latest/kickstart-docs.html",
+     "at": [
+      "/var/lib/cloud/instances/x",
+      "/var/lib/cloud/seed/x",
+      "/var/log",
+      "/root"
+     ]
+    },
+    {
+     "place": "/var/lib/tor/**/hs_ed25519_secret_key、/var/lib/tailscale/tailscaled.state、/var/lib/zerotier-one/identity.secret、/etc/salt/pki/minion/minion.pem、/etc/puppetlabs/puppet/ssl/private_keys/*、/etc/pki/consumer/key.pem、/var/lib/waagent/*.prv",
+     "why": "既是私钥又是这台机器的身份",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/tor/x",
+      "/var/lib/tailscale",
+      "/var/lib/zerotier-one",
+      "/etc/salt/pki/minion",
+      "/etc/puppetlabs/puppet/ssl/private_keys",
+      "/etc/pki/consumer",
+      "/var/lib/waagent"
+     ]
+    },
+    {
+     "place": "/etc/machine-id、/var/lib/dbus/machine-id",
+     "why": "机器身份；空文件或 uninitialized 才对。第二个文件常被忘记（不是链接时）",
+     "source": "https://systemd.io/BUILDING_IMAGES ; https://launchpad.net/bugs/2039434 ; debian 的文件清单 ; fedora 的文件清单",
+     "at": [
+      "/etc",
+      "/var/lib/dbus"
+     ]
+    },
+    {
+     "place": "/var/lib/systemd/random-seed、/loader/random-seed（ESP 上）、/var/lib/systemd/credential.secret",
+     "why": "systemd 造镜像说明里点名要删的",
+     "source": "https://systemd.io/BUILDING_IMAGES",
+     "at": [
+      "/var/lib/systemd",
+      "/loader"
+     ]
+    },
+    {
+     "place": "/var/lib/seedrng/**、/etc/urandom.seed、/var/lib/urandom/random-seed",
+     "why": "不用 systemd 的随机种子",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/var/lib/seedrng/x",
+      "/etc",
+      "/var/lib/urandom"
+     ]
+    },
+    {
+     "place": "/etc/iscsi/initiatorname.iscsi、/etc/nvme/hostnqn、/etc/nvme/hostid",
+     "why": "存储网里的身份",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/etc/iscsi",
+      "/etc/nvme"
+     ]
+    },
+    {
+     "place": "/var/lib/NetworkManager/secret_key、*.lease、/var/lib/dhcp/*.leases、/var/lib/dhcpcd/**、/etc/udev/rules.d/70-persistent-net.rules、/var/lib/cloud/data/instance-id",
+     "why": "网络上的身份：DUID、网卡地址、实例号",
+     "source": "openwrt 的文件清单 ; 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/NetworkManager",
+      "/var/lib/dhcp",
+      "/var/lib/dhcpcd/x",
+      "/etc/udev/rules.d",
+      "/var/lib/cloud/data"
+     ]
+    },
+    {
+     "place": "文件名、目录名里的机器身份：/boot/loader/entries/<id>-*.conf、/boot/<id>/、/var/log/journal/<id>/、/boot/vmlinuz-0-rescue-<id>",
+     "why": "machine-id 清空了，名字里还留着",
+     "source": "rocky 的文件清单 ; fedora 的文件清单",
+     "at": [
+      "/boot/x",
+      "/var/log/journal/x",
+      "/boot"
+     ]
+    },
+    {
+     "place": "/root/.bash_history、/home/*/.bash_history、/var/lib/*/.bash_history、/.ash_history、/root/.ash_history、.zsh_history、.histfile、.sh_history",
+     "why": "外壳的记录；服务账户的家也算（/var/lib/postgresql/.bash_history）",
+     "source": "https://www.gnu.org/software/bash/manual/html_node/Bash-History-Facilities.html ; openwrt 的文件清单",
+     "at": [
+      "/root",
+      "/home/x",
+      "/var/lib/x",
+      "/"
+     ]
+    },
+    {
+     "place": "~/.local/share/fish/fish_history、~/.psql_history、~/.mysql_history、~/.mariadb_history、~/.python_history、~/.sqlite_history、~/.rediscli_history、~/.node_repl_history、~/.irb_history",
+     "why": "别的命令行程序的记录：mysql、psql 里会有建用户带口令的语句",
+     "source": "https://fishshell.com/docs/current/cmds/history.html ; https://www.postgresql.org/docs/current/app-psql.html ; https://dev.mysql.com/doc/refman/8.4/en/mysql-logging.html ; https://docs.python.org/3/library/site.html",
+     "at": [
+      "/home/pi/.local/share/fish",
+      "/home/pi"
+     ]
+    },
+    {
+     "place": "~/.local/state/lesshst、~/.lesshst、~/.viminfo、~/.local/state/nvim/shada/main.shada、~/.nano/search_history、~/.wget-hsts、~/.local/share/mc/history",
+     "why": "里面有外壳命令（! 开头的）、搜过的字、打开过的文件",
+     "source": "https://man7.org/linux/man-pages/man1/less.1.html",
+     "at": [
+      "/home/pi/.local/state",
+      "/home/pi",
+      "/home/pi/.local/state/nvim/shada",
+      "/home/pi/.nano",
+      "/home/pi/.local/share/mc"
+     ]
+    },
+    {
+     "place": "/.snapshots/*/snapshot/**、/ostree/deploy/*/deploy/*/**、/timeshift/**、btrfs 里没有挂上的子卷",
+     "why": "正本里删掉了，旧快照里还在；镜像照样带出去",
+     "source": "https://ostreedev.github.io/ostree/deployment/ ; snapper、timeshift 凭记忆，没有核对到网页",
+     "at": [
+      "/.snapshots/x/snapshot/x",
+      "/ostree/deploy/x/deploy/x/x",
+      "/timeshift/x"
+     ]
+    },
+    {
+     "place": "/var/backups/**、/root/*.tar.gz、*.sql、*.bak、*~、.*.swp、/home/*/.local/share/Trash/files/**",
+     "why": "备份、编辑器的临时文件、回收站",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/backups/x",
+      "/root",
+      "/home/x/.local/share/Trash/files/x"
+     ]
+    },
+    {
+     "place": "很大的文件的末尾、中间（日志、数据库导出、几百 MB 的程序）",
+     "why": "只看开头一段、或者跳过大文件的检查会漏；反过来，几十字节的小文件里也可以有一把（WireGuard 的钥匙只有 44 个字）",
+     "source": "ubuntu 的文件清单",
+     "at": []
+    },
+    {
+     "place": "程序、脚本、单元里写死的私钥",
+     "why": "安装脚本里的 cat <<EOF -----BEGIN…；编进 ELF 的字符串",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/usr/share/**、/usr/lib/**",
+     "why": "软件包目录里也会有",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/usr/share/x",
+      "/usr/lib/x"
+     ]
+    },
+    {
+     "place": "别的分区：/boot/firmware、ESP、/home、OEM、数据分区",
+     "why": "树莓派的 vfat 上放 user-data、wpa_supplicant.conf、userconf.txt",
+     "source": "https://www.raspberrypi.com/news/raspberry-pi-bullseye-update-april-2022/",
+     "at": [
+      "/home"
+     ]
+    }
+   ],
+   "out": [
+    {
+     "place": "公钥、证书、*.pub、/etc/ssl/certs、/usr/share/dns/root.key、/etc/apk/keys/*.pem、/etc/unbound/root.key",
+     "why": "名字里有 key，内容是公开的"
+    },
+    {
+     "place": "空的 /etc/machine-id、写着 uninitialized 的",
+     "why": "没有身份"
+    },
+    {
+     "place": "空的 .bash_history、指到 /dev/null 的链接",
+     "why": "没有记录"
+    },
+    {
+     "place": "配着口令的口令散列",
+     "why": "账户那几条规则管"
+    },
+    {
+     "place": "/etc/adjtime、文件系统的 UUID",
+     "why": "每份镜像一样也不泄露什么"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "软件包自带的测试钥匙、例子（/usr/lib/python3*/test/certdata/*.pem、**/twisted/test/server.pem、node_modules/**/test/**、/usr/share/doc/**）"
+    },
+    {
+     "place": "用口令加了密的私钥（ENCRYPTED PRIVATE KEY、-----BEGIN OPENSSH… 带密码）"
+    },
+    {
+     "place": "压缩包、squashfs、initramfs 里的（/boot/initrd.img-* 里的主机钥匙）"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/** 里的钥匙、/var/lib/docker/swarm/**"
+    },
+    {
+     "place": "/usr/lib/sysimage/libdnf5/transaction_history.sqlite、/var/lib/dnf/history.sqlite、/var/log/apt/history.log、/var/log/auth.log 的 COMMAND="
+    },
+    {
+     "place": "令牌和口令：.netrc、.pgpass、.git-credentials、~/.aws/credentials、.env"
+    },
+    {
+     "place": "/etc/hostname、/etc/machine-info"
+    },
+    {
+     "place": "/var/lib/libuuid/clock.txt、/etc/hostid、/etc/config/network 的 ula_prefix"
+    },
+    {
+     "place": "内核里、删掉的文件里、未用的块里的"
+    }
+   ]
+  },
+  {
+   "rule": "every-file-has-an-origin",
+   "about": "系统目录里的每一个文件（普通文件和链接，有没有执行位都算），加上 /etc 和 /var 里的每一个程序（脚本或编译好的）；说明书没写、软件包不认、也不是工具从这些文件做出来的，就违反了。",
+   "in": [
+    {
+     "place": "/usr/bin、/usr/sbin、/bin、/sbin",
+     "why": "多出来的程序或链接",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/bin",
+      "/sbin"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/lib64/**、/usr/libexec/**",
+     "why": "多出来的库、模块、插件：security/pam_*.so、libnss_*.so、gconv、python 的 .pth",
+     "source": "https://docs.python.org/3/library/site.html",
+     "at": [
+      "/usr/lib/x",
+      "/usr/lib64/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/usr/lib/python3/dist-packages/**、/usr/lib/python3.*/site-packages/**、/usr/lib/node_modules/**、/var/lib/gems/**，和它们在 /usr/bin 里的链接",
+     "why": "用 pip、npm、gem 以 root 装的，系统的软件包不认",
+     "source": "https://docs.npmjs.com/cli/v11/configuring-npm/folders ; pip、gem 凭记忆，没有核对到网页",
+     "at": [
+      "/usr/lib/python3/dist-packages/x",
+      "/usr/lib/python3.x/site-packages/x",
+      "/usr/lib/node_modules/x",
+      "/var/lib/gems/x",
+      "/usr/bin"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "程序、模板、桌面项；/usr/share 里照样有可执行的",
+     "source": "ubuntu 的文件清单 ; https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-connect-set-up.html",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/src/**、/usr/include/**、/usr/games、/usr/lib/debug/**、/usr/lib/.build-id/**、/usr/lib/debug/.dwz",
+     "why": "平时没人看的；带点的目录",
+     "source": "fedora 的文件清单 ; rocky 的文件清单 ; ubuntu 的文件清单",
+     "at": [
+      "/usr/src/x",
+      "/usr/include/x",
+      "/usr/games",
+      "/usr/lib/debug/x",
+      "/usr/lib/.build-id/x",
+      "/usr/lib/debug"
+     ]
+    },
+    {
+     "place": "/usr/lib/modules/<版本>/**：updates/、extra/、misc/",
+     "why": "自己编的内核模块；删了内核剩下的目录",
+     "source": "https://manpages.debian.org/bookworm/dkms/dkms.8.en.html",
+     "at": [
+      "/usr/lib/modules/x/updates"
+     ]
+    },
+    {
+     "place": "/usr/lib/systemd/system/*、*.wants/*、/usr/lib/udev/rules.d、/usr/lib/tmpfiles.d、/usr/lib/sysctl.d、/usr/lib/modprobe.d",
+     "why": "不是程序但是系统目录里的文件；一个链接就能让东西开机运行",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html",
+     "at": [
+      "/usr/lib/systemd/system",
+      "/usr/lib/udev/rules.d",
+      "/usr/lib/tmpfiles.d",
+      "/usr/lib/sysctl.d",
+      "/usr/lib/modprobe.d"
+     ]
+    },
+    {
+     "place": "/boot/**、/boot/efi/**、/efi",
+     "why": "手工放的内核、.efi、配置",
+     "source": "alpine 的文件清单 ; raspios 的文件清单 ; fedora 的文件清单",
+     "at": [
+      "/boot/x",
+      "/boot/efi/x",
+      "/efi"
+     ]
+    },
+    {
+     "place": "软件包认得名字、但内容被换过的文件",
+     "why": "路径在登记里，内容不是软件包的",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/etc 里的程序",
+     "why": "/etc/cron.*/*、/etc/init.d/*、/etc/NetworkManager/dispatcher.d/*、/etc/network/if-*.d/*、/etc/ppp/ip-up.d/*、/etc/kernel/postinst.d/*、/etc/grub.d/*、/etc/update-motd.d/*、/etc/apt/**、/etc/acpi/**",
+     "source": "alpine 的文件清单 ; ubuntu 的文件清单",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "/usr/lib/python3*/site-packages/dnf-plugins/**、/usr/lib/yum-plugins/**、/usr/local/share/dbus-1/system-services/*、/usr/lib/dracut/modules.d/**、/usr/lib/systemd/system-generators/*、/usr/lib*/**/security/pam_*.so",
+     "why": "系统自己会去读的插件目录：多一个文件就多一段以 root 运行的代码",
+     "source": "https://www.elastic.co/security-labs/sequel-on-persistence-mechanisms ; https://www.elastic.co/security-labs/the-grand-finale-on-linux-persistence",
+     "at": [
+      "/usr/lib/python3x/site-packages/dnf-plugins/x",
+      "/usr/lib/yum-plugins/x",
+      "/usr/local/share/dbus-1/system-services",
+      "/usr/lib/dracut/modules.d/x",
+      "/usr/lib/systemd/system-generators",
+      "/usr/libx/x/security"
+     ]
+    },
+    {
+     "place": "名字骗人的：结尾带空格、和真的只差一个字",
+     "why": "/usr/sbin/nologin 后面多一个空格的那份其实是外壳",
+     "source": "https://www.elastic.co/security-labs/continuation-on-persistence-mechanisms",
+     "at": []
+    },
+    {
+     "place": "/etc/letsencrypt/renewal-hooks/**、/etc/profile.d/*.sh、/etc/rc.local、/etc/local.d/*.start、/etc/qemu-ga/**",
+     "why": "别的软件让人放脚本的地方；profile.d 没有执行位也会被执行",
+     "source": "https://eff-certbot.readthedocs.io/en/stable/using.html ; https://raw.githubusercontent.com/OpenRC/openrc/master/local.d/README",
+     "at": [
+      "/etc/letsencrypt/renewal-hooks/x",
+      "/etc/profile.d",
+      "/etc",
+      "/etc/local.d",
+      "/etc/qemu-ga/x"
+     ]
+    },
+    {
+     "place": "/var/ossec/bin/**、/var/ossec/active-response/bin/**",
+     "why": "整套软件装在 /var",
+     "source": "https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/verifying-configuration.html",
+     "at": [
+      "/var/ossec/bin/x",
+      "/var/ossec/active-response/bin/x"
+     ]
+    },
+    {
+     "place": "/var/qmail/bin/**",
+     "why": "整套软件装在 /var",
+     "source": "https://cr.yp.to/qmail/var-qmail.html",
+     "at": [
+      "/var/qmail/bin/x"
+     ]
+    },
+    {
+     "place": "/var/lib/cloud/scripts/{per-boot,per-instance,per-once}/*、/var/lib/cloud/instance/scripts/*、/var/lib/cloud/handlers/*",
+     "why": "开机由 root 运行",
+     "source": "https://docs.cloud-init.io/en/latest/reference/modules.html ; https://docs.cloud-init.io/en/latest/development/dir_layout.html",
+     "at": [
+      "/var/lib/cloud/scripts/per-boot",
+      "/var/lib/cloud/scripts/per-instance",
+      "/var/lib/cloud/scripts/per-once",
+      "/var/lib/cloud/instance/scripts",
+      "/var/lib/cloud/handlers"
+     ]
+    },
+    {
+     "place": "/var/lib/rancher/**/bin/*、/var/lib/dkms/**、/var/lib/waagent/**、/var/lib/amazon/**、/var/opt/**",
+     "why": "程序自己解开或下载的程序",
+     "source": "https://manpages.debian.org/bookworm/dkms/dkms.8.en.html ; 其余 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/rancher/x/bin",
+      "/var/lib/dkms/x",
+      "/var/lib/waagent/x",
+      "/var/lib/amazon/x",
+      "/var/opt/x"
+     ]
+    },
+    {
+     "place": "/var/www/cgi-bin/*、/var/www/**/*.cgi、/usr/lib/cgi-bin/*、/www/cgi-bin/*",
+     "why": "网页程序；OpenWrt 的在根下的 /www",
+     "source": "openwrt 的文件清单",
+     "at": [
+      "/var/www/cgi-bin",
+      "/var/www/x",
+      "/usr/lib/cgi-bin",
+      "/www/cgi-bin"
+     ]
+    },
+    {
+     "place": "/var/lib/dpkg/info/*.{preinst,postinst,prerm,postrm}",
+     "why": "软件包工具以 root 运行的脚本；多放一个假的包名也会运行",
+     "source": "ubuntu 的文件清单",
+     "at": [
+      "/var/lib/dpkg/info"
+     ]
+    },
+    {
+     "place": "/var/spool/**、/var/cache/**、/var/log/**、/var/games",
+     "why": "不该有程序的地方",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/var/spool/x",
+      "/var/cache/x",
+      "/var/log/x",
+      "/var/games"
+     ]
+    },
+    {
+     "place": "*.dpkg-old、*.dpkg-dist、*.rpmsave、*.rpmorig、*~、.#x",
+     "why": "改配置、升级留下的；/etc/init.d、/etc/cron.d 里的还可能有执行位",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "/home、/root、/tmp、/var/tmp、/run、/dev、/proc、/sys",
+     "why": "报告自己说了家和临时目录不看；开机才有的不算"
+    },
+    {
+     "place": "/etc 里的配置（不是程序）",
+     "why": "句子对 /etc 只说程序"
+    },
+    {
+     "place": "/var 里的数据、日志、缓存",
+     "why": "同上"
+    },
+    {
+     "place": "ld.so.cache、locale-archive、mime.cache、gschemas.compiled、modules.dep、__pycache__、/usr/share/info/dir、initramfs",
+     "why": "“工具从这些文件做出来的”"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/usr/local/**"
+    },
+    {
+     "place": "/opt/**、/srv/**"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/**"
+    },
+    {
+     "place": "/var/lib/flatpak/**、/var/lib/snapd/snaps/*.snap、/var/lib/snapd/snap/**"
+    },
+    {
+     "place": "/etc 里没有执行位、但会被执行的（/etc/profile.d/*.sh、/etc/bash_completion.d、/etc/cron.d 里的一行命令）"
+    },
+    {
+     "place": "空目录、多出来的目录"
+    },
+    {
+     "place": "删掉的软件包留下的配置（dpkg 的 rc 状态）"
+    }
+   ]
+  },
+  {
+   "rule": "programs-can-start",
+   "about": "每一个给这台机器用的程序，编译好的（ELF）和 #! 开头的脚本都算，不管在哪个目录、有没有扩展名：它的解释器、直接和间接要的库、点名要的符号版本都要找得到。",
+   "in": [
+    {
+     "place": "/lib/**、/lib64/**、/lib32/**",
+     "why": "没有合并 /usr 的系统，程序和库不在 /usr",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/lib/x",
+      "/lib64/x",
+      "/lib32/x"
+     ]
+    },
+    {
+     "place": "单元 ExecStart=、/etc/inittab、/etc/rc.local、crontab、init= 里写着的任意路径",
+     "why": "开机脚本自己引到的地方，不在任何一张目录表里",
+     "source": "https://learn.sparkfun.com/tutorials/how-to-run-a-raspberry-pi-program-on-startup/method-1-rclocal ; https://tomshardware.com/how-to/run-script-at-boot-raspberry-pi",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "链接指过去的真文件：/etc/alternatives/*、/usr/bin/x -> /opt/x/bin/x、/usr/local/bin/x -> ../lib/node_modules/…",
+     "why": "链接在常见目录，程序在别处",
+     "source": "debian 的文件清单",
+     "at": [
+      "/usr/bin/x",
+      "/usr/local/bin/x"
+     ]
+    },
+    {
+     "place": "别的分区：/oem/**、/home/**、/srv/**、/data/**",
+     "why": "程序在另一个分区上",
+     "source": "https://flatcar.org/docs/latest/reference/developer-guides/sdk-disk-partitions ; 凭记忆，没有核对到网页",
+     "at": [
+      "/home/x",
+      "/srv/x",
+      "/data/x"
+     ]
+    },
+    {
+     "place": "名字怪的、隐藏的、很深的",
+     "why": "名字是 [、带空格、中文、反斜杠、换行、以 - 开头；上级目录以 . 开头；十几层深",
+     "source": "debian 的文件清单 ; ubuntu 的文件清单 ; fedora 的文件清单 ; https://community.bitwarden.com/t/can-the-desktop-client-print-its-version-via-the-cli/89613",
+     "at": []
+    },
+    {
+     "place": "/usr/bin、/usr/sbin、/bin、/sbin",
+     "why": "程序",
+     "source": "debian 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/bin",
+      "/sbin"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/libexec/**",
+     "why": "不在 PATH 里的程序；Debian 的库没有执行位（0644），看执行位会漏",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单",
+     "at": [
+      "/usr/lib/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "程序也会在这里",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单 ; https://github.com/nikip72/CVE-2021-39273-CVE-2021-39274",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/src/linux-headers-*/scripts/**、/usr/src/linux-headers-*/tools/**",
+     "why": "源码目录里真有编译好的 ELF",
+     "source": "ubuntu 的文件清单 ; flatcar 的文件清单 ; raspios 的文件清单",
+     "at": [
+      "/usr/src/linux-headers-x/scripts/x",
+      "/usr/src/linux-headers-x/tools/x"
+     ]
+    },
+    {
+     "place": "/usr/local/**",
+     "why": "自己下载的单个程序",
+     "source": "https://docs.k3s.io/installation/configuration",
+     "at": [
+      "/usr/local/x"
+     ]
+    },
+    {
+     "place": "/opt/**",
+     "why": "自带库的整包软件，很深",
+     "source": "https://docs.gitlab.com/administration/operations/fast_ssh_key_lookup/ ; https://kata-containers.github.io/kata-containers/how-to/how-to-build-and-deploy-local-artifacts/ ; https://aur.archlinux.org/packages/visual-studio-code-bin?O=100",
+     "at": [
+      "/opt/x"
+     ]
+    },
+    {
+     "place": "/srv/**、/var/www/**、/www/**",
+     "why": "服务和网页程序",
+     "source": "openwrt 的文件清单",
+     "at": [
+      "/srv/x",
+      "/var/www/x",
+      "/www/x"
+     ]
+    },
+    {
+     "place": "/var/lib/**、/var/ossec/bin/**、/var/qmail/bin/**、/var/opt/**",
+     "why": "装在 /var 的程序",
+     "source": "https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/verifying-configuration.html ; https://cr.yp.to/qmail/var-qmail.html ; k3s 的路径 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/x",
+      "/var/ossec/bin/x",
+      "/var/qmail/bin/x",
+      "/var/opt/x"
+     ]
+    },
+    {
+     "place": "/home/*/.local/bin、/home/*/bin、/root/.cargo/bin、~/.local/share/Steam/**、~/.nvm、~/.pyenv、~/venv/**",
+     "why": "家目录里的，很深、带点的目录",
+     "source": "https://gitlab.archlinux.org/archlinux/packaging/packages/glibc/-/work_items/19 ; https://uapi-group.org/specifications/specs/linux_file_system_hierarchy/",
+     "at": [
+      "/home/x/.local/bin",
+      "/home/x/bin",
+      "/root/.cargo/bin",
+      "/home/pi/.local/share/Steam/x",
+      "/home/pi",
+      "/home/pi/venv/x"
+     ]
+    },
+    {
+     "place": "/etc/**",
+     "why": "/etc 里也有程序",
+     "source": "ubuntu 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/etc/x"
+     ]
+    },
+    {
+     "place": "/etc/init.d/*、/etc/cron.*/*、/etc/grub.d/*、/etc/kernel/**、/etc/NetworkManager/dispatcher.d/*、/etc/update-motd.d/*",
+     "why": "脚本的 #! 指到没装的解释器",
+     "source": "ubuntu 的文件清单 ; rocky 的文件清单",
+     "at": [
+      "/etc/init.d",
+      "/etc/cron.x",
+      "/etc/grub.d",
+      "/etc/kernel/x",
+      "/etc/NetworkManager/dispatcher.d",
+      "/etc/update-motd.d"
+     ]
+    },
+    {
+     "place": "解释器本身是脚本，或带参数",
+     "why": "#!/bin/sh /etc/rc.common（OpenWrt）、#!/usr/bin/env /lib/init/init-d-script（Debian）、#!/usr/sbin/nft -f、#!/sbin/openrc-run：真正需要的是后面那个文件",
+     "source": "openwrt 的文件清单 ; debian 的文件清单 ; alpine 的文件清单",
+     "at": []
+    },
+    {
+     "place": "#!/usr/bin/env X、#!/usr/bin/env -S X",
+     "why": "env 在，X 不在",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "不寻常的 ELF 解释器",
+     "why": "/lib/klibc-*.so、/lib/ld-musl-*.so.1、/lib/ld-linux.so.2（32 位）、/opt/x/lib/ld.so",
+     "source": "debian 的文件清单 ; ubuntu 的文件清单",
+     "at": []
+    },
+    {
+     "place": "版本不够",
+     "why": "要 GLIBC_2.38、GLIBCXX_3.4.32、OPENSSL_3.2.0，库在、版本不在；要 libssl.so.1.1、libcrypt.so.1",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "间接的",
+     "why": "程序的库都在，库自己要的库不在；库是指到空处的链接",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "靠 RUNPATH、$ORIGIN、LD_LIBRARY_PATH 才找到库的程序",
+     "why": "/opt 整包软件：程序挪了地方就找不到",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": []
+    },
+    {
+     "place": "虚拟环境里的脚本",
+     "why": "#!/build/app/venv/bin/python：构建时的路径，成品里没有",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/var/lib/dpkg/info/*、/usr/share/bug/*/script、/usr/share/initramfs-tools/hooks/*",
+     "why": "软件包自带、偶尔才运行的脚本",
+     "source": "debian 的文件清单",
+     "at": [
+      "/var/lib/dpkg/info",
+      "/usr/share/bug/x",
+      "/usr/share/initramfs-tools/hooks"
+     ]
+    },
+    {
+     "place": "写坏的 #!",
+     "why": "行尾有 \\r（Windows 换行）、#! 前面有 BOM；另外 #! 后面有空格是对的，但按固定位置取名字的检查会取错",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "静态编译的程序",
+     "why": "不要解释器也不要库"
+    },
+    {
+     "place": "别的处理器的程序、固件",
+     "why": "“给这台机器用的”把它们排除了"
+    },
+    {
+     "place": "/usr/lib/debug/**",
+     "why": "只有调试信息的 ELF，不是拿来启动的"
+    },
+    {
+     "place": "没有执行位、名字叫 *.py、*.pl 的模块",
+     "why": "是给别的程序读进去的"
+    },
+    {
+     "place": "/usr/lib/python3/…/*.exe、*.efi",
+     "why": "Windows、固件的程序"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/usr/share/doc/*/examples/**"
+    },
+    {
+     "place": "/usr/src/**/*.sh、*.pl"
+    },
+    {
+     "place": "插件和库本身：security/pam_*.so、python 的 *.so、gconv、qemu 模块"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/**；/var/lib/machines；/srv/chroot"
+    },
+    {
+     "place": "没有执行位的 ELF 程序"
+    },
+    {
+     "place": "用 python -m、sh x.sh 启动的、没有 #! 的脚本"
+    },
+    {
+     "place": "initramfs 里的程序"
+    }
+   ]
+  },
+  {
+   "rule": "programs-fit-the-machine",
+   "about": "每一个 ELF 程序和每一个库，处理器种类（还有 32/64 位、大小端、需要的指令等级）要和这台机器一样；除非它放的地方或来历一看就是给别的处理器的。",
+   "in": [
+    {
+     "place": "/lib/**、/lib64/**、/lib32/**",
+     "why": "没有合并 /usr 的系统，程序和库不在 /usr",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/lib/x",
+      "/lib64/x",
+      "/lib32/x"
+     ]
+    },
+    {
+     "place": "单元 ExecStart=、/etc/inittab、/etc/rc.local、crontab、init= 里写着的任意路径",
+     "why": "开机脚本自己引到的地方，不在任何一张目录表里",
+     "source": "https://learn.sparkfun.com/tutorials/how-to-run-a-raspberry-pi-program-on-startup/method-1-rclocal ; https://tomshardware.com/how-to/run-script-at-boot-raspberry-pi",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "链接指过去的真文件：/etc/alternatives/*、/usr/bin/x -> /opt/x/bin/x、/usr/local/bin/x -> ../lib/node_modules/…",
+     "why": "链接在常见目录，程序在别处",
+     "source": "debian 的文件清单",
+     "at": [
+      "/usr/bin/x",
+      "/usr/local/bin/x"
+     ]
+    },
+    {
+     "place": "别的分区：/oem/**、/home/**、/srv/**、/data/**",
+     "why": "程序在另一个分区上",
+     "source": "https://flatcar.org/docs/latest/reference/developer-guides/sdk-disk-partitions ; 凭记忆，没有核对到网页",
+     "at": [
+      "/home/x",
+      "/srv/x",
+      "/data/x"
+     ]
+    },
+    {
+     "place": "名字怪的、隐藏的、很深的",
+     "why": "名字是 [、带空格、中文、反斜杠、换行、以 - 开头；上级目录以 . 开头；十几层深",
+     "source": "debian 的文件清单 ; ubuntu 的文件清单 ; fedora 的文件清单 ; https://community.bitwarden.com/t/can-the-desktop-client-print-its-version-via-the-cli/89613",
+     "at": []
+    },
+    {
+     "place": "/usr/bin、/usr/sbin、/bin、/sbin",
+     "why": "程序",
+     "source": "debian 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/bin",
+      "/sbin"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/libexec/**",
+     "why": "不在 PATH 里的程序；Debian 的库没有执行位（0644），看执行位会漏",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单",
+     "at": [
+      "/usr/lib/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "程序也会在这里",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单 ; https://github.com/nikip72/CVE-2021-39273-CVE-2021-39274",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/src/linux-headers-*/scripts/**、/usr/src/linux-headers-*/tools/**",
+     "why": "源码目录里真有编译好的 ELF",
+     "source": "ubuntu 的文件清单 ; flatcar 的文件清单 ; raspios 的文件清单",
+     "at": [
+      "/usr/src/linux-headers-x/scripts/x",
+      "/usr/src/linux-headers-x/tools/x"
+     ]
+    },
+    {
+     "place": "/usr/local/**",
+     "why": "自己下载的单个程序",
+     "source": "https://docs.k3s.io/installation/configuration",
+     "at": [
+      "/usr/local/x"
+     ]
+    },
+    {
+     "place": "/opt/**",
+     "why": "自带库的整包软件，很深",
+     "source": "https://docs.gitlab.com/administration/operations/fast_ssh_key_lookup/ ; https://kata-containers.github.io/kata-containers/how-to/how-to-build-and-deploy-local-artifacts/ ; https://aur.archlinux.org/packages/visual-studio-code-bin?O=100",
+     "at": [
+      "/opt/x"
+     ]
+    },
+    {
+     "place": "/srv/**、/var/www/**、/www/**",
+     "why": "服务和网页程序",
+     "source": "openwrt 的文件清单",
+     "at": [
+      "/srv/x",
+      "/var/www/x",
+      "/www/x"
+     ]
+    },
+    {
+     "place": "/var/lib/**、/var/ossec/bin/**、/var/qmail/bin/**、/var/opt/**",
+     "why": "装在 /var 的程序",
+     "source": "https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/verifying-configuration.html ; https://cr.yp.to/qmail/var-qmail.html ; k3s 的路径 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/x",
+      "/var/ossec/bin/x",
+      "/var/qmail/bin/x",
+      "/var/opt/x"
+     ]
+    },
+    {
+     "place": "/home/*/.local/bin、/home/*/bin、/root/.cargo/bin、~/.local/share/Steam/**、~/.nvm、~/.pyenv、~/venv/**",
+     "why": "家目录里的，很深、带点的目录",
+     "source": "https://gitlab.archlinux.org/archlinux/packaging/packages/glibc/-/work_items/19 ; https://uapi-group.org/specifications/specs/linux_file_system_hierarchy/",
+     "at": [
+      "/home/x/.local/bin",
+      "/home/x/bin",
+      "/root/.cargo/bin",
+      "/home/pi/.local/share/Steam/x",
+      "/home/pi",
+      "/home/pi/venv/x"
+     ]
+    },
+    {
+     "place": "/etc/**",
+     "why": "/etc 里也有程序",
+     "source": "ubuntu 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/etc/x"
+     ]
+    },
+    {
+     "place": "/usr/local/bin/<单个程序>",
+     "why": "下错了架构的下载：在 arm64 上放了 amd64 的 kubectl、jq、node_exporter",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/local/bin/x"
+     ]
+    },
+    {
+     "place": "**/node_modules/**/prebuilds/<平台>-<架构>/*.node、**/node_modules/@esbuild/*/bin/*",
+     "why": "一个 npm 包里带着好几种架构的；扩展名是 .node",
+     "source": "https://github.com/prebuild/prebuildify",
+     "at": []
+    },
+    {
+     "place": "**/site-packages/**/*.so、**/dist-packages/**/*.so",
+     "why": "Python 轮子里的库；名字里写着架构（*.cpython-313-x86_64-linux-gnu.so）",
+     "source": "rocky 的文件清单 ; fedora 的文件清单",
+     "at": []
+    },
+    {
+     "place": "没有执行位的库、没有扩展名的库",
+     "why": "Debian 的库是 0644；libfoo.so.1.2.3；插件目录里的 *.so",
+     "source": "debian 的文件清单",
+     "at": []
+    },
+    {
+     "place": "/lib/modules/<版本>/**/*.ko",
+     "why": "也是 ELF，也要对得上处理器",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/lib/modules/x/x"
+     ]
+    },
+    {
+     "place": "静态库和目标文件 *.a、*.o",
+     "why": "归档里是别的架构",
+     "source": "ubuntu 的文件清单 ; raspios 的文件清单",
+     "at": []
+    },
+    {
+     "place": "指令等级",
+     "why": "x86-64-v3 编的程序放在 v1 的机器上；/usr/lib64/glibc-hwcaps/x86-64-v3/ 里的则是分开放的",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "/usr/lib/firmware/**、/lib/firmware/**、/usr/lib/raspi-firmware/*.elf、/boot/firmware/start*.elf",
+     "why": "给网卡、显卡、树莓派图形核的，也是 ELF，有的还带执行位（清单里 start.elf 是 0755）"
+    },
+    {
+     "place": "/usr/lib/<别的三元组>/**、/usr/<三元组>/**、/usr/lib32、/usr/libx32",
+     "why": "多架构、交叉编译，目录名就是架构"
+    },
+    {
+     "place": "/usr/share/qemu/**、/usr/lib/grub/**、/usr/lib/syslinux/**、*.efi",
+     "why": "给虚拟机、固件的"
+    },
+    {
+     "place": "BPF 目标文件（*.bpf.o）",
+     "why": "给内核里的虚拟机"
+    },
+    {
+     "place": "/usr/lib/python3/**/*.exe、*.dll",
+     "why": "Windows 的"
+    },
+    {
+     "place": "/usr/lib/debug/**",
+     "why": "调试信息"
+    },
+    {
+     "place": "脚本",
+     "why": "没有处理器种类"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "装了 qemu-user 和 binfmt_misc 之后的外来程序"
+    },
+    {
+     "place": "多架构装了一半：/usr/lib/i386-linux-gnu 在，解释器不在"
+    },
+    {
+     "place": "node_modules 里 prebuilds/darwin-x64、win32-x64"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/** 里别的架构的镜像"
+    },
+    {
+     "place": "/boot 里的内核、.efi"
+    },
+    {
+     "place": "32 位 ARM 程序在只会 64 位的处理器上"
+    }
+   ]
+  },
+  {
+   "rule": "programs-hardened",
+   "about": "每个给这台机器用的 ELF 程序都是 PIE、都带 RELRO；这些程序和所有的库（插件也算）都不要求可执行的栈（PT_GNU_STACK 带 E，或者干脆没有这一项）。",
+   "in": [
+    {
+     "place": "/lib/**、/lib64/**、/lib32/**",
+     "why": "没有合并 /usr 的系统，程序和库不在 /usr",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/lib/x",
+      "/lib64/x",
+      "/lib32/x"
+     ]
+    },
+    {
+     "place": "单元 ExecStart=、/etc/inittab、/etc/rc.local、crontab、init= 里写着的任意路径",
+     "why": "开机脚本自己引到的地方，不在任何一张目录表里",
+     "source": "https://learn.sparkfun.com/tutorials/how-to-run-a-raspberry-pi-program-on-startup/method-1-rclocal ; https://tomshardware.com/how-to/run-script-at-boot-raspberry-pi",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "链接指过去的真文件：/etc/alternatives/*、/usr/bin/x -> /opt/x/bin/x、/usr/local/bin/x -> ../lib/node_modules/…",
+     "why": "链接在常见目录，程序在别处",
+     "source": "debian 的文件清单",
+     "at": [
+      "/usr/bin/x",
+      "/usr/local/bin/x"
+     ]
+    },
+    {
+     "place": "别的分区：/oem/**、/home/**、/srv/**、/data/**",
+     "why": "程序在另一个分区上",
+     "source": "https://flatcar.org/docs/latest/reference/developer-guides/sdk-disk-partitions ; 凭记忆，没有核对到网页",
+     "at": [
+      "/home/x",
+      "/srv/x",
+      "/data/x"
+     ]
+    },
+    {
+     "place": "名字怪的、隐藏的、很深的",
+     "why": "名字是 [、带空格、中文、反斜杠、换行、以 - 开头；上级目录以 . 开头；十几层深",
+     "source": "debian 的文件清单 ; ubuntu 的文件清单 ; fedora 的文件清单 ; https://community.bitwarden.com/t/can-the-desktop-client-print-its-version-via-the-cli/89613",
+     "at": []
+    },
+    {
+     "place": "/usr/bin、/usr/sbin、/bin、/sbin",
+     "why": "程序",
+     "source": "debian 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/usr/bin",
+      "/usr/sbin",
+      "/bin",
+      "/sbin"
+     ]
+    },
+    {
+     "place": "/usr/lib/**、/usr/libexec/**",
+     "why": "不在 PATH 里的程序；Debian 的库没有执行位（0644），看执行位会漏",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单",
+     "at": [
+      "/usr/lib/x",
+      "/usr/libexec/x"
+     ]
+    },
+    {
+     "place": "/usr/share/**",
+     "why": "程序也会在这里",
+     "source": "ubuntu 的文件清单 ; debian 的文件清单 ; https://github.com/nikip72/CVE-2021-39273-CVE-2021-39274",
+     "at": [
+      "/usr/share/x"
+     ]
+    },
+    {
+     "place": "/usr/src/linux-headers-*/scripts/**、/usr/src/linux-headers-*/tools/**",
+     "why": "源码目录里真有编译好的 ELF",
+     "source": "ubuntu 的文件清单 ; flatcar 的文件清单 ; raspios 的文件清单",
+     "at": [
+      "/usr/src/linux-headers-x/scripts/x",
+      "/usr/src/linux-headers-x/tools/x"
+     ]
+    },
+    {
+     "place": "/usr/local/**",
+     "why": "自己下载的单个程序",
+     "source": "https://docs.k3s.io/installation/configuration",
+     "at": [
+      "/usr/local/x"
+     ]
+    },
+    {
+     "place": "/opt/**",
+     "why": "自带库的整包软件，很深",
+     "source": "https://docs.gitlab.com/administration/operations/fast_ssh_key_lookup/ ; https://kata-containers.github.io/kata-containers/how-to/how-to-build-and-deploy-local-artifacts/ ; https://aur.archlinux.org/packages/visual-studio-code-bin?O=100",
+     "at": [
+      "/opt/x"
+     ]
+    },
+    {
+     "place": "/srv/**、/var/www/**、/www/**",
+     "why": "服务和网页程序",
+     "source": "openwrt 的文件清单",
+     "at": [
+      "/srv/x",
+      "/var/www/x",
+      "/www/x"
+     ]
+    },
+    {
+     "place": "/var/lib/**、/var/ossec/bin/**、/var/qmail/bin/**、/var/opt/**",
+     "why": "装在 /var 的程序",
+     "source": "https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/verifying-configuration.html ; https://cr.yp.to/qmail/var-qmail.html ; k3s 的路径 凭记忆，没有核对到网页",
+     "at": [
+      "/var/lib/x",
+      "/var/ossec/bin/x",
+      "/var/qmail/bin/x",
+      "/var/opt/x"
+     ]
+    },
+    {
+     "place": "/home/*/.local/bin、/home/*/bin、/root/.cargo/bin、~/.local/share/Steam/**、~/.nvm、~/.pyenv、~/venv/**",
+     "why": "家目录里的，很深、带点的目录",
+     "source": "https://gitlab.archlinux.org/archlinux/packaging/packages/glibc/-/work_items/19 ; https://uapi-group.org/specifications/specs/linux_file_system_hierarchy/",
+     "at": [
+      "/home/x/.local/bin",
+      "/home/x/bin",
+      "/root/.cargo/bin",
+      "/home/pi/.local/share/Steam/x",
+      "/home/pi",
+      "/home/pi/venv/x"
+     ]
+    },
+    {
+     "place": "/etc/**",
+     "why": "/etc 里也有程序",
+     "source": "ubuntu 的文件清单 ; alpine 的文件清单",
+     "at": [
+      "/etc/x"
+     ]
+    },
+    {
+     "place": "自己编的、下载的 Go、Rust、Zig、Pascal、老 C 程序",
+     "why": "Go 默认编出来的多半不是 PIE",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "/usr/lib/klibc/bin/**",
+     "why": "发行版自己带的特殊程序，用另一套 C 库",
+     "source": "debian 的文件清单 ; ubuntu 的文件清单 ; raspios 的文件清单",
+     "at": [
+      "/usr/lib/klibc/bin/x"
+     ]
+    },
+    {
+     "place": "插件目录里的库：/usr/lib/postgresql/*/lib/*.so",
+     "why": "要可执行栈的真例子",
+     "source": "https://lists.debian.org/debian-glibc/2025/02/msg00035.html",
+     "at": []
+    },
+    {
+     "place": "/usr/lib/python3/dist-packages/**/*.so、**/site-packages/**/*.so",
+     "why": "Python 扩展",
+     "source": "https://lists.debian.org/debian-ai/2025/02/msg00143.html",
+     "at": [
+      "/usr/lib/python3/dist-packages/x"
+     ]
+    },
+    {
+     "place": "~/.local/share/Steam/**/*.so、/opt/nvidia/**/*.so、/opt/**/*.so",
+     "why": "闭源软件带的库",
+     "source": "https://gitlab.archlinux.org/archlinux/packaging/packages/glibc/-/work_items/19 ; https://forums.developer.nvidia.com/t/nvhpc-25-3-libaccdevaux-so-fails-to-dlopen-on-glibc-2-41-cannot-enable-executable-stack-invalid-argument/331308",
+     "at": [
+      "/home/pi/.local/share/Steam/x",
+      "/opt/nvidia/x",
+      "/opt/x"
+     ]
+    },
+    {
+     "place": "没有 PT_GNU_STACK 这一项的库",
+     "why": "手写汇编忘了 .note.GNU-stack：默认就算要可执行的栈",
+     "source": "https://bugzilla.mozilla.org/show_bug.cgi?id=2031748 ; https://lintian.debian.org/tags/executable-stack-in-shared-library",
+     "at": []
+    },
+    {
+     "place": "扩展名不是 .so 的库",
+     "why": "*.node、*.so.1.2.3、没有扩展名的 PAM 过滤器（security/pam_filter/upperLOWER）",
+     "source": "fedora 的文件清单 ; rocky 的文件清单",
+     "at": []
+    },
+    {
+     "place": "静态程序（ET_EXEC、static-pie）",
+     "why": "没有解释器，也该是 PIE",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "脚本",
+     "why": "没有这几样"
+    },
+    {
+     "place": "别的处理器的、固件、*.efi、/usr/lib/grub/**/kernel.exec",
+     "why": "不是给这台机器的 Linux 用的"
+    },
+    {
+     "place": "/usr/lib/modules/**/*.ko、vdso*.so",
+     "why": "内核的，不是程序或库"
+    },
+    {
+     "place": "*.o、*.a",
+     "why": "还没有连成程序"
+    },
+    {
+     "place": "/usr/lib/debug/**",
+     "why": "调试信息"
+    },
+    {
+     "place": "没有 -z now（只有部分 RELRO）",
+     "why": "报告自己说只数一数，不算错"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "动态库没有 RELRO"
+    },
+    {
+     "place": "解释器自己（ld-linux*.so、ld-musl）"
+    },
+    {
+     "place": "/usr/src/**/scripts/** 里编译好的工具"
+    },
+    {
+     "place": "只在运行时要可执行内存的（JIT）"
+    },
+    {
+     "place": "/var/lib/docker/overlay2/*/diff/**、/var/lib/containers/storage/overlay/*/diff/**、~/.local/share/containers/storage/overlay/*/diff/**、/var/snap/docker/common/var-lib-docker/** 里的程序"
+    }
+   ]
+  },
+  {
+   "rule": "library-paths-safe",
+   "about": "程序和加载器会去找库的每一个目录（写在 ELF 的 RPATH、RUNPATH 里的，写在加载器配置里的，写在环境里的，写死的），连同它们的上级：除了 root 和程序自己的主人，谁都放不进东西；目录还不存在、但别人建得出来的也算。",
+   "in": [
+    {
+     "place": "ELF 里的 DT_RPATH、DT_RUNPATH（见“程序在哪些地方”：/usr/bin、/usr/lib/**、/usr/libexec/**、/usr/share/**、/usr/src/**、/opt/**、/usr/local/**、/home/**、/var/**）",
+     "why": "指到 /tmp、/var/tmp、/home/<打包的人>/build/lib 的",
+     "source": "https://access.redhat.com/security/cve/CVE-2008-1951",
+     "at": []
+    },
+    {
+     "place": "库自己的 RUNPATH（*.so、插件、Python 扩展、PAM 模块）",
+     "why": "程序没有问题，它带进来的库有",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": []
+    },
+    {
+     "place": "RUNPATH 里的相对路径和空的一段（“.”、“lib”、“:/usr/lib”）",
+     "why": "等于当前目录，站在哪里就从哪里装库",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html ; https://access.redhat.com/security/cve/CVE-2017-16997",
+     "at": []
+    },
+    {
+     "place": "$ORIGIN",
+     "why": "程序所在的目录；程序放在 /tmp、/home 或 0777 的 /opt/x/bin 时，就等于那里",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": []
+    },
+    {
+     "place": "/etc/ld.so.conf、/etc/ld.so.conf.d/*.conf、里面的 include",
+     "why": "每个程序都会去的目录；/usr/local/lib、/opt/x/lib",
+     "source": "raspios 的文件清单 ; debian 的文件清单",
+     "at": [
+      "/etc",
+      "/etc/ld.so.conf.d"
+     ]
+    },
+    {
+     "place": "/usr/lib/ld.so.conf、/usr/lib/ld.so.conf.d",
+     "why": "加载器配置不在 /etc",
+     "source": "flatcar 的文件清单",
+     "at": [
+      "/usr/lib",
+      "/usr/lib/ld.so.conf.d"
+     ]
+    },
+    {
+     "place": "/usr/local/lib（和 /usr/local/lib/<三元组>）",
+     "why": "默认就在 ld.so.conf 里；目录可能是 2775 root:staff",
+     "source": "https://www.debian.org/doc/debian-policy/ch-opersys.html",
+     "at": [
+      "/usr/local/lib"
+     ]
+    },
+    {
+     "place": "/etc/ld.so.preload",
+     "why": "列在里面的库，每个程序（包括 setuid 的）都装；这份文件平常不存在（八份清单里都没有）",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html ; https://www.elastic.co/security-labs/continuation-on-persistence-mechanisms",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "/etc/ld-musl-<架构>.path",
+     "why": "musl 的找库路径；没有时是 /lib:/usr/local/lib:/usr/lib",
+     "source": "https://musl.libc.org/doc/1.1.24/manual.html ; alpine 的文件清单 ; openwrt 的文件清单",
+     "at": [
+      "/etc"
+     ]
+    },
+    {
+     "place": "LD_LIBRARY_PATH、LD_PRELOAD、LD_AUDIT 写在：/etc/environment、/etc/profile.d/*.sh、/etc/security/pam_env.conf、单元的 Environment= 和 EnvironmentFile=、/etc/default/*、/etc/conf.d/*、/etc/init.d/*、crontab",
+     "why": "对那之后启动的每个程序都有效",
+     "source": "https://docs.nvidia.com/cuda/cuda-installation-guide-linux/ ; https://www.elastic.co/security-labs/continuation-on-persistence-mechanisms",
+     "at": [
+      "/etc/profile.d",
+      "/etc/security",
+      "/etc/default",
+      "/etc/conf.d",
+      "/etc/init.d"
+     ]
+    },
+    {
+     "place": "/usr/bin、/opt/*/bin 里的外壳包装脚本",
+     "why": "export LD_LIBRARY_PATH=/opt/x/lib:$LD_LIBRARY_PATH：变量为空时多出一个空段",
+     "source": "凭记忆，没有核对到网页",
+     "at": [
+      "/usr/bin",
+      "/opt/x/bin"
+     ]
+    },
+    {
+     "place": "目录的每一级上级，和链接指过去的目录",
+     "why": "/opt/x/lib 属于 root，但 /opt/x 属于 deploy",
+     "source": "凭记忆，没有核对到网页",
+     "at": []
+    },
+    {
+     "place": "不存在的目录",
+     "why": "RUNPATH=/opt/build/lib 没有这个目录：/opt 只有 root 写得了就安全；/tmp/build/lib 谁都能建",
+     "source": "https://access.redhat.com/security/cve/CVE-2008-1951",
+     "at": []
+    },
+    {
+     "place": "glibc-hwcaps、$LIB、$PLATFORM 展开出来的子目录",
+     "why": "父目录安全、子目录 0777",
+     "source": "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+     "at": []
+    }
+   ],
+   "out": [
+    {
+     "place": "静态程序",
+     "why": "不找库"
+    },
+    {
+     "place": "别的处理器的程序",
+     "why": "句子说“给这台机器用的”"
+    },
+    {
+     "place": "$ORIGIN/../lib，而且程序那棵目录都属于 root",
+     "why": "只有 root 放得进去"
+    },
+    {
+     "place": "程序和库目录都属于同一个普通用户",
+     "why": "句子放过了“程序自己的所有者”"
+    },
+    {
+     "place": "用户自己的 ~/.bashrc 里的 LD_LIBRARY_PATH",
+     "why": "只影响他自己"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "python 的 sys.path、perl 的 @INC、NODE_PATH、Lua 的路径、/usr/lib/python3/dist-packages/*.pth"
+    },
+    {
+     "place": "dlopen 的插件目录：PAM、NSS、OpenSSL 的 engines、GStreamer、gconv"
+    },
+    {
+     "place": "组可写而组里没有人（2775 root:staff）"
+    },
+    {
+     "place": "ld.so.cache 里过期的一行"
+    },
+    {
+     "place": "普通用户拥有、root 会运行的程序，RUNPATH 指到它自己的目录"
+    }
+   ]
+  },
+  {
+   "rule": "init-can-start",
+   "about": "内核最先运行的那个程序（默认按 /sbin/init、/etc/init、/bin/init、/bin/sh 找，或者内核命令行 init= 指的），连同它的链接、解释器和库；这一条不是“每一个”，但能出错的地方很多。",
+   "in": [
+    {
+     "place": "/sbin/init、/usr/sbin/init、/usr/bin/init",
+     "why": "多半是链接；链的每一环都要在：/sbin -> usr/sbin，init -> ../lib/systemd/systemd",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; flatcar 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "/usr/lib/systemd/systemd",
+     "why": "没有执行位、内容坏了、处理器不对",
+     "source": "https://docs.kernel.org/admin-guide/init.html"
+    },
+    {
+     "place": "/usr/lib/systemd/libsystemd-core-*.so、libsystemd-shared-*.so、/usr/lib/<三元组>/systemd/*.so",
+     "why": "第一个程序自己的库，不在普通库目录",
+     "source": "flatcar 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "ELF 解释器 /lib/ld-linux-*.so.1、/lib/ld-musl-*.so.1",
+     "why": "少了它，每个程序都起不来",
+     "source": "debian 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "内核命令行的 init=：/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/etc/kernel/cmdline、*.efi 的 .cmdline",
+     "why": "init= 指到别的程序；多个启动项里只有一项写错也算",
+     "source": "https://man7.org/linux/man-pages/man7/bootparam.7.html ; raspios 的文件清单"
+    },
+    {
+     "place": "/etc/preinit、/sbin/init、/sbin/procd",
+     "why": "OpenWrt 的内核先跑 /etc/preinit",
+     "source": "openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/inittab、/sbin/openrc、/etc/init.d/rcS、/lib/rc",
+     "why": "busybox、sysvinit 起来了，但它要的第一个脚本不在",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/usr 在另一个分区",
+     "why": "/sbin/init 链到 /usr，/usr 还没挂上",
+     "source": "https://flatcar.org/docs/latest/reference/developer-guides/sdk-disk-partitions"
+    },
+    {
+     "place": "脚本当第一个程序",
+     "why": "#! 的解释器也要在",
+     "source": "https://docs.kernel.org/admin-guide/init.html"
+    }
+   ],
+   "out": [
+    {
+     "place": "容器、chroot 里的 /sbin/init",
+     "why": "内核不会运行它"
+    },
+    {
+     "place": "/usr/share/initramfs-tools/init",
+     "why": "是造 initramfs 的原料"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "initramfs 里的 /init（rdinit=）"
+    },
+    {
+     "place": "/usr/lib/systemd/system/default.target、/etc/systemd/system/default.target"
+    },
+    {
+     "place": "/etc/systemd/system.conf、/etc/machine-id 坏了"
+    },
+    {
+     "place": "退路（/bin/sh）在"
+    }
+   ]
+  },
+  {
+   "rule": "no-remote-shell-at-boot",
+   "about": "开机后会自己启动、或有人连上来就启动的东西里，给出外壳的（nc -e、socat EXEC、bash -i >& /dev/tcp、ttyd、shellinabox）和不加密的登录（telnetd、rshd、rlogind、rexecd、ftpd）；“我们认得的几种启动写法”没说是哪几种，下面的读者都会以为在内。",
+   "in": [
+    {
+     "place": "/etc/systemd/system/*.service、*.socket、*.timer、*.path，和 *.wants/、*.requires/ 里的链接",
+     "why": "服务、有人连上才启动的 .socket（Accept=yes）、定时的、看文件变化的",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html ; telnet 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/usr/lib/systemd/system、/usr/local/lib/systemd/system、/etc/systemd/system.attached、/etc/systemd/system.control",
+     "why": "单元的其他目录，/usr/local/lib 最容易忘",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+    },
+    {
+     "place": "drop-in：/etc/systemd/system/x.service.d/*.conf、/etc/systemd/system/service.d/*.conf、x-.service.d/",
+     "why": "正本没问题，加一行 ExecStartPre= 或 ExecStart=；service.d 对所有服务有效",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+    },
+    {
+     "place": "链接指到别处的单元：/etc/systemd/system/x.service -> /opt/app/x.service",
+     "why": "systemctl link、enable /路径",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+    },
+    {
+     "place": "/etc/systemd/user/**、/usr/lib/systemd/user/**、~/.config/systemd/user/**，加 /var/lib/systemd/linger/<用户>",
+     "why": "用户的服务，开了 linger 就在开机时启动",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/loginctl.html ; linger 目录 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "生成器：/etc/systemd/system-generators、/usr/local/lib/systemd/system-generators、/usr/lib/systemd/system-generators",
+     "why": "开机时才写出单元的程序；也可以自己直接起一个外壳",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.generator.html"
+    },
+    {
+     "place": "/etc/inittab",
+     "why": "::respawn:/usr/sbin/telnetd -F",
+     "source": "alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/init.d/* 和 /etc/rc?.d/S*、/etc/rcS.d、/etc/runlevels/*/*、/etc/rc.d/S*",
+     "why": "脚本里 start-stop-daemon … telnetd；procd_set_param command",
+     "source": "https://openwrt.org/docs/techref/initscripts ; debian 的文件清单 ; alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/rc.local、/etc/rc.d/rc.local、/etc/local.d/*.start、/etc/conf.d/*、/etc/rc.conf",
+     "why": "一行 nc -l -p 4444 -e /bin/sh &",
+     "source": "https://raw.githubusercontent.com/OpenRC/openrc/master/local.d/README ; rocky 的文件清单"
+    },
+    {
+     "place": "/lib/preinit/*、/etc/preinit、/etc/uci-defaults/*、/etc/hotplug.d/**、/etc/rc.button/*、/etc/rc.common",
+     "why": "OpenWrt 自己的几处；failsafe 模式就在 preinit 里起 dropbear 和外壳",
+     "source": "https://openwrt.org/docs/techref/preinit_mount ; openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/inetd.conf、/etc/inetd.d/*、/etc/xinetd.conf、/etc/xinetd.d/*",
+     "why": "telnet stream tcp nowait root /usr/sbin/tcpd in.telnetd；xinetd 里 disable = no",
+     "source": "https://manpages.debian.org/bookworm/openbsd-inetd/inetd.8.en.html ; xinetd、inetd.d 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/crontab、/etc/cron.d/*、/var/spool/cron/crontabs/*、/var/spool/cron/<用户>、/etc/crontabs/*、/etc/anacrontab、/etc/cron.{hourly,daily,…}/*",
+     "why": "@reboot 或 * * * * * 反连外壳：最常见的后门写法",
+     "source": "https://man7.org/linux/man-pages/man8/cron.8.html ; https://man7.org/linux/man-pages/man5/crontab.5.html ; https://www.elastic.co/security-labs/primer-on-persistence-mechanisms ; alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/var/spool/at/*、/var/spool/cron/atjobs/*、/var/spool/cron/atspool/*",
+     "why": "at 留下的任务",
+     "source": "https://www.elastic.co/security-labs/primer-on-persistence-mechanisms"
+    },
+    {
+     "place": "/etc/init/*.conf、/usr/share/upstart/**",
+     "why": "Upstart 的写法",
+     "source": "https://www.elastic.co/security-labs/sequel-on-persistence-mechanisms"
+    },
+    {
+     "place": "/etc/apt/apt.conf.d/* 的 Pre-Invoke、Post-Invoke；/etc/dnf/plugins、/usr/lib/python3*/site-packages/dnf-plugins/*",
+     "why": "装包时运行；apt-daily.timer、dnf-makecache.timer 开机后不久就会带起来",
+     "source": "https://www.elastic.co/security-labs/sequel-on-persistence-mechanisms"
+    },
+    {
+     "place": "/etc/udev/rules.d/*、/usr/lib/udev/rules.d/*、/usr/local/lib/udev/rules.d/* 的 RUN+=、SYSTEMD_WANTS；/etc/mdev.conf 的 @命令",
+     "why": "插上网卡就运行；开机也会触发一遍",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/udev.html ; alpine 的文件清单"
+    },
+    {
+     "place": "/etc/NetworkManager/dispatcher.d/**、/usr/lib/NetworkManager/dispatcher.d/**、/etc/networkd-dispatcher/*.d/*、/etc/network/if-up.d/*、/etc/network/interfaces 的 up、/etc/dhcp/dhclient-exit-hooks.d/*、/usr/lib/dhcpcd/dhcpcd-hooks/*、/etc/ppp/ip-up.d/*",
+     "why": "网络一通就运行，正好是反连的好时候",
+     "source": "https://networkmanager.dev/docs/api/latest/NetworkManager-dispatcher.html ; ubuntu 的文件清单 ; raspios 的文件清单"
+    },
+    {
+     "place": "/etc/sv/*/run、/etc/service/*/run、/etc/runit/runsvdir/*/*、/etc/s6*/**、/service/*/run",
+     "why": "runit、s6、daemontools",
+     "source": "https://smarden.org/runit/runsvdir.8 ; debian 的文件清单"
+    },
+    {
+     "place": "/etc/supervisor/conf.d/*.conf、/etc/supervisord.conf、/etc/monit/conf.d/*",
+     "why": "别的看管程序",
+     "source": "https://supervisord.org/configuration.html"
+    },
+    {
+     "place": "/var/lib/cloud/scripts/per-boot/*、/var/lib/cloud/instance/scripts/*、/etc/cloud/cloud.cfg.d/* 的 bootcmd、runcmd",
+     "why": "每次开机运行",
+     "source": "https://docs.cloud-init.io/en/latest/reference/modules.html ; https://docs.cloud-init.io/en/latest/development/dir_layout.html"
+    },
+    {
+     "place": "/etc/containers/systemd/**/*.container、/usr/share/containers/systemd/**、~/.config/containers/systemd/**",
+     "why": "容器写成的单元：Exec=ttyd bash、PublishPort=",
+     "source": "https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html ; fedora 的文件清单"
+    },
+    {
+     "place": "/var/lib/docker/containers/*/config.v2.json（RestartPolicy always）",
+     "why": "docker 一启动就把它带起来",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/usr/share/dbus-1/system-services/*.service、/usr/local/share/dbus-1/system-services/*.service、/etc/xdg/autostart/*.desktop、~/.config/autostart/*.desktop",
+     "why": "有人叫就启动；进桌面就启动",
+     "source": "https://www.elastic.co/security-labs/the-grand-finale-on-linux-persistence ; https://www.elastic.co/security-labs/primer-on-persistence-mechanisms ; raspios 的文件清单 ; ubuntu 的文件清单"
+    },
+    {
+     "place": "/etc/modprobe.d/*.conf 的 install X 命令、/etc/ppp/**、/etc/acpi/**、/etc/bluetooth、/usr/lib/systemd/system-sleep/*",
+     "why": "装驱动、按电源键时运行的",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/*.conf、/efi/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、*.efi 里的 .cmdline、*.efi.extra.d/*.addon.efi、/loader/addons/*.addon.efi",
+     "why": "init=/bin/sh、systemd.debug_shell、systemd.run=、rd.break、systemd.unit=emergency",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-debug-generator.html ; https://www.freedesktop.org/software/systemd/man/latest/kernel-command-line.html"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、/EFI/Linux/*.efi.extra.d/*.cred；/etc/credstore/*、/usr/lib/credstore/*",
+     "why": "凭据 systemd.extra-unit.*、systemd.unit-dropin.* 会在开机时变成单元：不在任何单元目录里，最容易漏",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.system-credentials.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-stub.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-debug-generator.html"
+    },
+    {
+     "place": "改了名字或经过一层的程序",
+     "why": "/usr/sbin/telnetd -> busybox；/usr/local/bin/update-check 其实是 nc；sh -c \"$(echo … | base64 -d)\"；包在脚本里",
+     "source": "https://busybox.net/downloads/BusyBox.html"
+    },
+    {
+     "place": "程序自己带网页终端",
+     "why": "ttyd（7681，默认没有口令）、shellinabox、gotty、wetty、code-server --auth none、jupyter --ip=0.0.0.0",
+     "source": "https://github.com/tsl0922/ttyd"
+    }
+   ],
+   "out": [
+    {
+     "place": "装着但没有任何东西启动的 telnetd、nc",
+     "why": "句子说的是“启动”；Alpine 清单里 /usr/bin/nc 就是 busybox，Debian 清单里有 socat"
+    },
+    {
+     "place": "sshd、dropbear",
+     "why": "加密的登录"
+    },
+    {
+     "place": "getty、serial-getty",
+     "why": "在控制台，不在网络上"
+    },
+    {
+     "place": "telnet、ftp 客户端",
+     "why": "是连出去用的"
+    },
+    {
+     "place": "/etc/services、文档里出现 telnet",
+     "why": "是名字表"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "initramfs 里启动的（dropbear、rd.shell、/etc/initramfs-tools/scripts/**、/usr/share/initramfs-tools/scripts/**）"
+    },
+    {
+     "place": "没有启用的单元（只有文件，没有 .wants 链接）"
+    },
+    {
+     "place": "systemd-ssh-generator 打开的 vsock、unix 套接字上的 sshd"
+    },
+    {
+     "place": "只有本机能连的（127.0.0.1、unix 套接字、tty9 的 debug-shell）"
+    },
+    {
+     "place": "ftp、pop3、imap、http 的明文登录（vsftpd、dovecot、uhttpd、cockpit 关 TLS）"
+    },
+    {
+     "place": "/etc/profile.d、~/.bashrc、PAM 的 pam_exec 里的反连"
+    },
+    {
+     "place": "用 python、perl、php 一行话写的外壳"
+    }
+   ]
+  },
+  {
+   "rule": "ssh-server-settings",
+   "about": "SSH 服务最后真正生效的设置，不只是 /etc/ssh/sshd_config 里的字：还有它包含的文件、命令行上的选项、没写时的默认值；多个 SSH 服务每个都算。",
+   "in": [
+    {
+     "place": "/etc/ssh/sshd_config",
+     "why": "先写的算数，后面同名的不起作用；大小写不分；值可以带引号；= 也行",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    },
+    {
+     "place": "/etc/ssh/sshd_config.d/*.conf",
+     "why": "在正本开头就 Include，先写的算数，所以它盖过正本；几个文件之间按名字排，前面的赢",
+     "source": "https://manpages.debian.org/testing/openssh-server/sshd_config.5.en.html ; ubuntu 的文件清单 ; raspios 的文件清单 ; fedora 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "Include 指到的任意路径，Include 里再 Include",
+     "why": "/etc/ssh/extra/*、相对路径从 /etc/ssh 算",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    },
+    {
+     "place": "Match 段里的设置",
+     "why": "全局写着 no，Match User backup 里又写 yes",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    },
+    {
+     "place": "启动命令上的 -o、-f：/usr/lib/systemd/system/ssh*.service、/etc/systemd/system/ssh.service.d/*.conf、/etc/default/ssh（SSHD_OPTS）、/etc/sysconfig/sshd（OPTIONS）、/etc/conf.d/sshd、/etc/init.d/sshd、/etc/sv/ssh/run",
+     "why": "命令行比文件优先",
+     "source": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-connect-set-up.html ; debian 的文件清单 ; alpine 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "/etc/crypto-policies/back-ends/opensshserver.config、/usr/share/crypto-policies/**",
+     "why": "算法不在 sshd_config 里",
+     "source": "fedora 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "/usr/share/flatcar/etc/ssh/sshd_config.d/*、/usr/share/ssh/sshd_config、/usr/lib/systemd/sshd_config.d/*、/usr/etc/ssh/**",
+     "why": "出厂设置在 /usr；有的一份是链接",
+     "source": "flatcar 的文件清单 ; openSUSE 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/config/dropbear、/etc/default/dropbear、/etc/conf.d/dropbear、/etc/dropbear/initramfs/dropbear.conf",
+     "why": "另一种 SSH 服务，设置写法完全不同",
+     "source": "openwrt 的文件清单 ; https://sources.debian.org/src/dropbear/2025.89-1/debian/README.initramfs"
+    },
+    {
+     "place": "第二个 sshd：/etc/ssh/sshd_config_sftp、/opt/**/sshd_config、/etc/systemd/system/sshd-admin.service",
+     "why": "另一个端口、另一份配置",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "什么都没写时的默认值",
+     "why": "PermitRootLogin prohibit-password、PasswordAuthentication yes 是编在程序里的",
+     "source": "https://man7.org/linux/man-pages/man5/sshd_config.5.html"
+    }
+   ],
+   "out": [
+    {
+     "place": "/etc/ssh/ssh_config、~/.ssh/config",
+     "why": "客户端的"
+    },
+    {
+     "place": "/usr/share/openssh/sshd_config、/var/lib/ucf/cache/:etc:ssh:sshd_config",
+     "why": "软件包的底稿，sshd 不读（Debian 清单里两份都有）"
+    },
+    {
+     "place": "sshd_config.dpkg-old、.rpmsave、~；sshd_config.d 里不以 .conf 结尾的",
+     "why": "不会被读进去"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "没有装 SSH 服务"
+    },
+    {
+     "place": "装了但没有启用"
+    },
+    {
+     "place": "容器里的 sshd_config"
+    },
+    {
+     "place": "/etc/pam.d/sshd、/etc/nologin、/etc/hosts.allow、防火墙"
+    },
+    {
+     "place": "systemd-ssh-generator 生成的 sshd@.service"
+    }
+   ]
+  },
+  {
+   "rule": "kernel-has-its-modules",
+   "about": "盘上有模块时，两头都要对上：每个能启动的内核都有同名版本的模块目录，每个模块文件里写的版本（vermagic）都和它所在的 /lib/modules/<版本> 一样。",
+   "in": [
+    {
+     "place": "/boot/vmlinuz-*、/boot/vmlinux-*、/boot/Image*、/boot/zImage*、/boot/vmlinuz、/boot/vmlinuz.old",
+     "why": "名字里可能没有版本：Alpine 的 /boot/vmlinuz-virt 要到文件里面去看",
+     "source": "debian 的文件清单 ; alpine 的文件清单 ; ubuntu 的文件清单"
+    },
+    {
+     "place": "/boot/vmlinuz-0-rescue-<id>",
+     "why": "救急内核，名字里没有版本；老内核删掉以后，它要的模块目录就没了",
+     "source": "rocky 的文件清单"
+    },
+    {
+     "place": "/usr/lib/modules/<版本>/vmlinuz、/lib/modules/<版本>/vmlinuz",
+     "why": "内核放在模块目录里，/boot 里是另一份拷贝",
+     "source": "alpine 的文件清单 ; fedora 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "/boot/efi/<标识>/<版本>/linux、/efi/<标识>/<版本>/linux、/boot/<标识>/<版本>/linux",
+     "why": "Boot Loader Specification 第一种",
+     "source": "https://uapi-group.org/specifications/specs/boot_loader_specification/"
+    },
+    {
+     "place": "/efi/EFI/Linux/*.efi、/boot/efi/EFI/Linux/*.efi、/boot/EFI/Linux/*.efi",
+     "why": "内核包在 UKI 里，扩展名是 .efi",
+     "source": "https://uapi-group.org/specifications/specs/boot_loader_specification/ ; https://www.freedesktop.org/software/systemd/man/latest/systemd-stub.html"
+    },
+    {
+     "place": "ESP 上的 /flatcar/vmlinuz-a、/flatcar/vmlinuz-b；别的分区的 /efi/openwrt/vmlinux",
+     "why": "内核在另一个分区，模块在 /usr 分区（A/B 两份）",
+     "source": "https://www.flatcar.org/docs/latest/getting-started/learning-series/immutability-updates-rollbacks/"
+    },
+    {
+     "place": "/boot/firmware/kernel8.img、kernel_2712.img、kernel7l.img",
+     "why": "树莓派的名字",
+     "source": "raspios 的文件清单"
+    },
+    {
+     "place": "/ostree/deploy/*/deploy/*/usr/lib/modules/*/vmlinuz、/boot/ostree/*/vmlinuz-*、/usr/lib/ostree-boot/**",
+     "why": "ostree 系统：不开机看盘时，整棵系统树在 /ostree/deploy 下面，而且常有两份",
+     "source": "https://ostreedev.github.io/ostree/deployment/ ; /boot/ostree 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/lib/modules/<版本>/kernel/**/*.ko、*.ko.gz、*.ko.xz、*.ko.zst",
+     "why": "混进来的别的版本；压缩的也算",
+     "source": "alpine 的文件清单 ; debian 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/lib/modules/<版本>/{updates,updates/dkms,extra,misc}/**",
+     "why": "自己编的，升级内核时忘了重编",
+     "source": "https://manpages.debian.org/bookworm/dkms/dkms.8.en.html"
+    },
+    {
+     "place": "/lib/modules/<版本>/ 只有几个文件的",
+     "why": "删内核时留下的空壳：有目录，没有模块，对应的内核却还在",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "目录名和内核差一点",
+     "why": "6.12.0-264.el10 和 6.12.0-264.16.1.el10_3；末尾的 +、-rt",
+     "source": "Rocky 清单：rocky 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "memtest86+、xen*.gz、/boot/efi/EFI/**/grub*.efi、shim*.efi、fwupd*.efi",
+     "why": "不是 Linux 内核"
+    },
+    {
+     "place": "/usr/share/kata-containers、/opt/kata/share/kata-containers/vmlinux*、/srv/tftp/**/vmlinuz",
+     "why": "给虚拟机、给别的机器启动的"
+    },
+    {
+     "place": "/usr/lib/debug/**",
+     "why": "调试信息"
+    },
+    {
+     "place": "/usr/share/vim/**/tutor1.ko",
+     "why": "韩文教程，只是扩展名一样（Debian 清单里真有）"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "/lib/modules/<版本>/weak-updates/** 里的链接"
+    },
+    {
+     "place": "/usr/lib/uml/modules/**、/usr/bin/linux.uml"
+    },
+    {
+     "place": "模块全部编进内核的"
+    },
+    {
+     "place": "/var/lib/dkms/**/*.ko、/opt/**/*.ko"
+    },
+    {
+     "place": "initramfs 里的模块"
+    },
+    {
+     "place": "引导菜单里没有列的内核"
+    }
+   ]
+  },
+  {
+   "rule": "kernel-settings",
+   "about": "真正会启动的那个内核（有几个就看几个）编译时的选项，而不只是名字像配置的文件里写的。",
+   "in": [
+    {
+     "place": "/boot/config-<版本>",
+     "why": "最常见；每个内核一份，只看最新的会漏掉旧的",
+     "source": "debian 的文件清单 ; rocky 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "/usr/lib/modules/<版本>/config、/lib/modules/<版本>/config",
+     "why": "放在模块目录里；和 /boot 里的那份可以不一样",
+     "source": "fedora 的文件清单 ; rocky 的文件清单"
+    },
+    {
+     "place": "/boot/config -> ../lib/modules/<版本>/build/.config",
+     "why": "链接到隐藏文件",
+     "source": "flatcar 的文件清单"
+    },
+    {
+     "place": "/usr/src/linux-headers-<版本>/.config",
+     "why": "隐藏文件",
+     "source": "raspios 的文件清单 ; ubuntu 的文件清单"
+    },
+    {
+     "place": "内核文件里面（CONFIG_IKCONFIG）",
+     "why": "配置压缩在内核文件里，开机后是 /proc/config.gz",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "ESP、别的分区上的内核：/flatcar/vmlinuz-a、/EFI/Linux/*.efi、/efi/openwrt/vmlinux",
+     "why": "配置不在内核旁边；这时应当说“不知道”",
+     "source": "https://www.flatcar.org/docs/latest/getting-started/learning-series/immutability-updates-rollbacks/ ; https://uapi-group.org/specifications/specs/boot_loader_specification/"
+    },
+    {
+     "place": "救急内核 /boot/vmlinuz-0-rescue-*",
+     "why": "也能启动，没有自己的 config 文件",
+     "source": "rocky 的文件清单"
+    },
+    {
+     "place": "配置文件里的写法",
+     "why": "# CONFIG_X is not set、CONFIG_X=m、整行没有、同一项两行",
+     "source": "凭记忆，没有核对到网页"
+    }
+   ],
+   "out": [
+    {
+     "place": "/usr/src/linux-*/arch/**/configs/*、/usr/share/doc/**",
+     "why": "是样板"
+    },
+    {
+     "place": "/etc/default/grub、sysctl",
+     "why": "不是“构建配置”，另一条规则管"
+    },
+    {
+     "place": "kata、虚拟机用的内核配置（/opt/kata/share/kata-containers/config-*）",
+     "why": "不是这台机器的内核"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "config 文件和内核对不上（被改过、版本不同）"
+    },
+    {
+     "place": "运行时能关掉的项（命令行、sysctl）"
+    },
+    {
+     "place": "架构没有这一项"
+    }
+   ]
+  },
+  {
+   "rule": "kernel-runtime-settings",
+   "about": "每次开机后最后生效的内核设置：sysctl 文件、内核命令行、别的程序开机时写进 /proc/sys 和 /sys 的，没有人写时就是内核自己的默认值。",
+   "in": [
+    {
+     "place": "/etc/sysctl.d/*.conf、/run/sysctl.d、/usr/local/lib/sysctl.d、/usr/lib/sysctl.d",
+     "why": "按文件名合在一起排；同名的 /etc 盖过 /usr；/usr/local/lib 最容易忘",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/sysctl.d.html"
+    },
+    {
+     "place": "/etc/sysctl.conf",
+     "why": "procps 的 sysctl --system 最后才读它；systemd 只在 /etc/sysctl.d/99-sysctl.conf 链接到它时才读",
+     "source": "https://man7.org/linux/man-pages/man8/sysctl.8.html ; fedora 的文件清单 ; rocky 的文件清单 ; alpine 的文件清单 ; openwrt 的文件清单"
+    },
+    {
+     "place": "/lib/sysctl.d/*.conf、/usr/lib/sysctl.d/00-alpine.conf",
+     "why": "没有合并 /usr 的系统",
+     "source": "alpine 的文件清单"
+    },
+    {
+     "place": "写法",
+     "why": "kernel/kptr_restrict 和 kernel.kptr_restrict 一样；行首的 -；通配 net.ipv4.conf.*.rp_filter；同一个键写两遍",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/sysctl.d.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/*.conf、/efi/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、*.efi 里的 .cmdline、*.efi.extra.d/*.addon.efi、/loader/addons/*.addon.efi",
+     "why": "sysctl.kernel.x=0、mitigations=off、nokaslr、init_on_alloc=0、slab_nomerge、lockdown=、selinux=0、apparmor=0；每个启动项都要看，包括 rescue",
+     "source": "https://uapi-group.org/specifications/specs/boot_loader_specification/ ; https://www.freedesktop.org/software/systemd/man/latest/systemd-stub.html ; https://docs.u-boot.org/en/latest/develop/distro.html ; alpine 的文件清单 ; fedora 的文件清单 ; raspios 的文件清单 ; flatcar 的文件清单"
+    },
+    {
+     "place": "/etc/tmpfiles.d/*.conf、/usr/lib/tmpfiles.d/*.conf、/usr/local/lib/tmpfiles.d 的 w 行",
+     "why": "w /proc/sys/vm/swappiness - - - - 10；/sys/kernel/mm/ksm/run",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/tmpfiles.d.html"
+    },
+    {
+     "place": "/etc/ufw/sysctl.conf",
+     "why": "防火墙启动时再写一遍，盖过 /etc/sysctl.d；键用斜杠",
+     "source": "https://manpages.ubuntu.com/manpages/noble/man8/ufw-framework.8.html"
+    },
+    {
+     "place": "/etc/udev/rules.d/*、/usr/lib/udev/rules.d/* 的 SYSCTL{}、ATTR{}、RUN+=\"sysctl …\"",
+     "why": "设备出现时写",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/udev.html"
+    },
+    {
+     "place": "单元、/etc/init.d/*、/etc/rc.local、/etc/local.d/* 里的 sysctl -w、echo 0 > /proc/sys/…",
+     "why": "命令而不是文件",
+     "source": "openwrt 的文件清单"
+    },
+    {
+     "place": "/etc/tuned/profiles/*/tuned.conf、/usr/lib/tuned/profiles/*/tuned.conf（旧版没有 profiles 这一层）",
+     "why": "tuned 开机时写；段名不一定叫 [sysctl]，写着 type=sysctl 的都是",
+     "source": "https://man.archlinux.org/man/tuned.conf.5.en"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、/EFI/Linux/*.efi.extra.d/*.cred；/etc/credstore/*、/usr/lib/credstore/*",
+     "why": "凭据 sysctl.extra：一段 sysctl.d 的内容，不在任何 sysctl 目录里",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.system-credentials.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-stub.html"
+    },
+    {
+     "place": "/etc/modprobe.d/*.conf 的 options、/etc/modules-load.d",
+     "why": "模块参数；有的 sysctl 要等模块装上才有（net.bridge.*）",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "软件包带来的 sysctl 文件",
+     "why": "libvirt、postgresql、elasticsearch、podman、/usr/lib/sysctl.d/10-default-yama-scope.conf",
+     "source": "rocky 的文件清单"
+    },
+    {
+     "place": "/etc/default/grub、/etc/default/grub.d/*、/etc/kernel/cmdline",
+     "why": "下次更新内核时才写进引导配置，和现在的 grub.cfg 可能不一样",
+     "source": "debian 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "/etc/selinux/config、/etc/systemd/system.conf",
+     "why": "不是 sysctl，但也是“文件告诉内核的”",
+     "source": "fedora 的文件清单 ; rocky 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "/usr/share/doc/**/sysctl.conf、/etc/sysctl.d/README、不以 .conf 结尾的文件",
+     "why": "没有人读"
+    },
+    {
+     "place": "/proc、/sys",
+     "why": "开机才有"
+    },
+    {
+     "place": "容器自己的 sysctl",
+     "why": "不是这个内核开机时的设置"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "没有任何文件写、只靠内核默认值的"
+    },
+    {
+     "place": "服务启动后自己改的（docker 打开 ip_forward、libvirtd、kubelet）"
+    },
+    {
+     "place": "/etc/default/grub 和 grub.cfg 不一致"
+    },
+    {
+     "place": "initramfs 里的 /etc/sysctl.d"
+    },
+    {
+     "place": "systemd-networkd 的 *.network（IPv4Forwarding=、IPv6PrivacyExtensions=）"
+    }
+   ]
+  },
+  {
+   "rule": "unneeded-drivers-kept-out",
+   "about": "表里每个驱动：每个内核的模块目录里都没有它（也没有编进内核），或者有，但有人要时装不进来（install … /bin/false 这一类）。",
+   "in": [
+    {
+     "place": "/lib/modules/<每个版本>/kernel/**/*.ko*",
+     "why": "旧内核、救急内核的目录也要看",
+     "source": "rocky 的文件清单 ; raspios 的文件清单"
+    },
+    {
+     "place": "/lib/modules/<版本>/{updates,extra,misc,weak-updates}/**",
+     "why": "同名的驱动从别处来",
+     "source": "https://manpages.debian.org/bookworm/dkms/dkms.8.en.html ; https://docs.oracle.com/en/operating-systems/oracle-linux/8/boot/boot-AboutKernelModules.html"
+    },
+    {
+     "place": "/lib/modules/<版本>/modules.builtin",
+     "why": "编进内核的：没有 .ko，却一直在，也挡不住",
+     "source": "debian 的文件清单 ; fedora 的文件清单"
+    },
+    {
+     "place": "/etc/modprobe.d/*.conf、/run/modprobe.d、/usr/local/lib/modprobe.d、/lib/modprobe.d、/usr/lib/modprobe.d",
+     "why": "同名文件 /etc 盖过后面的：/etc/modprobe.d/x.conf 是空的，就取消了 /usr/lib 里那份",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "只写 blacklist 的",
+     "why": "blacklist 只挡别名自动装，点名装照样进来；install x /bin/false 才挡得住",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "名字写法不同",
+     "why": "- 和 _ 相同：usb-storage、usb_storage；install 和 blacklist 后面写错一个字就没有用",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "主动装它的地方：/etc/modules、/etc/modules-load.d/*、/usr/lib/modules-load.d/*、/usr/local/lib/modules-load.d/*、/etc/modules.d/*、/etc/modules-boot.d/*、/etc/initramfs-tools/modules、/etc/dracut.conf.d/*（force_drivers）",
+     "why": "有人开机就点名要",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/modules-load.d.html ; openwrt 的文件清单"
+    },
+    {
+     "place": "单元、脚本、udev 规则里的 modprobe x、modprobe@x.service、insmod /路径/x.ko",
+     "why": "insmod 不看 modprobe.d",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/udev.html ; insmod 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/fstab、*.mount、开机脚本里挂 cramfs、udf、hfs、squashfs",
+     "why": "挂载会让内核自己去装文件系统的驱动",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "softdep、alias、install 里又调用 modprobe --ignore-install",
+     "why": "绕回来又装上了",
+     "source": "https://man7.org/linux/man-pages/man5/modprobe.d.5.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/*.conf、/efi/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、*.efi 里的 .cmdline、*.efi.extra.d/*.addon.efi、/loader/addons/*.addon.efi",
+     "why": "module_blacklist=、modprobe.blacklist=、modules_load=",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/kernel-command-line.html"
+    },
+    {
+     "place": "/boot/initrd*、/boot/initramfs*",
+     "why": "里面自己带一份模块和 modprobe.d，改了 /etc 没有重做就不一样",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; rocky 的文件清单"
+    }
+   ],
+   "out": [
+    {
+     "place": "/usr/lib/debug/**、/usr/src/**",
+     "why": "不会被装进内核"
+    },
+    {
+     "place": "/usr/lib/firmware/**",
+     "why": "固件，不是驱动"
+    },
+    {
+     "place": "容器层里的 /lib/modules",
+     "why": "不是这个内核用的"
+    },
+    {
+     "place": "/lib/modules.d 之外的 /lib/dracut/modules.d",
+     "why": "名字像，是 dracut 的"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "没有对应内核的模块目录"
+    },
+    {
+     "place": "用 kernel.modules_disabled=1、模块签名挡住的"
+    },
+    {
+     "place": "/lib/modules 只有一个内核、驱动编在内核里但默认不启用"
+    },
+    {
+     "place": "/opt/**/x.ko、/var/lib/dkms/**/x.ko"
+    }
+   ]
+  },
+  {
+   "rule": "fstab-points-at-this-disk",
+   "about": "开机时必须从盘上挂的每一样：挂载表、单元、开机脚本、引导命令行里写的分区、交换区、加密盘、阵列、逻辑卷、子卷、镜像文件、绑定挂载的源目录，这块盘上都要有。",
+   "in": [
+    {
+     "place": "/etc/fstab",
+     "why": "UUID=、LABEL=、PARTUUID=、PARTLABEL=、ID=、/dev/sda1、/dev/disk/by-*、/dev/mapper/*；大小写不同的 vfat 编号；末行没有换行",
+     "source": "debian 的文件清单 ; openwrt 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "fstab 里的 swap 行、bind 行、loop 行",
+     "why": "/swapfile、/data/home /home none bind、/opt/x.iso /mnt/x iso9660 loop：源是文件或目录，不是分区",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "btrfs 的 subvol=、subvolid=，ext4 的外部日志",
+     "why": "分区在，子卷不在",
+     "source": "fedora 的文件清单 ; 凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/systemd/system/*.{mount,automount,swap}、/usr/lib/systemd/system/*.mount、/usr/local/lib/systemd/system/*.mount",
+     "why": "What= 指到不在的分区；文件名带反斜杠",
+     "source": "flatcar 的文件清单 ; https://bugs.launchpad.net/systemd/+bug/1990721"
+    },
+    {
+     "place": "snap 的挂载单元",
+     "why": "What=/var/lib/snapd/snaps/core18_2066.snap：镜像文件要在",
+     "source": "https://forum.snapcraft.io/t/core18-retagged-version/24481"
+    },
+    {
+     "place": "别的单元里的挂载命令",
+     "why": "ExecStart=/bin/mount …、RequiresMountsFor=、BindPaths=、RootImage=",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+    },
+    {
+     "place": "/etc/crypttab、/etc/veritytab、/etc/integritytab",
+     "why": "加密盘的 UUID；第三栏的钥匙文件也要在",
+     "source": "https://man7.org/linux/man-pages/man5/crypttab.5.html"
+    },
+    {
+     "place": "/etc/mdadm/mdadm.conf、/etc/mdadm.conf、/etc/lvm/**、/etc/zfs/**",
+     "why": "阵列、卷组在 fstab 里只看得到 /dev/md0、/dev/vg/lv",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/*.conf、/efi/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、*.efi 里的 .cmdline、*.efi.extra.d/*.addon.efi、/loader/addons/*.addon.efi",
+     "why": "root=、resume=、rd.luks.uuid=、rd.lvm.lv=、mount.usr=、systemd.mount-extra=、systemd.swap-extra=、cryptdevice=",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg 和 /boot/efi/EFI/*/grub.cfg 里的 search --fs-uuid",
+     "why": "引导程序自己要找的分区；ESP 上的那份最常过期",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; ubuntu 的文件清单"
+    },
+    {
+     "place": "/etc/initramfs-tools/conf.d/resume、/etc/dracut.conf.d/*、/etc/default/grub",
+     "why": "休眠用的交换区 UUID；下次更新内核时写进去",
+     "source": "https://manpages.debian.org/bookworm/initramfs-tools-core/initramfs-tools.7.en.html"
+    },
+    {
+     "place": "/etc/init.d/*、/etc/rc.local、/etc/local.d/*.start、/etc/conf.d/{localmount,swap}、/lib/preinit/*、/lib/upgrade/*",
+     "why": "脚本里的 mount /dev/sda3 /data",
+     "source": "openwrt 的文件清单 ; alpine 的文件清单 ; https://openwrt.org/docs/techref/preinit_mount"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、/EFI/Linux/*.efi.extra.d/*.cred；/etc/credstore/*、/usr/lib/credstore/*",
+     "why": "凭据 fstab.extra：几行 fstab，不在 /etc/fstab 里",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.system-credentials.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-stub.html"
+    },
+    {
+     "place": "/etc/config/fstab",
+     "why": "OpenWrt 自己的挂载表",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "/etc/auto.master、/etc/auto.master.d/*.autofs、/etc/auto.*；/etc/security/pam_mount.conf.xml",
+     "why": "有人进去才挂的",
+     "source": "https://man7.org/linux/man-pages/man5/auto.master.5.html"
+    },
+    {
+     "place": "/etc/udev/rules.d/* 里的 mount",
+     "why": "插上才挂",
+     "source": "凭记忆，没有核对到网页"
+    }
+   ],
+   "out": [
+    {
+     "place": "noauto、nofail 的行",
+     "why": "开机不挂，或挂不上也继续"
+    },
+    {
+     "place": "nfs、cifs、sshfs",
+     "why": "不是从盘上挂"
+    },
+    {
+     "place": "tmpfs、proc、sysfs、devpts、overlay 的源名字",
+     "why": "没有盘"
+    },
+    {
+     "place": "/dev/sr0、/dev/fd0、/dev/cdrom（多半带 noauto；Alpine 清单有 /media/cdrom、/media/usb）",
+     "why": "可移动的"
+    },
+    {
+     "place": "# 注释的行、/usr/share/mkinitfs/fstab、/usr/share/doc/**",
+     "why": "不起作用"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "nofail 的"
+    },
+    {
+     "place": "x-systemd.automount、autofs"
+    },
+    {
+     "place": "开机后才建出来的（zram、/dev/mapper/*、首次开机扩出来的分区、swapfile）"
+    },
+    {
+     "place": "/dev/sda1、/dev/vda1、/dev/nvme0n1p1 这样的名字"
+    },
+    {
+     "place": "/etc/default/grub、/etc/kernel/cmdline 里的 UUID 过期"
+    },
+    {
+     "place": "别的盘上的数据（服务器有第二块盘）"
+    }
+   ]
+  },
+  {
+   "rule": "mounts-restricted",
+   "about": "系统自己在 /boot、/home、/tmp、/var、/dev/shm 这类地方另外挂的分区、tmpfs、绑定挂载：不管写在哪里，最后生效的选项里要有该有的 nosuid、nodev、noexec（哪几处、各要哪几个在表里，句子没有说）。",
+   "in": [
+    {
+     "place": "/etc/fstab 的第四栏",
+     "why": "defaults 就等于什么也没禁止；后写的盖过先写的（nosuid,suid）；user 自带 nosuid,nodev,noexec，owner 只带 nosuid,nodev",
+     "source": "https://man7.org/linux/man-pages/man8/mount.8.html"
+    },
+    {
+     "place": "/usr/lib/systemd/system/tmp.mount、/etc/systemd/system/tmp.mount、tmp.mount.d/*.conf",
+     "why": "/tmp 的选项在单元里，不在 fstab；drop-in 会盖过",
+     "source": "debian 的文件清单 ; fedora 的文件清单 ; raspios 的文件清单 ; flatcar 的文件清单"
+    },
+    {
+     "place": "home.mount、var.mount、var-tmp.mount、srv.mount、boot.mount、run-lock.mount 等单元，含 .automount",
+     "why": "同上",
+     "source": "flatcar 的文件清单 ; debian 的文件清单"
+    },
+    {
+     "place": "systemd-gpt-auto-generator 自己挂的 /home、/srv、/var、/var/tmp、/boot、/efi",
+     "why": "哪个文件里都没有写，按分区类型就挂上了：最容易漏",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-gpt-auto-generator.html"
+    },
+    {
+     "place": "/boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/*.conf、/efi/loader/entries/*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、*.efi 里的 .cmdline、*.efi.extra.d/*.addon.efi、/loader/addons/*.addon.efi",
+     "why": "systemd.mount-extra=、rootflags=、mount.usrflags=、systemd.volatile=",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html"
+    },
+    {
+     "place": "/etc/init.d/*、/lib/preinit/*、/etc/rc.local、/etc/local.d/*、/etc/inittab 里的 mount",
+     "why": "mount -t tmpfs tmpfs /tmp，没有 -o nosuid,nodev",
+     "source": "https://openwrt.org/docs/techref/preinit_mount ; openwrt 的文件清单 ; alpine 的文件清单"
+    },
+    {
+     "place": "第一个程序自己挂的",
+     "why": "选项编在程序里，哪个文件都看不到",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "ESP 或 /boot 上的 /loader/credentials/*.cred、/EFI/Linux/*.efi.extra.d/*.cred；/etc/credstore/*、/usr/lib/credstore/*",
+     "why": "凭据 fstab.extra 里的挂载",
+     "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd.system-credentials.html ; https://www.freedesktop.org/software/systemd/man/latest/systemd-fstab-generator.html"
+    },
+    {
+     "place": "/etc/config/fstab",
+     "why": "OpenWrt 的挂载表",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "绑定挂载",
+     "why": "/var/tmp 绑到 /tmp、/data/home 绑到 /home：默认沿用原来那个挂载点的选项，要另外写",
+     "source": "https://man7.org/linux/man-pages/man8/mount.8.html"
+    },
+    {
+     "place": "btrfs 子卷、zfs 数据集（canmount、setuid=off、devices=off）",
+     "why": "选项在数据集的属性里，不在 fstab",
+     "source": "凭记忆，没有核对到网页"
+    },
+    {
+     "place": "只写了一部分的",
+     "why": "/var 有 nodev，/var/log、/var/tmp 另挂却没有",
+     "source": "https://community.hetzner.com/tutorials/cis-compliance-repartitioning"
+    },
+    {
+     "place": "路径写法不同",
+     "why": "/tmp/、//tmp、\\040；/var/run -> /run、/usr/tmp -> /var/tmp",
+     "source": "凭记忆，没有核对到网页"
+    }
+   ],
+   "out": [
+    {
+     "place": "没有另外挂东西的地方（/tmp 就是根分区上的目录）",
+     "why": "句子说“另外挂了东西的”"
+    },
+    {
+     "place": "/、/usr",
+     "why": "程序要在这里运行、提权"
+    },
+    {
+     "place": "/proc、/sys、/dev、/dev/pts",
+     "why": "内核的接口，不是放数据的地方"
+    },
+    {
+     "place": "容器自己的挂载",
+     "why": "另一套系统"
+    }
+   ],
+   "unsure": [
+    {
+     "place": "vfat 的 /boot/efi 没有 nodev、nosuid"
+    },
+    {
+     "place": "/home、/var 上的 noexec"
+    },
+    {
+     "place": "/mnt、/media、/srv、/opt、/data"
+    },
+    {
+     "place": "noauto 的行、autofs、插上才挂的 U 盘"
+    },
+    {
+     "place": "写着 nosuid，但 systemd 的 drop-in 又写了 Options="
+    }
+   ]
+  }
+ ]
+}

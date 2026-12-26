@@ -2,6 +2,8 @@
 //! recovery, ownership and per-workspace serialisation.
 
 pub(crate) mod arch;
+mod audit_looks;
+mod audits;
 mod awake;
 mod beside;
 mod bisect;
@@ -28,10 +30,12 @@ mod keys;
 mod leases;
 mod locks;
 mod nets;
+mod own_images;
 mod peers;
 mod probe_gate;
 mod record;
 pub mod save;
+mod shared_dir;
 mod slots;
 mod targets;
 mod verdict_checker;
@@ -47,6 +51,7 @@ mod state_digest;
 mod states;
 pub(crate) use states::is_state_verdict;
 
+pub use audits::ReaderSettings;
 pub use awake::{AwakeState, PlatformSleepGuard, SleepAssertion, SleepGuard};
 pub use budget::BudgetLimits;
 pub use helper::{
@@ -135,6 +140,9 @@ pub struct SupervisorConfig {
     /// no desktop (`SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1`, read once when the
     /// config is built). What shows is the console.
     pub display_without_desktop: bool,
+    /// Where the user's home is: it and what is above it is never shared
+    /// with a workspace.
+    pub user_homes: Vec<PathBuf>,
     pub recovery_delay: Duration,
     /// How long a helper may take to answer a `window` command.
     pub window_timeout: Duration,
@@ -215,6 +223,12 @@ pub struct SupervisorConfig {
     /// The checker machines of sealed verdicts (MP2b contract): their image,
     /// and how long they are waited for.
     pub checker: CheckerSettings,
+    /// Test hook: how many ports a millisecond a look at every port of a peer
+    /// target asks.
+    pub sweep_per_ms: Option<u64>,
+    /// The machines that look at disks (AU contract): their image, and how
+    /// long one may take.
+    pub reader: ReaderSettings,
     /// Test hook: how a port forward connects to a workspace's address.
     pub forward_dial: Option<forwards::ForwardDial>,
     /// How long the helper may take to write a machine's memory, or to read
@@ -237,6 +251,17 @@ pub type PeerVerdictHook = Arc<dyn Fn() + Send + Sync>;
 pub type PeerDiskHook = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl SupervisorConfig {
+    /// The checkout a development run stands in: the last place its image,
+    /// its guest tool and its checker are looked for. An app has these with
+    /// it, or in its home, and never takes them from the directory it happens
+    /// to be started in: that may be anybody's repository.
+    pub(crate) fn checkout(&self) -> Option<PathBuf> {
+        match self.app_resources {
+            Some(_) => None,
+            None => std::env::current_dir().ok(),
+        }
+    }
+
     pub fn new(home: impl Into<PathBuf>) -> Self {
         let home = home.into();
         let (helper_program, helper_from_development_override) =
@@ -269,6 +294,7 @@ impl SupervisorConfig {
             limits: BudgetLimits::default(),
             ready_timeout: Duration::from_secs(180),
             helper_shutdown_timeout: 10,
+            user_homes: shared_dir::user_homes(),
             display_without_desktop: std::env::var_os("SYSEMBLE_DISPLAY_WITHOUT_DESKTOP")
                 .is_some_and(|value| value == "1"),
             recovery_delay: Duration::ZERO,
@@ -297,6 +323,8 @@ impl SupervisorConfig {
             peer_verdict_after_ready: None,
             peer_verdict_runner_dir_installed: None,
             checker: CheckerSettings::default(),
+            sweep_per_ms: None,
+            reader: ReaderSettings::default(),
             forward_dial: None,
             suspend_timeout: suspend_methods::SUSPEND_TIMEOUT,
             suspend_free_bytes: None,
@@ -424,28 +452,72 @@ fn paste_safe(path: &str) -> String {
     }
 }
 
-/// The directory a request names for a workspace. A path that is not absolute
-/// is meant from where the client is: from where the runtime is, `.` would be
-/// `/` for the app, and the whole disk would be shared with the workspace.
-fn repo_asked(params: &EnvUpParams, cwd: &str) -> Result<Option<PathBuf>, ApiError> {
-    let Some(asked) = params.repo.as_deref().map(Path::new) else {
-        return Ok(None);
-    };
-    if asked.is_absolute() {
-        return Ok(Some(asked.to_path_buf()));
+/// What a workspace keeps from its last start for what a request leaves out.
+struct Kept {
+    cpus: Option<u32>,
+    memory_mb: Option<u64>,
+    network: NetworkMode,
+    repo_mode: RepoMode,
+    repo: Option<PathBuf>,
+}
+
+impl Kept {
+    fn of(record: &WorkspaceRecord) -> Self {
+        Self {
+            // A record that was put together again from what was left does
+            // not know its size.
+            cpus: (record.cpus > 0).then_some(record.cpus),
+            memory_mb: (record.memory_mb > 0).then_some(record.memory_mb),
+            network: network_of(record),
+            repo_mode: repo_mode_of(record),
+            repo: (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host)),
+        }
     }
-    let from = Path::new(cwd);
-    if !from.is_absolute() {
-        return Err(ApiError::invalid(format!(
-            "repo: `{}` is a relative path, and the request does not say where from",
-            asked.display()
+}
+
+fn repo_mode_of(record: &WorkspaceRecord) -> RepoMode {
+    match record.repo.mode.as_str() {
+        "ro" => RepoMode::Ro,
+        "none" => RepoMode::None,
+        _ => RepoMode::Rw,
+    }
+}
+
+fn network_of(record: &WorkspaceRecord) -> NetworkMode {
+    if record.network == "off" {
+        NetworkMode::Off
+    } else {
+        NetworkMode::On
+    }
+}
+
+/// Whether the directory a workspace shares is the one this start is about.
+/// A name that was made from the directory of the request can be that of
+/// another project's workspace, and that project is nobody's to give here.
+fn same_project(name: &str, named: bool, kept: &Path, here: &Path) -> Result<(), ApiError> {
+    use crate::i18n::fill;
+    if !named && !shared_dir::same(kept, here) {
+        return Err(ApiError::invalid(fill(
+            "工位 `{name}` 是给 `{kept}` 用的，不是这个目录（`{here}`）",
+            &[
+                ("name", &name),
+                ("kept", &kept.display()),
+                ("here", &here.display()),
+            ],
+        ))
+        .with_next(fill(
+            "另起一台用 `--name` 给个别的名字；要起原来那台就写 `--name {name}`；要它改用这个目录，再加 `--repo .`",
+            &[("name", &name)],
         )));
     }
-    let path = from.join(asked);
-    // Without `.` and `..`: the workspace is named after it.
-    fs::canonicalize(&path).map(Some).map_err(|error| {
-        ApiError::invalid(format!("repo: cannot use `{}`: {error}", path.display()))
-    })
+    if !kept.is_dir() {
+        return Err(ApiError::invalid(fill(
+            "工位 `{name}` 共享的目录 `{kept}` 不在了",
+            &[("name", &name), ("kept", &kept.display())],
+        ))
+        .with_next(crate::i18n::tr("用 `--repo` 指到它现在的位置")));
+    }
+    Ok(())
 }
 
 /// The option that leads an `ssh` to a workspace behind a socket file.
@@ -744,7 +816,9 @@ impl Supervisor {
                 crate::exec::ssh::control_dir(),
                 &config.home,
             ),
-            peers: Arc::new(crate::target::peer::PeerMachines::new()),
+            peers: Arc::new(crate::target::peer::PeerMachines::sweeping_at(
+                config.sweep_per_ms,
+            )),
             forwards: Arc::new(forwards::ForwardLedger::default()),
             windows: window::WindowLedger::new(),
             carried: portable::Carried::default(),
@@ -2377,6 +2451,9 @@ impl Supervisor {
                 }
             }
         }
+        if let Some(repo) = &spec.repo {
+            shared_dir::refuse_more_than_a_project(repo, &self.config.user_homes)?;
+        }
         // Budget is checked synchronously so `env up` can answer immediately.
         self.budget_fits(Some(&spec.name), spec.memory_mb)?;
         Ok(spec)
@@ -2675,7 +2752,7 @@ impl Supervisor {
         }
         // The repository: the given one, else the source's. A source without
         // one gives a new workspace without one.
-        let repo = repo_asked(params, cwd)?.or(spec.repo.clone());
+        let repo = shared_dir::asked(params.repo.as_deref(), cwd)?.or(spec.repo.clone());
         let repo_mode = match params.repo_mode {
             Some(mode) => mode,
             None if params.repo.is_some() && spec.repo_mode == RepoMode::None => RepoMode::Rw,
@@ -2706,8 +2783,7 @@ impl Supervisor {
         session: &str,
         cwd: &str,
     ) -> Result<UpSpec, ApiError> {
-        let name = params.name.clone();
-        let mut repo = repo_asked(params, cwd)?;
+        let mut repo = shared_dir::asked(params.repo.as_deref(), cwd)?;
         let mut file_cpus = None;
         let mut file_memory_mb = None;
         let mut file_display = None;
@@ -2734,8 +2810,8 @@ impl Supervisor {
             if repo.is_none() {
                 repo = Some(loaded.repo_path());
             }
-            file_cpus = Some(loaded.file.resources.cpus);
-            file_memory_mb = Some(u64::from(loaded.file.resources.memory_mb));
+            file_cpus = loaded.cpus;
+            file_memory_mb = loaded.memory_mb.map(u64::from);
             image_override = loaded.file.image.clone();
             file_sound = loaded.file.sound;
             file_display = loaded.file.display.map(|display| match display.size() {
@@ -2746,20 +2822,50 @@ impl Supervisor {
                 None => DisplayRequest::Switch(false),
             });
         }
-        let repo_path = repo.unwrap_or_else(|| PathBuf::from(cwd));
-        let cpus = params.cpus.or(file_cpus).unwrap_or(4);
-        let memory_mb = params.memory_mb.or(file_memory_mb).unwrap_or(4096);
-        let repo_mode = params.repo_mode.unwrap_or(RepoMode::Rw);
-        let network = self.network_asked(params.network, NetworkMode::On, &mut warnings)?;
-        let name = match name {
-            Some(name) => name,
-            None => resolve_name(None, &repo_path),
-        };
+        // Without one, the workspace of the directory the request came from.
+        let here = PathBuf::from(cwd);
+        let name = resolve_name(
+            params.name.as_deref(),
+            repo.as_deref().unwrap_or(here.as_path()),
+        );
         if !sysemble_api::is_env_name(&name) {
             return Err(ApiError::invalid(format!(
                 "workspace name `{name}` does not match ^[a-z][a-z0-9-]{{0,31}}$"
             )));
         }
+        // A workspace that is there keeps what the request does not say; the
+        // built-in values are for a new one only.
+        let kept = self.records().get(&name).map(Kept::of);
+        let cpus = params
+            .cpus
+            .or(file_cpus)
+            .or(kept.as_ref().and_then(|kept| kept.cpus))
+            .unwrap_or(4);
+        let memory_mb = params
+            .memory_mb
+            .or(file_memory_mb)
+            .or(kept.as_ref().and_then(|kept| kept.memory_mb))
+            .unwrap_or(4096);
+        let network = self.network_asked(
+            params.network,
+            kept.as_ref().map_or(NetworkMode::On, |kept| kept.network),
+            &mut warnings,
+        )?;
+        let repo_mode = params.repo_mode.unwrap_or(match &kept {
+            // It had none; whoever names one wants it.
+            Some(kept) if kept.repo_mode == RepoMode::None && repo.is_some() => RepoMode::Rw,
+            Some(kept) => kept.repo_mode,
+            None => RepoMode::Rw,
+        });
+        let kept_repo = kept.as_ref().and_then(|kept| kept.repo.clone());
+        let repo_path = match (repo, kept_repo) {
+            (Some(repo), _) => repo,
+            (None, Some(kept)) if repo_mode != RepoMode::None => {
+                same_project(&name, params.name.is_some(), &kept, &here)?;
+                kept
+            }
+            (None, _) => here,
+        };
         let image = match image_override {
             Some(image) if is_image_path(&image) => {
                 let directory = PathBuf::from(&image);
@@ -2806,7 +2912,7 @@ impl Supervisor {
         };
         let kept_sound = self.records().get(&name).is_some_and(|record| record.sound);
         let sound = sound_asked(params.sound.or(file_sound), kept_sound, display.is_some())?;
-        Ok(UpSpec {
+        let mut spec = UpSpec {
             display,
             sound,
             name,
@@ -2843,7 +2949,17 @@ impl Supervisor {
             allow_host_key_change: false,
             from: None,
             source_hold: None,
-        })
+        };
+        let before = self.records().get(&spec.name).cloned();
+        if let Some(before) = before {
+            let changes = before.settings_diff(&self.record_for(&spec));
+            spec.warnings.extend(
+                changes.iter().map(|change| {
+                    crate::i18n::fill("和上次不一样：{change}", &[("change", change)])
+                }),
+            );
+        }
+        Ok(spec)
     }
 
     /// The display a request asks for, checked: the size is one that is
@@ -3569,12 +3685,16 @@ impl Supervisor {
                     .join("../Resources/sysemble-guest"),
             );
         }
-        candidates.push(
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(built_guest_tool()),
-        );
+        if let Some(checkout) = self.config.checkout() {
+            candidates.push(checkout.join(built_guest_tool()));
+        }
         candidates.into_iter().find(|candidate| candidate.is_file())
+    }
+
+    /// Where the guest tool of a packaged app belongs, there or not.
+    pub(crate) fn packaged_guest_tool(&self) -> Option<PathBuf> {
+        let resources = self.config.app_resources.as_ref()?;
+        Some(resources.join("sysemble-guest"))
     }
 
     fn guest_tool(&self) -> Result<PathBuf, ApiError> {
@@ -3918,16 +4038,8 @@ impl Supervisor {
         record: &WorkspaceRecord,
         allow_host_key_change: bool,
     ) -> Result<UpSpec, ApiError> {
-        let repo_mode = match record.repo.mode.as_str() {
-            "ro" => RepoMode::Ro,
-            "none" => RepoMode::None,
-            _ => RepoMode::Rw,
-        };
-        let network = if record.network == "off" {
-            NetworkMode::Off
-        } else {
-            NetworkMode::On
-        };
+        let repo_mode = repo_mode_of(record);
+        let network = network_of(record);
         if record.image.dir.is_empty() {
             return Err(ApiError::internal(
                 "workspace record has no image directory; cannot restart it",
@@ -4649,11 +4761,10 @@ fn resolve_image_with_config(
             }
         }
     }
-    let build = config.repo_image_build.clone().or_else(|| {
-        std::env::current_dir()
-            .ok()
-            .map(|cwd| cwd.join("engine/vm/image/build"))
-    });
+    let build = config
+        .repo_image_build
+        .clone()
+        .or_else(|| Some(config.checkout()?.join("engine/vm/image/build")));
     if let Some(build) = build {
         if let Some(image) = try_dir(&build, ImageSource::CliDir, &mut searched, &mut failures) {
             return Ok(image);

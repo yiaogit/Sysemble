@@ -1,0 +1,150 @@
+{
+ "kernel-settings/CONFIG_INIT_STACK_ALL_ZERO": {
+  "because": "The ready-made rules ask for the plug-in that did this before the compilers could. The kernel is built with what took its place.",
+  "ours": "pass"
+ },
+ "kernel-settings/CONFIG_MODULE_SIG_HASH": {
+  "because": "The ready-made rules want SHA-512. Ours takes SHA-256 and longer ones.",
+  "ours": "pass"
+ },
+ "kernel-settings/CONFIG_PANIC_TIMEOUT": {
+  "because": "The ready-made rule wants 0, with which the kernel stands still for ever. Ours wants that it starts again, as the kernel's own self-protection project does.",
+  "ours": "fail"
+ },
+ "sensitive-files-protected/boot-loader": {
+  "because": "The ready-made rule wants that nobody else can read the menu. Ours asks for that only where a password is in it.",
+  "ours": "pass"
+ },
+ "sensitive-files-protected/cron": {
+  "because": "The ready-made rules want that nobody else can read these lists. Ours asks that nobody else can change them: what is in them is no secret.",
+  "ours": "pass"
+ },
+ "sensitive-files-protected/kernel-addresses": {
+  "because": "Debian's System.map has one line, which says where the real one is. The ready-made rule goes by its rights alone.",
+  "ours": "pass"
+ },
+ "sensitive-files-protected/ssh-settings": {
+  "because": "The ready-made rule wants that nobody else can read the settings. Ours asks that nobody else can change them: there is no secret in them.",
+  "ours": "pass"
+ },
+ "sensitive-files-protected/sudo": {
+  "because": "The ready-made rule wants that nobody else can see which files there are. Ours asks that nobody else can change them.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/Ciphers": {
+  "because": "The ready-made rule wants one list of names to be written out. Ours asks that no weak one is taken, and this release takes none by itself.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/ClientAliveCountMax": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/ClientAliveInterval": {
+  "because": "The ready-made rule wants ClientAliveCountMax to be written in the file as well. Ours asks about each by itself.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/GSSAPIAuthentication": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/HostbasedAuthentication": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/IgnoreRhosts": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/KexAlgorithms": {
+  "because": "The ready-made rule wants one list of names to be written out. Ours asks that no weak one is taken, and this release takes none by itself.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/LogLevel": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/MACs": {
+  "because": "The ready-made rule wants one list of names to be written out. Ours asks that no weak one is taken, and this release takes none by itself.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/MaxSessions": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/PermitEmptyPasswords": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/PermitUserEnvironment": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "ssh-server-settings/StrictModes": {
+  "because": "The ready-made rule wants the line to be written in the file. Ours asks what the server does, and by itself it does the same.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/atm": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/bluetooth": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/can": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/cramfs": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/dccp": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/firewire-core": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/freevxfs": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/hfs": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/hfsplus": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/jffs2": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/rds": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/sctp": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/squashfs": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/tipc": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/udf": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ },
+ "unneeded-drivers-kept-out/usb-storage": {
+  "because": "The ready-made rule wants a line about every driver in modprobe.d. Ours asks whether a program can have it loaded: it is not on the disk, or no name leads to it.",
+  "ours": "pass"
+ }
+}

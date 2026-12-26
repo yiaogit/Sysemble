@@ -6,6 +6,8 @@
 //! client maps its own syntax onto these types.
 
 mod approval;
+mod audit;
+mod audit_judge;
 mod baseline;
 mod bisect;
 mod check;
@@ -32,6 +34,8 @@ mod target;
 mod claim;
 
 pub use approval::*;
+pub use audit::*;
+pub use audit_judge::*;
 pub use baseline::*;
 pub use bisect::*;
 pub use check::*;

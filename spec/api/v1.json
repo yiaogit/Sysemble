@@ -774,6 +774,378 @@
       "summary": "列出等批准的事项（以及有了结果的）。",
       "target_param": null
     },
+    "audit.rules": {
+      "cli": "audit --rules",
+      "cli_args": [],
+      "description": "每条有编号（发布后不改，说明书的 `accept` 用它）、分组、严重程度、除了盘还需要什么（`nothing` 不需要；`declaration` 说明书；`origins` 说明书的部件，或系统自己的包数据库）、成立时是什么样、不成立会怎样，以及有关的公开要求——只说明有关，不等于符合。一条规则是一张要求表时，`rows` 是它的每一行（编号、严重程度、要求、公开标准的编号）。文字用提问的人的语言，表里的要求与报告一样是英文。只读；不需要有工位。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `audit.rules`: none.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `audit.rules`.",
+        "properties": {
+          "rules": {
+            "description": "全部规则，按报告里的次序。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One rule, in the language of the one who asks.",
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "What `accept[].rule` of a declaration names. Never changes.",
+                  "type": "string"
+                },
+                "needs": {
+                  "description": "What a rule needs besides the disk.",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "nothing"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The maker's declaration; without one the rule does not apply.",
+                      "enum": [
+                        "declaration"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The declaration's components, or a package database.",
+                      "enum": [
+                        "origins"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "references": {
+                  "description": "Published requirements it has to do with; none is fulfilled by it.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "rows": {
+                  "description": "What it asks for one by one, when it is a table.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One requirement of a rule that is a table.",
+                    "properties": {
+                      "id": {
+                        "description": "Its name in a report: `row` of a finding, `held`, `unanswered`. Never changes.",
+                        "type": "string"
+                      },
+                      "references": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "severity": {
+                        "description": "How much is at stake. A check says from which one on a finding fails it.",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high",
+                          "critical"
+                        ],
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "What holds when it does, in English, as reports are.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "references",
+                      "severity",
+                      "title"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "severity": {
+                  "description": "How much is at stake. A check says from which one on a finding fails it.",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "description": "What holds when the rule passes.",
+                  "type": "string"
+                },
+                "why": {
+                  "description": "What happens otherwise.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "group",
+                "id",
+                "needs",
+                "references",
+                "severity",
+                "title",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "看一块系统盘时用的全部规则。",
+      "target_param": null
+    },
+    "audit.run": {
+      "cli": "audit",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "image",
+          "help": "要看的盘：裸盘，路径相对于工位的 /work；或 local:<名字>",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "IMAGE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "system",
+          "help": "系统说明书，路径相对于工位的 /work；不写时要靠它的规则都不适用",
+          "key_value": false,
+          "kind": "string",
+          "option": "--system",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "system.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "openscap",
+          "help": "另外跑 OpenSCAP 的现成规则、只记录；可以写明用哪个 profile，不带前缀",
+          "key_value": false,
+          "kind": "extra",
+          "option": "--openscap",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "PROFILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "exam",
+          "help": "不考核规则（快一些；没有一条“通过”是证明过的）",
+          "key_value": false,
+          "kind": "off",
+          "option": "--no-exam",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "draw",
+          "help": "抽签用的数：缺陷埋在哪里由它、盘和规则程序一起决定；盘定下来以后随便报一个，就没有人能事先知道（默认 0）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--draw",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "NUMBER"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "draft",
+          "help": "从盘上写一份说明书的草稿到宿主的这个文件（已经有的文件不覆盖），由人读过再用",
+          "key_value": false,
+          "kind": "write_to",
+          "option": "--draft",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "FILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "findings",
+          "help": "把找出来的每一处写到宿主的这个文件，一行一处的 JSON（已经有的文件不覆盖）；报告里每条规则最多写 50 处",
+          "key_value": false,
+          "kind": "write_to",
+          "option": "--findings",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "FILE"
+        }
+      ],
+      "description": "造系统的时候反复用：不需要系统起得来，也不需要里面有包管理器。另起一台没有网卡的读盘机，把 `image` 的一份副本只读挂上，逐条看（规则由 `audit.rules` 列出），盘上的程序一个都不执行。`image` 是 `/work` 里的裸盘（GPT、MBR，或整块盘就是一个文件系统）或 `local:<名字>`；qcow2、VMDK、VHDX、ISO 拒绝，写明怎么转。`system` 是系统说明书（`sysemble.dev/system/v1`，用 `sysemble validate` 检查）：系统由哪些部件组成、各自放了哪些文件，有哪些账户、端口、能提权的程序。没写在上面的就是问题；看过、决定接受的写进 `accept`，要有理由。不给说明书时，要靠它的规则是 `not_applicable`：那不是通过。`draft` 从盘上写一份草稿，由人读过、改过再用——照着盘写的说明书什么也查不出来。`exam`（默认开）为每条规则在副本里埋下若干处缺陷，没有全认出来的记 `missed`，它的“通过”不作数。规则是工具自己的，对哪一种系统都用同一套；`openscap` 是另外加的：不写就不跑，`{}` 跑 OpenSCAP 的现成规则、只记录，`{profile, must_pass}` 要其中几条通过；读盘机的镜像不带 OpenSCAP 时不能写 `must_pass`。耗时操作，返回任务号；命令行的 `sysemble audit` 自己等到看完。任务结果里有 `verdict`（按 `fail_on: medium`）、`counts`、`report`（报告原文）与 `draft`；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`，读不出盘也是）。不留证据：要留，把同一件事写成检验的 `audit` 步骤，用 `verify.run` 判。占 1536 MiB 内存（在预算里），时限 600 秒，可取消；本机没有读盘机的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`。看的是盘，不是运行着的系统：开着哪些端口要另用 `assert probe` 看。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `audit.run`.",
+        "properties": {
+          "draft": {
+            "default": false,
+            "description": "另外从盘上写一份说明书的草稿，放在结果的 `draft` 里。默认 `false`。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "draw": {
+            "default": "0",
+            "description": "抽签用的数：缺陷埋在哪里，由它、盘上全部的名字和规则程序一起决定，报告的 `exam` 里都写着，谁都可以重算。盘和程序定下来以后再报一个，就没有人能事先把盘摆成只在那几处看得见。1 到 64 个看得见的字符。默认 `0`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exam": {
+            "default": true,
+            "description": "考核：在一份副本里为每条规则埋下若干处缺陷，看它认不认得全。默认 `true`；不考核时没有一条“通过”作数，结论最多是 `inconclusive`。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "findings": {
+            "default": false,
+            "description": "另外交回找出来的每一处，放在结果的 `findings` 里：报告里每条规则最多写 50 处。默认 `false`。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "看哪一块盘：相对于工位 `/work` 的路径，或 `local:<名字>`（本机装好的系统）。只收裸盘。",
+            "type": "string"
+          },
+          "openscap": {
+            "additionalProperties": false,
+            "description": "与检验步骤 `audit` 的 `openscap` 相同：不写就不跑；`{}` 跑、只记录；`{profile, must_pass}`。",
+            "properties": {
+              "must_pass": {
+                "description": "这几条要 `pass`，不带前缀；`not_applicable` 与 `not_answered` 都不是通过。",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "profile": {
+                "description": "profile 的名字，不带前缀，例如 `cis_level1_server`；不写时由读盘机按系统挑一份。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "system": {
+            "description": "系统说明书（`sysemble.dev/system/v1`）的路径，相对于工位的 `/work`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "从外面看一块系统盘：不启动它，逐条与规则和系统说明书对照。",
+      "target_param": "env"
+    },
     "baseline.list": {
       "cli": "baseline list",
       "cli_args": [],
@@ -970,6 +1342,13 @@
                             "no_inventory"
                           ],
                           "type": "string"
+                        },
+                        {
+                          "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                          "enum": [
+                            "not_read"
+                          ],
+                          "type": "string"
                         }
                       ]
                     },
@@ -1086,6 +1465,13 @@
                           "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
                           "enum": [
                             "no_inventory"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                          "enum": [
+                            "not_read"
                           ],
                           "type": "string"
                         }
@@ -1685,7 +2071,7 @@
           "value_name": "次数"
         }
       ],
-      "description": "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`）；`assert probe`（从外面连一个端口、问 SSH 收不收口令）要有检验机，只在 `verify.run` 里做，自测里拒绝；其余照 MP2 契约。另有一种步骤 `sbom: {}`：问被测机的包管理器装着哪些软件包；可以写 `expect: {absent: […], present: […]}`，不写时只记录、从不判为不通过，也不算断言；封闭判定把清单写进证据（`sbom.cdx.json`，CycloneDX 1.5），自测不留文件（设计 0036）。",
+      "description": "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`）；`assert probe`（从外面连一个端口、问 SSH 收不收口令）要有检验机，只在 `verify.run` 里做，自测里拒绝；其余照 MP2 契约。另有一种步骤 `sbom: {}`：问被测机的包管理器装着哪些软件包；可以写 `expect: {absent: […], present: […]}`，不写时只记录、从不判为不通过，也不算断言；封闭判定把清单写进证据（`sbom.cdx.json`，CycloneDX 1.5），自测不留文件（设计 0036）。还有一种步骤 `audit: {system: system.yaml}`：另起一台只读盘的机器，把被测机的盘——交上来的那一份，还没有启动过——与系统说明书和一组规则对照（见 `audit.run`）；不需要系统起得来，可以写在第一个 `boot` 之前，也可以一份检验里只有它。它是断言：有一处没有被接受、严重程度不低于 `fail_on`（默认 `medium`）的问题是 `fail`；读不出盘、或算数的规则里有一条没有答案、没有把为它埋下的缺陷全认出来，是 `inconclusive`、原因 `not_read`。`not_applicable` 不是通过。每台被测机最多一步。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -2320,6 +2706,13 @@
                       "description": "证据的编号。",
                       "type": "string"
                     },
+                    "judged_at": {
+                      "description": "用的是以前的判定时，那一次是什么时候判的；这一次判的没有这一项。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "result": {
                       "description": "The only three results there are (L9).",
                       "enum": [
@@ -2420,6 +2813,13 @@
                     "evidence": {
                       "description": "证据的编号。",
                       "type": "string"
+                    },
+                    "judged_at": {
+                      "description": "用的是以前的判定时，那一次是什么时候判的；这一次判的没有这一项。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "result": {
                       "description": "The only three results there are (L9).",
@@ -6585,7 +6985,7 @@
           "choices": [],
           "default": null,
           "field": "repo",
-          "help": "挂载进工位的仓库目录（宿主路径）",
+          "help": "挂载进工位的仓库目录（宿主路径）；省略时沿用这台工位上次的，新建时取当前目录",
           "key_value": false,
           "kind": "path",
           "option": "--repo",
@@ -6611,7 +7011,7 @@
           "choices": [],
           "default": "4",
           "field": "cpus",
-          "help": "vCPU 数，1–8",
+          "help": "vCPU 数，1–8；省略时沿用这台工位上次的，新建时取默认值",
           "key_value": false,
           "kind": "integer",
           "option": "--cpus",
@@ -6624,7 +7024,7 @@
           "choices": [],
           "default": "4096",
           "field": "memory_mb",
-          "help": "内存，单位 MiB，2048–16384",
+          "help": "内存，单位 MiB，2048–16384；省略时沿用这台工位上次的，新建时取默认值",
           "key_value": false,
           "kind": "integer",
           "option": "--memory-mb",
@@ -6641,7 +7041,7 @@
           ],
           "default": "rw",
           "field": "repo_mode",
-          "help": "仓库通道：读写、只读或不挂载",
+          "help": "仓库通道：读写、只读或不挂载；省略时沿用这台工位上次的，新建时取默认值",
           "key_value": false,
           "kind": "enum",
           "option": "--repo-mode",
@@ -6657,7 +7057,7 @@
           ],
           "default": "on",
           "field": "network",
-          "help": "网络通道：可出网或断网",
+          "help": "网络通道：可出网或断网；省略时沿用这台工位上次的，新建时取默认值",
           "key_value": false,
           "kind": "enum",
           "option": "--network",
@@ -6706,7 +7106,7 @@
           "value_name": null
         }
       ],
-      "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+      "description": "同名工位在运行时直接返回它当前的信息，不重复创建；写了与它不同的参数就拒绝。同名工位停着时再起它：没写的参数沿用它上次的设置，写了而不同的照新的，`warnings` 里说改了哪一项、从什么改成什么。内置的默认值只用于新建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -6727,7 +7127,7 @@
         "description": "Parameters of `env.up`.",
         "properties": {
           "cpus": {
-            "description": "vCPU 数。省略时依次取 `env.yaml`、内置默认 4。",
+            "description": "vCPU 数。省略时依次取 `env.yaml`、这台工位上次的设置、内置默认 4。",
             "format": "uint32",
             "maximum": 8,
             "minimum": 1,
@@ -6793,7 +7193,7 @@
             ]
           },
           "memory_mb": {
-            "description": "内存，单位 MiB。省略时依次取 `env.yaml`、内置默认 4096。",
+            "description": "内存，单位 MiB。省略时依次取 `env.yaml`、这台工位上次的设置、内置默认 4096。",
             "format": "uint64",
             "maximum": 16384,
             "minimum": 2048,
@@ -6803,7 +7203,7 @@
             ]
           },
           "name": {
-            "description": "工位名。省略时运行时从 `repo`（没给就用 `client.cwd`）的目录名规范化得到。",
+            "description": "工位名。省略时运行时从 `repo`（没给就用 `client.cwd`）的目录名规范化得到；这样得到的名字已经是另一个目录的工位时拒绝。",
             "pattern": "^[a-z][a-z0-9-]{0,31}$",
             "type": [
               "string",
@@ -6811,7 +7211,7 @@
             ]
           },
           "network": {
-            "description": "网络通道。省略时依次取 `env.yaml`、内置默认 `on`。",
+            "description": "网络通道。省略时依次取这台工位上次的设置、内置默认 `on`。",
             "enum": [
               "on",
               "off"
@@ -6822,14 +7222,14 @@
             ]
           },
           "repo": {
-            "description": "要挂载进工位的仓库目录（宿主路径）。",
+            "description": "要挂载进工位的仓库目录（宿主路径，相对路径从 `client.cwd` 算）。省略时依次取 `env.yaml`、这台工位上次的设置、`client.cwd`。用户的家目录和它的上级目录一律拒绝。",
             "type": [
               "string",
               "null"
             ]
           },
           "repo_mode": {
-            "description": "仓库通道。省略时依次取 `env.yaml`、内置默认 `rw`。",
+            "description": "仓库通道。省略时依次取这台工位上次的设置、内置默认 `rw`。",
             "enum": [
               "rw",
               "ro",
@@ -7435,14 +7835,25 @@
                           "type": "string"
                         },
                         "role": {
-                          "description": "What the file was used as: `image`, `disk`, `key`, `copy_src`.",
-                          "enum": [
-                            "image",
-                            "disk",
-                            "key",
-                            "copy_src"
-                          ],
-                          "type": "string"
+                          "description": "What the file was used as: `image`, `disk`, `key`, `copy_src`, `system`.",
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "image",
+                                "disk",
+                                "key",
+                                "copy_src"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "A system's declaration, for an `audit` step.",
+                              "enum": [
+                                "system"
+                              ],
+                              "type": "string"
+                            }
+                          ]
                         },
                         "sha256": {
                           "description": "SHA-256, hex.",
@@ -7848,6 +8259,13 @@
                           "no_inventory"
                         ],
                         "type": "string"
+                      },
+                      {
+                        "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                        "enum": [
+                          "not_read"
+                        ],
+                        "type": "string"
                       }
                     ]
                   },
@@ -7942,6 +8360,13 @@
                                 "no_inventory"
                               ],
                               "type": "string"
+                            },
+                            {
+                              "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                              "enum": [
+                                "not_read"
+                              ],
+                              "type": "string"
                             }
                           ]
                         },
@@ -7961,6 +8386,893 @@
                         "additionalProperties": false,
                         "description": "The record of one step.",
                         "properties": {
+                          "audit": {
+                            "additionalProperties": false,
+                            "description": "`audit` 步骤：报告在哪、各条规则的结果有几条；没有读出盘时、别的步骤没有这一项。",
+                            "properties": {
+                              "counts": {
+                                "additionalProperties": false,
+                                "description": "How many of a set of rules came out which way.",
+                                "properties": {
+                                  "fail": {
+                                    "description": "不成立的，含问题全都被接受了的。",
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "not_answered": {
+                                    "description": "没有答案：不是通过。考过以后，没有把埋下的缺陷全认出来的、没有为它埋过的，都在这一项里。",
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "not_applicable": {
+                                    "description": "系统里没有它说的东西，或缺说明书：不是通过。",
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "pass": {
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "unexamined": {
+                                    "description": "上面 `pass` 里没有考过的有几条，不另算一项。考过一遍的查看里是 0；不考核的查看里就是全部。OpenSCAP 的规则里，是没有为它埋过缺陷的那些。",
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "fail",
+                                  "not_answered",
+                                  "not_applicable",
+                                  "pass",
+                                  "unexamined"
+                                ],
+                                "type": "object"
+                              },
+                              "declared": {
+                                "description": "说明书里的名字与版本；没有给说明书时是 `null`。",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "file": {
+                                "description": "读盘机的报告在证据目录里的路径；自测不留文件，是 `null`。",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "open": {
+                                "description": "不只是“成立”或“不适用”的规则，按报告里的次序：不成立的（全被接受了的也在），没有答案的（没有考过的在这里），没有把所埋的缺陷全认出来的。",
+                                "items": {
+                                  "additionalProperties": false,
+                                  "description": "A rule that did not simply hold: it failed, had no answer, or did not notice every defect planted for it. All of it is in the report.",
+                                  "properties": {
+                                    "accepted": {
+                                      "format": "uint64",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "count": {
+                                      "description": "一共几处，含被接受的。",
+                                      "format": "uint64",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "exam": {
+                                      "description": "Whether the rule noticed the defects that were planted for it in a copy of this very system.",
+                                      "oneOf": [
+                                        {
+                                          "description": "All of them: a pass of it means something here.",
+                                          "enum": [
+                                            "noticed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "Not all: that it found nothing is no pass then, but no answer. `note` says where one was that it did not see.",
+                                          "enum": [
+                                            "missed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "There was no defect to plant for it here, or no exam at all. After an exam such a rule does not pass either.",
+                                          "enum": [
+                                            "not_examined"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      ]
+                                    },
+                                    "first": {
+                                      "description": "没有被接受的头几处，最多三处；原文来自盘上，过长的截短。",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "noticed": {
+                                      "description": "其中它认出了几处。",
+                                      "format": "uint32",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "outcome": {
+                                      "description": "What came of a rule.",
+                                      "oneOf": [
+                                        {
+                                          "enum": [
+                                            "pass",
+                                            "fail"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "The system has nothing the rule is about, or the rule needs a declaration and there is none. `note` says which.",
+                                          "enum": [
+                                            "not_applicable"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "The rule could not be answered. Never a pass.",
+                                          "enum": [
+                                            "not_answered"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      ]
+                                    },
+                                    "planted": {
+                                      "description": "考核时为它埋了几处缺陷；没有埋时是 0。",
+                                      "format": "uint32",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "severity": {
+                                      "description": "没有被接受的各处里最重的一处；都接受了、或一处都没有时是规则自己的。",
+                                      "enum": [
+                                        "low",
+                                        "medium",
+                                        "high",
+                                        "critical"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "accepted",
+                                    "count",
+                                    "exam",
+                                    "first",
+                                    "id",
+                                    "noticed",
+                                    "outcome",
+                                    "planted",
+                                    "severity"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "openscap": {
+                                "additionalProperties": false,
+                                "description": "用的规则内容与 profile；OpenSCAP 没有跑时是 `null`。",
+                                "properties": {
+                                  "content": {
+                                    "description": "规则内容的文件名。",
+                                    "type": "string"
+                                  },
+                                  "content_version": {
+                                    "type": "string"
+                                  },
+                                  "counts": {
+                                    "additionalProperties": false,
+                                    "description": "How many of a set of rules came out which way.",
+                                    "properties": {
+                                      "fail": {
+                                        "description": "不成立的，含问题全都被接受了的。",
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "not_answered": {
+                                        "description": "没有答案：不是通过。考过以后，没有把埋下的缺陷全认出来的、没有为它埋过的，都在这一项里。",
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "not_applicable": {
+                                        "description": "系统里没有它说的东西，或缺说明书：不是通过。",
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "pass": {
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "unexamined": {
+                                        "description": "上面 `pass` 里没有考过的有几条，不另算一项。考过一遍的查看里是 0；不考核的查看里就是全部。OpenSCAP 的规则里，是没有为它埋过缺陷的那些。",
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "fail",
+                                      "not_answered",
+                                      "not_applicable",
+                                      "pass",
+                                      "unexamined"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "profile": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "content",
+                                  "content_version",
+                                  "counts",
+                                  "profile"
+                                ],
+                                "type": [
+                                  "object",
+                                  "null"
+                                ]
+                              },
+                              "report": {
+                                "additionalProperties": false,
+                                "description": "只在自测里：报告本身。证据里没有这一项，报告是 `file` 那个文件。",
+                                "properties": {
+                                  "disk": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "bytes": {
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "directories": {
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "files": {
+                                        "description": "What was looked at below the root, other mounted partitions included.",
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "partitions": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "bytes": {
+                                              "format": "uint64",
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "filesystem": {
+                                              "description": "As the kernel calls it; `null` when it is none this machine can read.",
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "label": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "mounted_at": {
+                                              "description": "Where the system's own fstab puts it and where it was mounted for the look.",
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "number": {
+                                              "format": "uint32",
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "required": [
+                                            "bytes",
+                                            "number"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "root": {
+                                        "description": "The number of the partition the root file system is on; `null` without a partition table.",
+                                        "format": "uint32",
+                                        "minimum": 0,
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      "root_filesystem": {
+                                        "type": "string"
+                                      },
+                                      "root_subvolume": {
+                                        "description": "The part of a btrfs that was taken for the root.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "table": {
+                                        "description": "`gpt`, `mbr`, or `none` for a file system on the bare disk.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "bytes",
+                                      "directories",
+                                      "files",
+                                      "partitions",
+                                      "root_filesystem",
+                                      "table"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "exam": {
+                                    "additionalProperties": false,
+                                    "description": "What the places for the exam were drawn from; `null` without an exam.",
+                                    "properties": {
+                                      "directories": {
+                                        "description": "How many directories the exam found on the disk, by a list of its own. Where the rules saw another number, none that speaks of each file has an answer.",
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "draw": {
+                                        "description": "The number somebody named for this look, or `0` when nobody did.",
+                                        "type": "string"
+                                      },
+                                      "names": {
+                                        "description": "SHA-256 of the names of everything on the disk: all paths in the order of their bytes, each with a zero byte behind it, without what is in `/proc`, `/sys` and `/dev`.",
+                                        "type": "string"
+                                      },
+                                      "program": {
+                                        "description": "SHA-256 of the program that has the rules: another one draws others.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "directories",
+                                      "draw",
+                                      "names",
+                                      "program"
+                                    ],
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ]
+                                  },
+                                  "limits": {
+                                    "description": "What was not looked at, or only in part.",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "openscap": {
+                                    "additionalProperties": false,
+                                    "description": "`null` when OpenSCAP was not asked for or could not be used here; then `limits` says why.",
+                                    "properties": {
+                                      "content": {
+                                        "description": "The data stream's file name and SHA-256, and the version of its source.",
+                                        "type": "string"
+                                      },
+                                      "content_sha256": {
+                                        "type": "string"
+                                      },
+                                      "content_version": {
+                                        "type": "string"
+                                      },
+                                      "profile": {
+                                        "type": "string"
+                                      },
+                                      "profile_title": {
+                                        "type": "string"
+                                      },
+                                      "program": {
+                                        "description": "`oscap --version`, its first line.",
+                                        "type": "string"
+                                      },
+                                      "rules": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "exam": {
+                                              "description": "Whether the rule noticed the defects that were planted for it in a copy of this very system.",
+                                              "oneOf": [
+                                                {
+                                                  "description": "All of them: a pass of it means something here.",
+                                                  "enum": [
+                                                    "noticed"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "description": "Not all: that it found nothing is no pass then, but no answer. `note` says where one was that it did not see.",
+                                                  "enum": [
+                                                    "missed"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "description": "There was no defect to plant for it here, or no exam at all. After an exam such a rule does not pass either.",
+                                                  "enum": [
+                                                    "not_examined"
+                                                  ],
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            "id": {
+                                              "description": "Without the prefix every one of them has.",
+                                              "type": "string"
+                                            },
+                                            "outcome": {
+                                              "description": "What came of a rule.",
+                                              "oneOf": [
+                                                {
+                                                  "enum": [
+                                                    "pass",
+                                                    "fail"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "description": "The system has nothing the rule is about, or the rule needs a declaration and there is none. `note` says which.",
+                                                  "enum": [
+                                                    "not_applicable"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "description": "The rule could not be answered. Never a pass.",
+                                                  "enum": [
+                                                    "not_answered"
+                                                  ],
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            "references": {
+                                              "description": "Published requirements it has to do with: `NIST SP 800-53: IA-5(h)`.",
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "type": "array"
+                                            },
+                                            "severity": {
+                                              "description": "`low`, `medium`, `high` or `unknown`, as its author wrote.",
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "exam",
+                                            "id",
+                                            "outcome",
+                                            "severity",
+                                            "title"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "written_for": {
+                                        "description": "`distribution`: written for this one; `general`: the rules of the same source that hold for any Linux system.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "content",
+                                      "content_sha256",
+                                      "content_version",
+                                      "profile",
+                                      "profile_title",
+                                      "program",
+                                      "rules",
+                                      "written_for"
+                                    ],
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ]
+                                  },
+                                  "rules": {
+                                    "description": "Every rule of the catalogue, in its order.",
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "accepted": {
+                                          "description": "How many of `count` the declaration accepts. A rule all of whose findings are accepted is still `fail`: the judgement leaves it out.",
+                                          "format": "uint64",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "count": {
+                                          "description": "All of them, also those not written out and those accepted.",
+                                          "format": "uint64",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "exam": {
+                                          "description": "Whether the rule noticed the defects that were planted for it in a copy of this very system.",
+                                          "oneOf": [
+                                            {
+                                              "description": "All of them: a pass of it means something here.",
+                                              "enum": [
+                                                "noticed"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "Not all: that it found nothing is no pass then, but no answer. `note` says where one was that it did not see.",
+                                              "enum": [
+                                                "missed"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "There was no defect to plant for it here, or no exam at all. After an exam such a rule does not pass either.",
+                                              "enum": [
+                                                "not_examined"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "findings": {
+                                          "description": "All of them here; at most [`FINDINGS_MAX`](crate::FINDINGS_MAX) are written out. The others are in [`list`].",
+                                          "items": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "accepted": {
+                                                "description": "The reason written in the declaration, when it accepts this one.",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "below": {
+                                                "description": "How many entries below it this one stands for as well: a whole directory with the same thing wrong is one finding.",
+                                                "format": "uint64",
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              "references": {
+                                                "description": "Published requirements its row has to do with; the rule's are in the catalogue.",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "type": "array"
+                                              },
+                                              "row": {
+                                                "description": "For a rule that is a table: the row it belongs to, called as in [`requirements`](crate::requirements).",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "severity": {
+                                                "description": "How much is at stake with this one, when its row says something else than the rule.",
+                                                "enum": [
+                                                  "low",
+                                                  "medium",
+                                                  "high",
+                                                  "critical"
+                                                ],
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "what": {
+                                                "description": "What it is about: a path, an account, a kernel setting. What `accept[].what` of a declaration is compared with.",
+                                                "type": "string"
+                                              },
+                                              "why": {
+                                                "description": "One sentence, for the person who has to put it right.",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "what",
+                                              "why"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "held": {
+                                          "description": "For a rule that is a table: the rows that were looked at and are as wanted. A row that is neither here nor in `unanswered` nor named by a finding does not apply to this system.",
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "looked_at": {
+                                          "additionalProperties": false,
+                                          "description": "How many things it went through. A rule that is a table has none: there the rows say it.",
+                                          "properties": {
+                                            "count": {
+                                              "format": "uint64",
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "of": {
+                                              "description": "What they are, in one word or a few: `files`.",
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "count",
+                                            "of"
+                                          ],
+                                          "type": [
+                                            "object",
+                                            "null"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "noticed": {
+                                          "format": "uint32",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "noticed_alone": {
+                                          "format": "uint32",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "outcome": {
+                                          "description": "What came of a rule.",
+                                          "oneOf": [
+                                            {
+                                              "enum": [
+                                                "pass",
+                                                "fail"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "The system has nothing the rule is about, or the rule needs a declaration and there is none. `note` says which.",
+                                              "enum": [
+                                                "not_applicable"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "The rule could not be answered. Never a pass.",
+                                              "enum": [
+                                                "not_answered"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        "places": {
+                                          "description": "How many directories they were drawn from, for a rule that goes through all files. With fewer than 59 there was one alone in each of them.",
+                                          "format": "uint32",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "planted": {
+                                          "description": "How many defects of its kind were planted together in one copy, in which there were none of another rule, and how many of them it noticed.",
+                                          "format": "uint32",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "planted_alone": {
+                                          "description": "The same of those that were each alone in a copy: together some hold up what the rule goes by.",
+                                          "format": "uint32",
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "shapes": {
+                                          "description": "The shapes they had, in words. What has another shape was not examined.",
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "unanswered": {
+                                          "description": "The rows that could not be answered. With one of them and no finding the rule is `not_answered`.",
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "required": [
+                                        "accepted",
+                                        "count",
+                                        "exam",
+                                        "findings",
+                                        "id",
+                                        "outcome"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "system": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "arch": {
+                                        "description": "The architecture of most of its programs.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "declared": {
+                                        "description": "The name and version in the declaration, when there was one.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "id": {
+                                        "description": "`ID`, `VERSION_ID` and `PRETTY_NAME` of its os-release.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "packages": {
+                                        "additionalProperties": false,
+                                        "description": "The package database it has: `dpkg`, `rpm`, `apk`, `pacman`.",
+                                        "properties": {
+                                          "installed": {
+                                            "format": "uint32",
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "manager": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "installed",
+                                          "manager"
+                                        ],
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ]
+                                      },
+                                      "pretty_name": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "version_id": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "took_ms": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "exam": {
+                                        "description": "Planting, and running the rules again.",
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "mount": {
+                                        "description": "From the start of the program to the disk being mounted.",
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "openscap": {
+                                        "description": "OpenSCAP, both times.",
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "rules": {
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "exam",
+                                      "mount",
+                                      "openscap",
+                                      "rules"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "version": {
+                                    "format": "uint32",
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "disk",
+                                  "limits",
+                                  "rules",
+                                  "system",
+                                  "took_ms",
+                                  "version"
+                                ],
+                                "type": [
+                                  "object",
+                                  "null"
+                                ]
+                              },
+                              "root": {
+                                "description": "根文件系统在第几个分区；盘上没有分区表时是 `null`。",
+                                "format": "uint32",
+                                "minimum": 0,
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "sha256": {
+                                "description": "读盘机的报告的 SHA-256。",
+                                "type": "string"
+                              },
+                              "statement": {
+                                "description": "这一步证明不了什么。",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "counts",
+                              "open",
+                              "sha256",
+                              "statement"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
                           "detail": {
                             "description": "给人看的一句说明：等到了什么、哪条期望不成立、错误的原文。",
                             "type": [
@@ -8074,7 +9386,8 @@
                               "copy",
                               "fault",
                               "assert",
-                              "sbom"
+                              "sbom",
+                              "audit"
                             ],
                             "type": "string"
                           },
@@ -8136,11 +9449,22 @@
                                         "type": "integer"
                                       },
                                       "from": {
-                                        "description": "总是 `checker`：从检验机看的，不是被测机自己说的。",
-                                        "enum": [
-                                          "checker"
-                                        ],
-                                        "type": "string"
+                                        "description": "`checker`：从检验机看的；`runtime`：运行时在被测机网卡的另一头看的。都不是被测机自己说的。",
+                                        "oneOf": [
+                                          {
+                                            "enum": [
+                                              "checker"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "The runtime itself, at the other end of the machine's network card.",
+                                            "enum": [
+                                              "runtime"
+                                            ],
+                                            "type": "string"
+                                          }
+                                        ]
                                       },
                                       "offered": {
                                         "description": "SSH 服务报出的登录方式，照它给的次序。",
@@ -8149,6 +9473,49 @@
                                         },
                                         "type": [
                                           "array",
+                                          "null"
+                                        ]
+                                      },
+                                      "ports": {
+                                        "additionalProperties": false,
+                                        "description": "全部端口各是什么样；只有 `tcp_only` 有这一项。",
+                                        "properties": {
+                                          "closed": {
+                                            "description": "明确拒绝连接的有多少。",
+                                            "format": "uint32",
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "no_answer": {
+                                            "description": "问了三遍都没有回应的有多少。",
+                                            "format": "uint32",
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "open": {
+                                            "description": "开着的端口，从小到大；最多写 1024 个。",
+                                            "items": {
+                                              "format": "uint16",
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "open_count": {
+                                            "description": "开着的一共有多少。",
+                                            "format": "uint32",
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "closed",
+                                          "no_answer",
+                                          "open",
+                                          "open_count"
+                                        ],
+                                        "type": [
+                                          "object",
                                           "null"
                                         ]
                                       },
@@ -8187,6 +9554,13 @@
                                             "description": "The SSH service let the checker in without any credentials.",
                                             "enum": [
                                               "let_in"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "Every port was asked; `ports` says what they did.",
+                                            "enum": [
+                                              "every_port"
                                             ],
                                             "type": "string"
                                           }
@@ -8297,6 +9671,13 @@
                                     "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
                                     "enum": [
                                       "no_inventory"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                                    "enum": [
+                                      "not_read"
                                     ],
                                     "type": "string"
                                   }
@@ -9198,6 +10579,13 @@
                           "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
                           "enum": [
                             "no_inventory"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                          "enum": [
+                            "not_read"
                           ],
                           "type": "string"
                         }
@@ -10687,7 +12075,7 @@
           "value_name": "ARCH"
         }
       ],
-      "description": "`image` 是镜像的引用（`名字:x.y.z`），或平级被测机用的一块原始盘的路径（要含 `/`；这时要用 `name` 给它起名）。判定用的检验机镜像（`sysemble-checker:x.y.z`）同样可以。写出的是一个 tar：第一个成员是清单，写着名字、版本、架构和每个成员的大小与 SHA-256；盘里的空洞不占地方。不覆盖已有的文件；写不完就删掉写了一半的。耗时操作，返回任务号；任务的结果里有文件的长度与清单的摘要。",
+      "description": "`image` 是镜像的引用（`名字:x.y.z`），或平级被测机用的一块原始盘的路径（要含 `/`；这时要用 `name` 给它起名）。判定用的检验机镜像（`sysemble-checker:x.y.z`）与看盘用的读盘机镜像（`sysemble-reader:x.y.z`）同样可以。写出的是一个 tar：第一个成员是清单，写着名字、版本、架构和每个成员的大小与 SHA-256；盘里的空洞不占地方。不覆盖已有的文件；写不完就删掉写了一半的。耗时操作，返回任务号；任务的结果里有文件的长度与清单的摘要。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -15368,6 +16756,13 @@
                                     "no_inventory"
                                   ],
                                   "type": "string"
+                                },
+                                {
+                                  "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                                  "enum": [
+                                    "not_read"
+                                  ],
+                                  "type": "string"
                                 }
                               ]
                             },
@@ -15912,6 +17307,13 @@
                                   "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
                                   "enum": [
                                     "no_inventory"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                                  "enum": [
+                                    "not_read"
                                   ],
                                   "type": "string"
                                 }
@@ -16569,6 +17971,13 @@
                             "no_inventory"
                           ],
                           "type": "string"
+                        },
+                        {
+                          "description": "The disk was not read, or not so that its answer can be relied on: no root file system was found, the reader broke or ran out of time, or a rule that counts has no answer or did not notice a defect planted for it. Only on an `audit` step. Not a reason that stops the run.",
+                          "enum": [
+                            "not_read"
+                          ],
+                          "type": "string"
                         }
                       ]
                     },
@@ -16677,13 +18086,24 @@
                       },
                       "role": {
                         "description": "What an input file was used as.",
-                        "enum": [
-                          "image",
-                          "disk",
-                          "key",
-                          "copy_src"
-                        ],
-                        "type": "string"
+                        "oneOf": [
+                          {
+                            "enum": [
+                              "image",
+                              "disk",
+                              "key",
+                              "copy_src"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "description": "A system's declaration, for an `audit` step.",
+                            "enum": [
+                              "system"
+                            ],
+                            "type": "string"
+                          }
+                        ]
                       },
                       "sha256": {
                         "type": "string"
@@ -20767,9 +22187,22 @@
           "required": false,
           "trailing": false,
           "value_name": "C"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "fresh",
+          "help": "动手之前的状态也重新判，不用以前的判定",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--fresh",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
         }
       ],
-      "description": "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
+      "description": "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`base` 那一边以前对照时判过，而且盘的摘要、检验与它用到的文件的摘要、检验机都没有变，就用那一次的判定，不再起机器，`base` 里的 `judged_at` 说是什么时候判的；`fresh` 要求重判，有 `audit` 步骤的检验总是重判。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256`、`sbom`、`audit` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -20803,6 +22236,10 @@
               "string",
               "null"
             ]
+          },
+          "fresh": {
+            "description": "`base` 那一边也重新判，不用以前的判定。",
+            "type": "boolean"
           },
           "head": {
             "description": "动手之后的检查点；省略时现在打一个。",
@@ -21123,7 +22560,7 @@
           "value_name": "名字"
         }
       ],
-      "description": "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有共享目录、没有网卡的平级虚拟机（MP2 契约）；检验里有 `copy`、`sbom`、`assert exec`、`assert file_sha256`、`assert probe` 时，另起一台拿着 SSH 客户端的检验机（`assert probe` 由它从外面看：只连检验里点名的 TCP 端口，或不带凭据问 SSH 服务肯收哪几种登录），被测机唯一的网卡只接到它（MP2b 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时只接受单台 `check/v1`、不带 `baseline`，内存按被测机的 `memory_mb` 算，另起检验机时加 512 MiB，证据的 `environment` 是 `virtualized`，不能有 `assert text`；要另起检验机而本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。被测机是 `backend: workspace` 时，判的是工位自己现在的状态：打一个检查点，把它的盘的副本在一台没有出口的机器里起来判（能写的步骤见 `verify.compare`）。",
+      "description": "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有共享目录、没有网卡的平级虚拟机（MP2 契约）；检验里有 `copy`、`sbom`、`assert exec`、`assert file_sha256`、`assert probe` 时，另起一台拿着 SSH 客户端的检验机（`assert probe` 由它从外面看：只连检验里点名的 TCP 端口，或不带凭据问 SSH 服务肯收哪几种登录），被测机唯一的网卡只接到它（MP2b 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时只接受单台 `check/v1`、不带 `baseline`，内存按被测机的 `memory_mb` 算，另起检验机时加 512 MiB，证据的 `environment` 是 `virtualized`，不能有 `assert text`；要另起检验机而本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。被测机是 `backend: workspace` 时，判的是工位自己现在的状态：打一个检查点，把它的盘的副本在一台没有出口的机器里起来判（能写的步骤见 `verify.compare`）。检验里有 `audit` 时，另起一台没有网卡的读盘机（1536 MiB，算在预算里）看交上来的那块盘，报告（`audit.json`）与用的说明书写进证据；本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",

@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# One system of the generality test (docs/plan/generality-test.md) as a raw
+# disk: its newest stable official image, downloaded and converted.
+#
+#   bash tools/generality/fetch.sh <system> <disk.raw>
+#   bash tools/generality/fetch.sh --list
+#
+# A system by lot is called lot-<name>-<release>, as by-lot.sh prints it.
+#
+# Runs inside a workspace, as root or with sudo: it downloads, and for a
+# system that only comes as an archive of files it makes a partition and
+# unpacks into it. Beside the disk it writes <disk.raw>.json: where it came
+# from, which version, the SHA-256 of the download and of the disk.
+#
+# Nothing here looks into a system. The second group is held back: whoever
+# writes rules does not open those disks before the rules are fixed.
+set -euo pipefail
+
+WORK="debian ubuntu fedora alpine openwrt"
+# Three more that rules may be mended by, for what they do in another way.
+MORE="rocky raspios flatcar"
+# Two that nobody had looked at when the rules were nearly done: the whole test
+# is tried out on them, with the judging, before it is made in earnest.
+TRIED="amazon gentoo"
+# Two more for after that: whether what was mended by those holds on systems it
+# was not mended by.
+AFTER="yocto openeuler"
+HELD="arch opensuse void haos nixos"
+# In no result of the test: the last Ubuntu that ready-made rules are written
+# for (ready-made.sh).
+OTHER="talos ubuntu-noble"
+
+die() { printf 'fetch: %s\n' "$*" >&2; exit 1; }
+[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$HELD" "$OTHER"; exit 0; }
+[ $# -eq 2 ] || { sed -n 2,19p "$0" >&2; exit 2; }
+system=$1 out=$2
+[ ! -e "$out" ] || die "$out is there already"
+if [ "$(id -u)" -ne 0 ]; then exec sudo -E bash "$0" "$system" "$out"; fi
+
+machine=$(uname -m)
+case "$machine" in
+  aarch64) deb=arm64 ;;
+  x86_64) deb=amd64 ;;
+  *) die "no images for $machine" ;;
+esac
+dir=$(cd "$(dirname "$out")" && pwd)
+work=$(mktemp -d "$dir/.fetch.XXXXXX")
+mounted=""
+loop=""
+clean() {
+  [ -z "$mounted" ] || umount "$mounted" 2>/dev/null || true
+  [ -z "$loop" ] || losetup -d "$loop" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap clean EXIT
+
+page() { curl -fsSL --retry 3 --retry-delay 2 -m 60 "$1"; }
+# The last of the names in a directory's page that match.
+last() { page "$1" | grep -oE "$2" | sort -uV | tail -1; }
+need() { command -v "$1" >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$2" >/dev/null; }; }
+
+url="" version="" expected="" kernel=""
+case "$system" in
+  debian)
+    base=https://cloud.debian.org/images/cloud/trixie/latest
+    url=$base/debian-13-genericcloud-$deb.qcow2 version=13 ;;
+  ubuntu)
+    # The newest release with long support, as Ubuntu's own upgrade tool reads it.
+    page https://changelogs.ubuntu.com/meta-release-lts >"$work/lts"
+    name=$(awk '/^Dist:/{d=$2} END{print d}' "$work/lts")
+    version=$(awk '/^Version:/{v=$2} END{print v}' "$work/lts")
+    base=https://cloud-images.ubuntu.com/releases/$name/release
+    url=$base/$(last "$base/" "ubuntu-[0-9.]+-server-cloudimg-$deb\.img") ;;
+  ubuntu-noble)
+    base=https://cloud-images.ubuntu.com/releases/noble/release version=24.04
+    url=$base/$(last "$base/" "ubuntu-[0-9.]+-server-cloudimg-$deb\.img") ;;
+  fedora)
+    top=https://dl.fedoraproject.org/pub/fedora/linux/releases
+    version=$(last "$top/" 'href="[0-9]+/' | tr -dc 0-9)
+    base=$top/$version/Cloud/$machine/images
+    url=$base/$(last "$base/" "Fedora-Cloud-Base-Generic-[A-Za-z0-9._-]*\.qcow2") ;;
+  alpine)
+    base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/cloud
+    file=$(last "$base/" "alpine-[0-9.]+-$machine-tiny-r[0-9]+\.qcow2")
+    version=$(printf '%s' "$file" | sed -E 's/^alpine-([0-9.]+)-.*/\1/')
+    url=$base/$file ;;
+  rocky)
+    # A system for servers that changes little for ten years.
+    version=10 url=https://dl.rockylinux.org/pub/rocky/10/images/$machine/Rocky-10-GenericCloud-Base.latest.$machine.qcow2 ;;
+  raspios)
+    # A small board: an old kind of partition table, and the kernel's line in
+    # a file of its own.
+    base=https://downloads.raspberrypi.com/raspios_lite_arm64/images
+    version=$(last "$base/" 'raspios_lite_arm64-[0-9]{4}-[0-9]{2}-[0-9]{2}')
+    url=$base/$version/$(last "$base/$version/" '[0-9]{4}-[0-9]{2}-[0-9]{2}-raspios-[a-z]+-arm64-lite\.img\.xz')
+    version=${version#raspios_lite_arm64-} ;;
+  flatcar)
+    # Two partitions for /usr, of which one is started, and a root that is
+    # made when it starts for the first time.
+    base=https://stable.release.flatcar-linux.net/$deb-usr/current
+    version=$(page "$base/version.txt" | sed -n 's/^FLATCAR_VERSION=//p')
+    url=$base/$(last "$base/" 'flatcar_production_qemu_uefi_image\.img(\.bz2)?') ;;
+  amazon)
+    # One maker's own kernel and settings, over the packages of another.
+    base=$(curl -fsSL --retry 3 -m 60 -o "$work/index" -w '%{url_effective}' https://cdn.amazonlinux.com/al2023/os-images/latest/)
+    version=$(printf '%s' "$base" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
+    base=${base%/}/kvm; [ "$machine" = x86_64 ] || base=$base-arm64
+    read -r expected file < <(page "$base/SHA256SUMS" | grep -E 'kernel-6\.1-.*\.qcow2$' | tail -1)
+    url=$base/$file ;;
+  gentoo)
+    # Built from source on the maker's machine: another kind of list of what is
+    # installed, and other ways to start.
+    base=https://distfiles.gentoo.org/releases/$deb/autobuilds
+    file=$(last "$base/latest-di-$deb-cloudinit.txt" '^[0-9]{8}T[0-9]{6}Z/[A-Za-z0-9._-]+\.qcow2')
+    version=${file%%/*} url=$base/$file ;;
+  yocto)
+    # What somebody gets who builds a system himself: the reference of the
+    # project that most of them use, a file system and a kernel beside it.
+    top=https://mirrors.kernel.org/yocto/yocto
+    version=$(last "$top/" 'yocto-[0-9]+\.[0-9]+(\.[0-9]+)?/' | grep -oE '[0-9.]+[0-9]')
+    case "$machine" in aarch64) board=qemuarm64 kernel=Image ;; *) board=qemux86-64 kernel=bzImage ;; esac
+    base=$top/yocto-$version/machines/qemu/$board
+    url=$base/core-image-full-cmdline-$board.rootfs.ext4.zst kernel=$base/$kernel
+    expected=$(page "$url.sha256sum" | cut -c1-64) ;;
+  openeuler)
+    # Packages as Red Hat makes them, by other people, with their own kernel.
+    top=https://repo.openeuler.org
+    version=$(page "$top/" | grep -oE 'openEuler-[0-9.]+-LTS(-SP[0-9]+)?/' | sed -E 's|^openEuler-(.*)/$|\1|' | sort -uV | tail -1)
+    url=$top/openEuler-$version/virtual_machine_img/$machine/openEuler-$version-$machine.qcow2.xz
+    expected=$(page "$url.sha256sum" | cut -c1-64) ;;
+  openwrt)
+    version=$(page https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
+    case "$machine" in
+      aarch64) url=https://downloads.openwrt.org/releases/$version/targets/armsr/armv8/openwrt-$version-armsr-armv8-generic-squashfs-combined-efi.img.gz ;;
+      x86_64) url=https://downloads.openwrt.org/releases/$version/targets/x86/64/openwrt-$version-x86-64-generic-squashfs-combined-efi.img.gz ;;
+    esac ;;
+  arch)
+    case "$machine" in
+      aarch64) url=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz version=latest ;;
+      x86_64) url=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2 version=latest ;;
+    esac ;;
+  opensuse)
+    top=https://download.opensuse.org/distribution/leap
+    version=$(last "$top/" 'href="\./?[0-9]+\.[0-9]+/|href="[0-9]+\.[0-9]+/' | grep -oE '[0-9]+\.[0-9]+' | sort -V | tail -1)
+    base=$top/$version/appliances
+    url=$base/Leap-$version-Minimal-VM.$machine-Cloud.qcow2 ;;
+  void)
+    base=https://repo-default.voidlinux.org/live/current
+    file=$(last "$base/" "void-$machine-ROOTFS-[0-9]+\.tar\.xz")
+    version=$(printf '%s' "$file" | grep -oE '[0-9]{8}')
+    url=$base/$file ;;
+  haos)
+    case "$machine" in aarch64) board=generic-aarch64 ;; *) board=generic-x86-64 ;; esac
+    version=$(page https://version.home-assistant.io/stable.json | jq -r --arg board "$board" '.hassos[$board] // .hassos.ova')
+    url=https://github.com/home-assistant/operating-system/releases/download/$version/haos_$board-$version.img.xz ;;
+  talos)
+    version=$(page https://api.github.com/repos/siderolabs/talos/releases/latest | jq -r .tag_name)
+    url=https://github.com/siderolabs/talos/releases/download/$version/metal-$deb.raw.zst ;;
+  nixos)
+    # NixOS is made by its own installer from its own packages: the images it
+    # offers for download are for installing, not installed.
+    exec bash "$(dirname "$0")/nixos.sh" "$out" ;;
+  lot-*-*)
+    # Files of a container's image, without a kernel: looked at, not started.
+    name=${system#lot-} top=https://images.linuxcontainers.org
+    version=${name#*-} name=${name%%-*}
+    page "$top/streams/v1/images.json" >"$work/index"
+    read -r path expected < <(jq -r --arg product "$name:$version:$deb:default" '.products[$product].versions | to_entries
+      | max_by(.key) | .value.items[] | select(.ftype == "root.tar.xz") | "\(.path) \(.sha256)"' "$work/index") || true
+    [ -z "${path:-}" ] || url=$top/$path ;;
+  *) die "no system $system (--list)" ;;
+esac
+[ -n "$url" ] && [ "${url##*/}" != "" ] || die "no image was found for $system"
+
+file=$work/${url##*/}
+printf 'fetch: %s %s: %s\n' "$system" "$version" "$url"
+curl -fSL --retry 3 --retry-delay 2 -sS -m 3000 -o "$file" "$url"
+download=$(sha256sum "$file" | cut -c1-64)
+[ -z "$expected" ] || [ "$download" = "$expected" ] || die "the download is not what the index says it is"
+
+case "$file" in
+  *.qcow2|*.img) qemu-img convert -O raw "$file" "$work/disk" ;;
+  *.qcow2.xz) need xz xz-utils; xz -dc "$file" >"$work/packed" && qemu-img convert -O raw "$work/packed" "$work/disk" && rm "$work/packed" ;;
+  # The images of routers have something after the packed part; gzip says so
+  # with 2 and has unpacked all of it.
+  *.img.gz) gzip -dc "$file" >"$work/disk" || [ $? -eq 2 ] ;;
+  *.img.xz) need xz xz-utils; xz -dc "$file" >"$work/disk" ;;
+  *.img.bz2) need bzip2 bzip2; bzip2 -dc "$file" >"$work/packed" && qemu-img convert -O raw "$work/packed" "$work/disk" && rm "$work/packed" ;;
+  *.raw.zst|*.ext4.zst) need zstd zstd; zstd -q -d "$file" -o "$work/disk" ;;
+  *.tar.gz|*.tar.xz)
+    # Only the files: a partition of their own, unpacked with owners, rights,
+    # capabilities and ACLs, as its maker's instructions for a disk say.
+    need xz xz-utils
+    truncate -s 6G "$work/disk"
+    printf 'label: gpt\nstart=2048, name=root\n' | sfdisk --quiet "$work/disk"
+    loop=$(losetup --find --show --partscan "$work/disk")
+    udevadm settle 2>/dev/null || sleep 1
+    mkfs.ext4 -q -L root "${loop}p1"
+    mounted=$work/root
+    mkdir "$mounted"
+    mount "${loop}p1" "$mounted"
+    tar --numeric-owner --xattrs --xattrs-include='*' --acls -xpf "$file" -C "$mounted" 2>"$work/tar.log" || { tail -3 "$work/tar.log" >&2; die "the archive could not be unpacked"; }
+    umount "$mounted" && mounted=""
+    losetup -d "$loop" && loop="" ;;
+  *) die "what is ${file##*/}?" ;;
+esac
+# A kernel that its maker keeps outside: from-inside.sh starts the disk with it.
+[ -z "$kernel" ] || curl -fSL --retry 3 -sS -m 600 -o "$out.kernel" "$kernel"
+mv "$work/disk" "$out"
+jq -n --arg system "$system" --arg version "$version" --arg url "$url" --arg download "$download" \
+  --arg disk "$(sha256sum "$out" | cut -c1-64)" --argjson bytes "$(stat -c %s "$out")" --arg arch "$machine" \
+  '{system: $system, version: $version, arch: $arch, url: $url, download_sha256: $download, disk_sha256: $disk, disk_bytes: $bytes}' >"$out.json"
+[ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:${SUDO_GID:-0}" "$out" "$out.json"
+cat "$out.json"

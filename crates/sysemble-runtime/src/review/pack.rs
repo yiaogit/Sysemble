@@ -438,7 +438,7 @@ fn side(
             passed_on_recognition: steps()
                 .any(|step| step.verdict == Verdict::Pass && step.source == Some(TextSource::Ocr)),
             assert_passed: steps().any(|step| {
-                let asserts = step.kind == StepKind::Assert
+                let asserts = matches!(step.kind, StepKind::Assert | StepKind::Audit)
                         // An inventory that something was expected of.
                         || (step.kind == StepKind::Sbom && !step.params["expect"].is_null());
                 asserts && step.verdict == Verdict::Pass
@@ -475,8 +475,8 @@ fn evidence_number(id: &str) -> (u64, String) {
     (number, id.to_string())
 }
 
-/// `assert` steps, and inventories that something is expected of, in the copy of the check definition kept with the
-/// evidence.
+/// `assert` and `audit` steps, and inventories that something is expected of,
+/// in the copy of the check definition kept with the evidence.
 fn asserts_in(supervisor: &Supervisor, id: &str) -> Option<u32> {
     let text = fs::read(supervisor.evidence().dir_of(id).join("check.yaml")).ok()?;
     let definition = Supervisor::parse_check_definition(&text).ok()?;
@@ -485,7 +485,7 @@ fn asserts_in(supervisor: &Supervisor, id: &str) -> Option<u32> {
             .steps
             .iter()
             .filter(|step| match step {
-                CheckStep::Assert(_) => true,
+                CheckStep::Assert(_) | CheckStep::Audit(_) => true,
                 CheckStep::Sbom(sbom) => sbom.asserts(),
                 _ => false,
             })

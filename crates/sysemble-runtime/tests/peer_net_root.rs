@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use sysemble_runtime::target::peer::net::sweep::SweepEnd;
 use sysemble_runtime::target::peer::net::{Forwarder, GUEST_MAC};
 
 const GUEST_ADDRESS: &str = "192.168.127.2";
@@ -359,6 +360,99 @@ fn the_network_of_a_peer_target_against_a_real_stack() {
     let lease = fs::read_to_string(dir.join("lease.txt")).unwrap();
     assert_eq!(lease.trim(), "router=192.168.127.1 dns=", "{lease}");
     assert!(forwarder.stats().address_given);
+
+    // Every port of a real stack that listens on two: with nothing in the
+    // way, behind a filter that remembers connections and drops, and behind
+    // one that rejects.
+    let sweep = |what: &str| {
+        let began = std::time::Instant::now();
+        let answer = forwarder.ports().sweep(Duration::from_secs(120), &|| true);
+        println!(
+            "every port, {what}: open {:?}, {} refused, {} silent, {:?} in {:.1} s",
+            answer.open,
+            answer.refused,
+            answer.silent,
+            answer.end,
+            began.elapsed().as_secs_f32()
+        );
+        assert_eq!(answer.end, SweepEnd::Whole, "{what}");
+        answer
+    };
+    let mut listeners: Vec<Child> = ["8080", "47021"]
+        .iter()
+        .map(|port| {
+            Command::new("ip")
+                .args(["netns", "exec", &ns, "busybox", "httpd", "-f", "-p", port])
+                .arg("-h")
+                .arg(&dir)
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let open = sweep("nothing in the way");
+    assert_eq!((open.open, open.refused), (vec![8080, 47021], 65533));
+    if which("iptables").is_some() {
+        let filter = |rules: &[&[&str]]| {
+            for rule in rules {
+                let ran = in_ns(&ns, &[&["iptables"], *rule].concat());
+                assert!(
+                    ran.status.success(),
+                    "iptables {rule:?}: {}",
+                    String::from_utf8_lossy(&ran.stderr)
+                );
+            }
+        };
+        let established = &[
+            "-A",
+            "INPUT",
+            "-m",
+            "conntrack",
+            "--ctstate",
+            "ESTABLISHED",
+            "-j",
+            "ACCEPT",
+        ][..];
+        let one = &[
+            "-A", "INPUT", "-p", "tcp", "--dport", "8080", "-j", "ACCEPT",
+        ][..];
+        filter(&[
+            established,
+            one,
+            &["-A", "INPUT", "-p", "tcp", "-j", "DROP"],
+        ]);
+        let dropped = sweep("the others dropped");
+        assert_eq!((dropped.open, dropped.silent), (vec![8080], 65534));
+        filter(&[
+            &["-F", "INPUT"],
+            one,
+            &["-A", "INPUT", "-p", "tcp", "-j", "REJECT"],
+        ]);
+        let rejected = sweep("the others rejected");
+        assert_eq!(rejected.open, vec![8080]);
+        // Remembered, and let through: the table must not fill up.
+        filter(&[
+            &["-F", "INPUT"],
+            &[
+                "-A",
+                "INPUT",
+                "-m",
+                "conntrack",
+                "--ctstate",
+                "NEW,ESTABLISHED",
+                "-j",
+                "ACCEPT",
+            ],
+        ]);
+        let remembered = sweep("each one remembered");
+        assert_eq!(remembered.open, vec![8080, 47021]);
+        filter(&[&["-F", "INPUT"]]);
+    }
+    for listener in &mut listeners {
+        let _ = listener.kill();
+        let _ = listener.wait();
+    }
 
     // A real sshd, with a key for root.
     let key = dir.join("id");

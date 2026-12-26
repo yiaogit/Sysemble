@@ -10,10 +10,11 @@
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, ErrorCode, InputSink, Outcome, SbomVia, TargetCopyResult, TargetExecResult,
-    TargetStatusResult, TargetUiResult, TargetWaitResult, DEFAULT_TARGET_NAME,
+    About, ApiError, AuditStep, ErrorCode, InputSink, Outcome, SbomVia, TargetCopyResult,
+    TargetExecResult, TargetStatusResult, TargetUiResult, TargetWaitResult, DEFAULT_TARGET_NAME,
 };
 
+use crate::audit::Look;
 use crate::target::wait::{Condition, Sight};
 
 /// A failure of one of the calls that go into the target, with what it was
@@ -180,6 +181,26 @@ pub trait Bench {
         _document: &[u8],
         _raw: &[(String, Vec<u8>)],
     ) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    // For the look at the disk (docs/plan/AU-contract.md).
+
+    /// Have a reader machine look at the target's disk as it was handed in,
+    /// before anything of this check ran on it. Takes no part of the target:
+    /// that may run, be stopped or not be there. An error is for what kept a
+    /// reader from being asked at all.
+    fn look_at_disk(
+        &self,
+        _step: &AuditStep,
+        _wanted: &dyn Fn() -> bool,
+    ) -> Result<Look, ApiError> {
+        Err(not_here("have a disk looked at"))
+    }
+    /// Keep what came of the look of the step in progress; `report` is the
+    /// reader's, when it wrote one. Returns where that is in the evidence;
+    /// `None` when there is none, or on a bench that keeps no evidence.
+    fn keep_look(&self, _look: &Look, _report: Option<&[u8]>) -> std::io::Result<Option<String>> {
         Ok(None)
     }
 }

@@ -47,6 +47,7 @@
     timelineFull: new Set(), // workspaces whose timeline is drawn whole
     machines: new Map(), // by workspace: { tree, evidence, history, seq, at, error }
     targets: new Map(), // by workspace: { list, at } from target.list
+    auditRules: new Map(), // by language: what audit.rules answered, [] until it has
     inboxAll: false,
     // M4: what waits for the user's decision (design 0020 §2, §3).
     decide: { selected: 0, noting: false, note: "", busy: false },
@@ -286,7 +287,20 @@
       });
     }
 
-    const missing = list(snap.runtime && snap.runtime.missing);
+    // What is the matter with the computer itself is no missing component.
+    const lacking = list(snap.runtime && snap.runtime.missing);
+    const unfit = lacking.find((component) => component.kind === "host");
+    if (unfit) {
+      push({
+        id: "host",
+        group: "blocked",
+        level: "err",
+        title: t("inbox.host.title"),
+        sub: unfit.detail,
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
+      });
+    }
+    const missing = lacking.filter((component) => component !== unfit);
     if (missing.length > 0) {
       push({
         id: "components",
@@ -2033,7 +2047,7 @@
       fastRelease();
       return;
     }
-    const touches = logic.fastKeys(event, down);
+    const touches = logic.fastKeys(event, down, I.host());
     if (touches.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3064,6 +3078,8 @@
         { class: "side-box" },
         h("div", { class: "sub", text: label }),
         side && side.evidence ? h("div", { class: "marks" }, side.result ? mark(side.result) : null, evidenceLink(side.evidence)) : h("div", { class: "sub", text: t("pair.none") }),
+        // Nothing had changed since, so it was not judged once more.
+        side && side.judged_at ? h("div", { class: "sub", text: t("pair.judged", { when: I.relative(side.judged_at) }) }) : null,
       );
     return h("div", { class: "sides" }, box(t(kind === "probe" ? "pair.control" : "pair.before"), base), box(t(kind === "probe" ? "pair.defect" : "pair.after"), head));
   }
@@ -3534,6 +3550,20 @@
     );
   }
 
+  // Every port at once: how many of each, and first the ones that should not
+  // be open. At most 30 are named.
+  function portsBlock(ports) {
+    const named = (list) => list.slice(0, 30).join(t("list.sep")) + (list.length > 30 ? t("ports.more", { n: list.length - 30 }) : "");
+    return h(
+      "div",
+      { class: "step-more" },
+      h("div", { class: "sub small", text: t("ports.from", { s: ports.s }) }),
+      h("div", { text: ports.count ? t("ports.open", { n: ports.count, names: named(ports.open) }) : t("ports.none") }),
+      ports.extra.length ? h("div", { text: t("ports.extra", { names: named(ports.extra) }) }) : null,
+      h("div", { class: "sub", text: t("ports.rest", { closed: ports.closed, silent: ports.silent }) }),
+    );
+  }
+
   // The inventory a step took: how much, of what system, told by whom, asked
   // which way, and what it is not.
   function inventoryBlock(record) {
@@ -3548,16 +3578,82 @@
     );
   }
 
+  // The titles of the rules a disk is held against, in the window's language,
+  // which the runtime is told first. Until they are there, and without them,
+  // the rules' own names stand.
+  function auditRules() {
+    const lang = I.lang();
+    if (!ui.auditRules.has(lang)) {
+      ui.auditRules.set(lang, []);
+      tellLanguage()
+        .then(() => read("audit.rules", {}))
+        .then((answer) => {
+          if (!answer.ok) return;
+          ui.auditRules.set(lang, list(answer.data.rules));
+          render(true);
+        });
+    }
+    return ui.auditRules.get(lang);
+  }
+
+  // What a rule of a look at a disk ran into: the first places, and how many
+  // more; or why it has none to name.
+  function auditWhere(line) {
+    const blind = line.blind ? h("div", { class: "sub", text: t("audit.blind", line) }) : null;
+    if (line.state === "missed") return [blind];
+    if (line.state !== "found") {
+      const why = { unanswered: "audit.unanswered", accepted: "audit.accepted" };
+      return [h("div", { class: "sub", text: t(why[line.state], { ...line, n: line.accepted }) }), blind];
+    }
+    const rest = [line.more ? t("audit.where.more", { n: line.more }) : null, line.accepted ? t("audit.accepted.some", { n: line.accepted }) : null].filter(Boolean);
+    return [
+      ...line.first.map((what) => h("div", null, h("code", { text: what }))),
+      rest.length ? h("div", { class: "sub", text: rest.join(t("list.sep")) }) : null,
+      blind,
+    ];
+  }
+
+  // A look at a system's disk (design 0038): how many rules held, and each
+  // that did not.
+  function auditBlock(view) {
+    return h(
+      "div",
+      { class: "step-more" },
+      h("div", { class: "sub", text: view.declared ? t("audit.of", { name: view.declared }) : t("audit.of.none") }),
+      h("div", { text: t("audit.counts", { pass: view.pass, fail: view.fail, unanswered: view.unanswered, na: view.na }) }),
+      view.lines.length ? h("div", { class: "sub small", text: t("audit.table") }) : null,
+      view.lines.length
+        ? h(
+            "ul",
+            { class: "steps-list audit-list" },
+            ...view.lines.map((line) =>
+              h(
+                "li",
+                null,
+                line.state === "accepted" ? h("span", { class: "mark-icon muted", "aria-hidden": "true", text: "·" }) : markIcon(line.state === "found" ? "fail" : "inconclusive"),
+                h("div", { class: "text" }, h("div", { text: line.title, title: line.why }), h("div", { class: "sub small" }, `${t(`audit.severity.${line.severity}`)} · `, h("code", { text: line.id })), ...auditWhere(line)),
+              ),
+            ),
+          )
+        : null,
+      view.scap ? h("div", { class: "sub", text: t("audit.scap", view.scap) }) : null,
+      view.file ? h("div", { class: "sub small" }, `${t("audit.file")} `, h("code", { text: view.file, title: view.sha256 })) : null,
+      h("div", { class: "sub small", text: logic.auditStatementKnown(view.statement) ? t("audit.statement") : view.statement }),
+    );
+  }
+
   function stepItem(step) {
     const look = logic.outsideLook(step);
+    const ports = logic.everyPort(step);
+    const audit = logic.auditView(step, step.audit ? auditRules() : null);
     // What was seen is said below, and stands for the runtime's own sentence.
-    const detail = look || (step.sbom && step.verdict === "pass") ? null : step.detail;
+    const detail = look || ports || (audit && step.verdict !== "inconclusive") || (step.sbom && step.verdict === "pass") ? null : step.detail;
     const reason = look && look.seen === "no_answer" ? null : step.reason;
     return h(
       "li",
       null,
       markIcon(step.verdict),
-      h("div", { class: "text" }, h("div", { text: `${step.index}. ${step.kind}${step.target ? ` · ${step.target}` : ""}${reason ? ` · ${I.has(`reason.${reason}`) ? t(`reason.${reason}`) : reason}` : ""}${detail ? ` · ${detail}` : ""}` }), look ? lookBlock(look) : null, step.sbom ? inventoryBlock(step.sbom) : null),
+      h("div", { class: "text" }, h("div", { text: `${step.index}. ${step.kind}${step.target ? ` · ${step.target}` : ""}${reason ? ` · ${I.has(`reason.${reason}`) ? t(`reason.${reason}`) : reason}` : ""}${detail ? ` · ${detail}` : ""}` }), look ? lookBlock(look) : null, ports ? portsBlock(ports) : null, audit ? auditBlock(audit) : null, step.sbom ? inventoryBlock(step.sbom) : null),
     );
   }
 
@@ -3810,6 +3906,9 @@
     if (outcome.is === "pair") return h("div", { class: "block" }, ...pairBlock(outcome));
     if (outcome.is === "replay") return replayBlock(outcome, now);
     if (outcome.is === "signed") return signedFacts(outcome);
+    if (outcome.is === "audit") {
+      return h("div", { class: "block" }, h("div", { class: "marks" }, mark(outcome.verdict), outcome.image ? h("code", { text: outcome.image }) : null), outcome.detail ? h("p", { text: outcome.detail }) : null);
+    }
     if (outcome.is === "file") {
       return h(
         "div",
@@ -4746,7 +4845,7 @@
         kind: component.kind,
         name: t(`check.${component.kind}`),
         ok: component.found === true,
-        value: t(component.found ? "check.ok" : "check.missing"),
+        value: t(component.found ? "check.ok" : component.kind === "host" ? "check.host.bad" : "check.missing"),
         path: component.found ? "" : component.detail || component.path,
       });
     }
@@ -5133,6 +5232,8 @@
     if (!creds || creds.state === "loading") return [h("p", { class: "sub", text: t("evidence.loading") })];
     if (creds.state === "error") return [problem(creds.error || {})];
     const entries = list(creds.list);
+    // Nowhere to keep one that only the user can open (design 0037 §6.4).
+    if (I.host() === "linux" && entries.length === 0) return [h("p", { class: "prose", text: t("cred.linux") })];
     return [
       creds.form
         ? credentialFormBlock()
@@ -5752,6 +5853,10 @@
     polling = true;
     try {
       snapshot = await invoke("runtime_snapshot");
+      if (I.setHost(snapshot.host_os)) {
+        I.apply();
+        stale = true;
+      }
       try {
         pending = await invoke("pending_snapshot");
       } catch {
@@ -5954,8 +6059,8 @@
   // The menu-bar menu is drawn by the app shell; it follows the language the
   // window ends up using. Older shells without the command simply ignore it.
   function tellLanguage() {
-    if (!invoke) return;
-    Promise.resolve()
+    if (!invoke) return Promise.resolve();
+    return Promise.resolve()
       .then(() => invoke("set_language", { lang: I.lang() }))
       .catch(() => {});
   }

@@ -391,6 +391,10 @@ fn acceptance_05_every_registered_method_dispatches() {
             "gate.get" => {
                 assert_eq!(result(&frames)["source"], "defaults", "{}", spec.name);
             }
+            // The catalogue is the program's own.
+            "audit.rules" => {
+                assert!(result(&frames)["rules"].is_array(), "{}", spec.name);
+            }
             "gc" | "doctor" => {
                 let frame = final_frame(&frames);
                 assert!(
@@ -492,6 +496,8 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "check.confirm"
                         | "check.status"
                         | "check.show"
+                        | "audit.run"
+                        | "audit.rules"
                         | "env.forward"
                         | "target.forward"
                         | "forward.list"

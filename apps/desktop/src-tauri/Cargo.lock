@@ -3244,6 +3244,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sysemble-audit",
+]
+
+[[package]]
+name = "sysemble-audit"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "miniz_oxide 0.9.1",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3304,6 +3317,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "sysemble-api",
+ "sysemble-audit",
  "sysemble-env",
  "sysemble-verify",
 ]

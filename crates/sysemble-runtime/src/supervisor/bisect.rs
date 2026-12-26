@@ -20,7 +20,8 @@ use sysemble_api::{
     BISECT_BUILD_TIMEOUT_DEFAULT_S, BISECT_CANDIDATES_MAX,
 };
 
-use super::peers::kept_for_verdict;
+use super::audits::wants_openscap;
+use super::peers::{kept_for_reader, kept_for_verdict};
 use super::verdicts::{
     not_an_input, verifier_memory_mb, wanted, Definitions, DefinitionsEntry, Plan, Tag,
 };
@@ -29,6 +30,7 @@ use crate::artifacts::{self, TakeError};
 use crate::bisect::workbench::{source_below, tail_of, tail_with, BisectOf, WorkError, Workbench};
 use crate::bisect::{At, Ending, Next, Search};
 use crate::jobs::{HostJobContext, Judged};
+use crate::target::peer::reader;
 use crate::target::peer::room::Room;
 
 const KIND: &str = "bisect.run";
@@ -96,6 +98,11 @@ impl Supervisor {
                 "the check definition `{}` cannot be used for a bisection: it has a matrix, and each step of a bisection is one verdict with one piece of evidence; write the values of the one cell into the definition instead",
                 params.file
             )));
+        }
+        // The disks and declarations are each step's own; what looks at them
+        // is not.
+        if definition.audits().next().is_some() {
+            self.reader_image(wants_openscap(&definition))?;
         }
         let parsed: Vec<TargetDefinition> =
             targets.values().map(|(_, target)| target.clone()).collect();
@@ -179,7 +186,8 @@ impl Supervisor {
         // waited for for ever (design 0015 §5.3). Only the workspace itself
         // counts here: other workspaces and peer targets can be stopped, and
         // whether there is room now is asked before each step.
-        let verifier_mb = self.bisect_verifier_mb(fixed);
+        let reader_mb = Self::bisect_reader_mb(fixed);
+        let verifier_mb = self.bisect_verifier_mb(fixed) + reader_mb;
         let own_mb = self
             .record(&fixed.workspace)
             .map(|record| record.memory_mb)
@@ -190,10 +198,14 @@ impl Supervisor {
             verifier_mb,
         )
         .map_err(|error| {
+            let with_reader = match reader_mb {
+                0 => "",
+                _ => " with the machine that reads their disks",
+            };
             ApiError::new(
                 error.code,
                 format!(
-                    "the verifier of these definitions ({verifier_mb} MiB) never fits beside workspace `{}` ({own_mb} MiB): {}",
+                    "the verifier of these definitions{with_reader} ({verifier_mb} MiB) never fits beside workspace `{}` ({own_mb} MiB): {}",
                     fixed.workspace, error.message
                 ),
             )
@@ -530,6 +542,22 @@ impl Supervisor {
             }
         }
 
+        // A declaration that was not one yet at this commit is no reason to
+        // give up the bisection either.
+        let place = |path: &str| plan.source(path);
+        if let Some(why) = self.declarations_problem(&plan.definition, &plan.shared_root, &place) {
+            say(&format!("step {number}: no usable input: {why}"));
+            return Ok(Stepped {
+                step: skipped(
+                    built.exit,
+                    built.ms,
+                    tail_with(&built.tail, &format!("[sysemble] {why}")),
+                ),
+                judged: false,
+                cancelled: false,
+            });
+        }
+
         // The verifier, when it is free and fits.
         let judging = Instant::now();
         let Some(held) = self.wait_for_verifier(fixed, job)? else {
@@ -592,6 +620,15 @@ impl Supervisor {
         })
     }
 
+    /// The memory of the machine that looks at the disks, when the check
+    /// wants any looked at.
+    fn bisect_reader_mb(fixed: &Fixed) -> u64 {
+        match fixed.plan.definition.audits().next() {
+            Some(_) => reader::MEMORY_MB,
+            None => 0,
+        }
+    }
+
     /// The memory a verifier of the bisection's definitions takes.
     fn bisect_verifier_mb(&self, fixed: &Fixed) -> u64 {
         verifier_memory_mb(
@@ -606,14 +643,23 @@ impl Supervisor {
 
     /// Wait until the verdict's place is free, no comparison uses the
     /// verifier and the verifier fits; then hold the place and the memory
-    /// (given back in the other order). `None` when the job was cancelled
-    /// while waiting (design 0015 §5.2).
+    /// (given back in the other order), that of the machine that looks at
+    /// the disks included. `None` when the job was cancelled while waiting
+    /// (design 0015 §5.2).
+    #[allow(clippy::type_complexity)]
     fn wait_for_verifier(
         &self,
         fixed: &Fixed,
         job: &HostJobContext,
-    ) -> Result<Option<(Room, super::slots::Guard<()>)>, ApiError> {
+    ) -> Result<Option<(Room, Option<Room>, super::slots::Guard<()>)>, ApiError> {
         let memory_mb = self.bisect_verifier_mb(fixed);
+        let room_for_both = || {
+            // The reader's first: the verifier's is what is left beside it.
+            let reader = (Self::bisect_reader_mb(fixed) > 0)
+                .then(|| self.reader_room(true))
+                .transpose()?;
+            self.verifier_room(memory_mb).map(|room| (room, reader))
+        };
         let mut said: Option<String> = None;
         loop {
             if job.cancelled() {
@@ -628,15 +674,18 @@ impl Supervisor {
                     if crate::runner::active_count(self.home()) > 0 {
                         "a comparison (`env diff`) is using the verifier".to_string()
                     } else {
-                        match self.verifier_room(memory_mb) {
+                        match room_for_both() {
                             Err(error) => {
                                 format!("no room for the verifier yet: {}", error.message)
                             }
-                            Ok(room) => {
+                            Ok((room, reader)) => {
                                 kept_for_verdict(&room, &job.job);
+                                if let Some(reader) = &reader {
+                                    kept_for_reader(reader, &job.job);
+                                }
                                 let guard = place.guard();
                                 place.named(&job.job);
-                                return Ok(Some((room, guard)));
+                                return Ok(Some((room, reader, guard)));
                             }
                         }
                     }

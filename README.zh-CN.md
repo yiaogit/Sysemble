@@ -4,17 +4,17 @@
 
 **你的 agent 说做好了。Sysemble 来验。**
 
-在你的 Mac 上，给 coding agent 用的 Linux 工作台。沙箱给 agent 一个跑代码的盒子；Sysemble 给它一张工作台：构建 Linux 系统，把它当成独立的机器启动，写到一半断电，拔掉网线，几秒倒回——最后由一台它进不去的封闭检验机下判定，并留下别人不装它也能核对的证明。
+在你自己的电脑上，给 coding agent 用的 Linux 工作台。沙箱给 agent 一个跑代码的盒子；Sysemble 给它一张工作台：构建 Linux 系统，把它当成独立的机器启动，写到一半断电，拔掉网线，几秒倒回——最后由一台它进不去的封闭检验机下判定，并留下别人不装它也能核对的证明。
 
-适合那些需要一整台机器（自己的内核、磁盘和网络），而不只是一个进程的开发、测试与验证。目前只支持 Linux 客体，只支持 Apple 芯片的 Mac。
+适合那些需要一整台机器（自己的内核、磁盘和网络），而不只是一个进程的开发、测试与验证。目前只支持 Linux 客体。可以在 Apple 芯片的 Mac 上运行，也可以在[有 KVM 的 x86_64 Linux 电脑](#在-linux-电脑上)上运行，后者较新，试过的范围也小。
 
-![许可证：MIT](https://img.shields.io/badge/license-MIT-blue) ![运行在 Apple 芯片的 Mac 上](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![本地运行：不要账号，不上云](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![状态：早期项目](https://img.shields.io/badge/status-early%20project-orange)
+![许可证：MIT](https://img.shields.io/badge/license-MIT-blue) ![运行在 Apple 芯片的 Mac 与 x86_64 Linux 上](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs%20%7C%20x86__64%20Linux-555) ![本地运行：不要账号，不上云](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![状态：早期项目](https://img.shields.io/badge/status-early%20project-orange)
 
 > **早期项目。** 本页只列已经实现、并且能在仓库里找到证据的能力；计划中的内容都标明是计划。
 
 ## 为什么
 
-coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据迁移。它缺的是一个弄清结果到底行不行的地方：一台弄坏了可以倒回去的机器，一种把造出来的东西启动起来、再故意弄坏的办法，一个它说服不了的裁判，以及一份发生过什么的记录。Sysemble 在你自己的 Mac 上提供这些，架构留给 agent。
+coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据迁移。它缺的是一个弄清结果到底行不行的地方：一台弄坏了可以倒回去的机器，一种把造出来的东西启动起来、再故意弄坏的办法，一个它说服不了的裁判，以及一份发生过什么的记录。Sysemble 在你自己的电脑上提供这些，架构留给 agent。
 
 ## agent 能做什么
 
@@ -77,6 +77,55 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 
 要在 Apple 芯片的 Mac 上启动一台工位，照着 [examples/env-basic](examples/env-basic/README.md) 做。
 
+## 在 Linux 电脑上
+
+Sysemble 也能在有 KVM 的 x86_64 Linux 电脑上运行。这一边比 Mac 那边新，试过的范围也小得多，所以这一节写清楚哪些试过、哪些没有。没有给 arm64 Linux 电脑的版本，没有 KVM 也不能用。
+
+**需要什么。** 你的用户能打开 `/dev/kvm`，QEMU，1.13 或更新的 `virtiofsd`，`passt`，OVMF 固件，OpenSSH；这些程序都写在安装包的依赖里。`.deb` 适用于 Debian 13 起和 Ubuntu 26.04 起；Ubuntu 24.04 自带的 `virtiofsd` 太旧。文件系统能共享块（比如 btrfs）时，检查点又快又小；在 ext4 上，每个检查点都要把盘里已有的内容整份复制一遍。
+
+**怎样装。** 还没有现成的安装包可以下载，要在自己的电脑上做。需要 Rust 工具链、Docker（或带 `docker` 命令的 podman）、`zstd`，以及 GTK 3、WebKitGTK 4.1、librsvg 和 OpenSSL 的开发文件：
+
+```bash
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+cargo fetch --locked
+bash tools/build-guest.sh --arch x86_64
+bash engine/vm/image/build-image.sh
+bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
+bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
+sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
+```
+
+在 Debian 和 Ubuntu 上，把 `arch` 换成 `deb`，用 `sudo apt install ./target/linux/sysemble_*_amd64.deb` 安装。然后从菜单里打开 Sysemble，或者运行 `sysemble env up`，它会在后台启动 App。第一次启动会把工位镜像解开（这里用了 15 秒）。缺了什么，`sysemble doctor` 会说。CI 在每次推送时都会做这两种包，里面不带工位镜像；镜像是在下表那台笔记本电脑上造的。整串命令还没有在一台新装的电脑上从头到尾跑过。
+
+**试过什么。**
+
+| 系统 | 做了什么 |
+| --- | --- |
+| CachyOS（Arch 的衍生版），笔记本电脑，btrfs，Wayland 上的 Hyprland 桌面 | 真机套件的默认整套：280 项通过，0 项失败，22 项跳过（[记录](docs/acceptance/LX-real-machine.md)）。安装包装上以后在桌面上用过：窗口、终端、机器自己的窗口、通知、口令对话框（[记录](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)） |
+| Debian 13 与 Arch，干净的容器 | 包装得上，App 在虚拟屏幕上启动，卸载后什么也没留下；没有启动工位（CI，每次推送） |
+| Ubuntu 26.04，干净的最小系统 | 同上，做过一次（[记录](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)） |
+| Ubuntu 24.04，在虚拟机里，ext4 | 把 `virtiofsd` 换成 1.13 之后能用；检查点用了 1.4 秒，超过套件规定的 0.5 秒（[记录](docs/experiments/2026-12-25-lx17-ubuntu.md)） |
+| 没有试过 | 直接装在电脑上的其他发行版，用 SELinux 的发行版（如 Fedora），GNOME 与 KDE 桌面，两块屏幕，在机器的窗口里用输入法 |
+
+**Mac 有、Linux 没有的。**
+
+- **凭据。** 不能登记，所以也不能挂到工位上。登录以后，Linux 桌面上通常存放秘密的地方会把它们直接交给你的任何一个程序，不会问你，agent 也在其中。
+- **挂起与继续。** 不能存下机器的内存；只能停下机器，再从磁盘启动。
+- **声音。** 机器没有声音。
+- **读画面上的文字。** 模拟的被测机的文本控制台能逐字读准，与 Mac 上一样。图形画面可以看、可以比较，但读不出字：在平级被测机上，等待画面出现某段文字的检验会被拒绝；在模拟的被测机上，要用到这类文字的检验得不出结论。
+- **工位旁边的 arm64 机器。** 平级被测机和安装盘必须是 x86_64，正如在 Mac 上必须是 arm64。给其中一边造的工位镜像，在另一边启动不了。
+- **菜单栏图标。** 关掉窗口以后 App 还在运行；再打开一次 Sysemble，窗口就回来，“退出”在窗口自己的菜单里。
+- **触控 ID。** 要你本人确认的决定改走 polkit，由桌面自己的对话框问你的登录口令。这要求 App 是用安装包装上的，而且桌面上有 polkit 代理；没有的话，这些决定会被拒绝。
+
+**在那台笔记本电脑上量到的**（Core Ultra 5 135U，15 GiB，btrfs；跑一遍）：
+
+| 起一台工位 | 短命令（中位数） | 检查点（中位数） | 恢复 | 停止 |
+| --- | --- | --- | --- | --- |
+| 6.2 秒 | 30 毫秒 | 0.31 秒 | 7.6 秒 | 0.9 秒 |
+
+怎么做的见[设计 0037](docs/design/0037-linux-host.md)。
+
 ## 各部件怎么配合
 
 <picture>
@@ -88,7 +137,7 @@ agent 调用的 `sysemble` 命令和你用的桌面 App 连到同一个运行时
 
 ## 详细说明
 
-*运行在 Apple 芯片的 macOS 上，使用 Virtualization.framework。*
+*运行在 Apple 芯片的 macOS 上，使用 Virtualization.framework；也运行在 x86_64 Linux 上，使用 QEMU 与 KVM。下面的文字是按 Mac 写的，数字也是在 Mac 上量的；Linux 上没有的东西列在[在 Linux 电脑上](#在-linux-电脑上)。*
 
 ### 给 agent 的工位
 
@@ -226,10 +275,10 @@ agent 在工位里把自己构建的磁盘镜像作为**被测机**起来：一�
 
 ## 什么时候别的东西更合适
 
-Sysemble 是一台 Mac 上的一整台虚拟机。有些活用它不合适：
+Sysemble 是一台电脑上的一整台虚拟机。有些活用它不合适：
 
 - **代码只需要一个进程和一个文件系统**——一套测试、一个代码检查器、一个网页应用。容器或云沙箱起得更快，用的内存更少。
-- **agent 应该离开你的 Mac 运行**，同时很多个，或者给别人用。用云沙箱：Sysemble 只在你的 Mac 上运行，工位的数量受内存预算限制。
+- **agent 应该离开你的电脑运行**，同时很多个，或者给别人用。用云沙箱：Sysemble 只在你自己的电脑上运行，工位的数量受内存预算限制。
 - **你需要 macOS、Windows 或 Android 客体。** Sysemble 的客体是 Linux；通用的虚拟机管理器更合适。
 
 Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，或者跑在系统上的东西，要回答的问题是它能不能挺过启动、崩溃和糟糕的网络——并且用你能核对的证据来回答。
@@ -241,17 +290,17 @@ Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，�
 - **证据能发现改动，不能阻止改动。** 证据和记录用摘要串在一起，改动会被发现；但能登录你这个用户账号的人仍然可以删掉或重写它们。更强的保护在计划中。
 - **检查点覆盖的是工位的磁盘，不包括挂载进来的仓库。**
 - **被测机是模拟的，平级被测机除外。** 被测机是在工位（或检验机）里用软件模拟的 x86_64 或 arm64 机器，比宿主慢得多：测试用的云镜像起到登录提示约 30 秒（[M2 验收](docs/acceptance/M2-9-acceptance.md)）。
-- **平级被测机的判定。** 只有 arm64，从带 EFI 分区的裸盘镜像引导；每个工位最多两台，与别的虚拟机共用同一本内存账。能做的：`check/v1` 的自测（`check.run`）与封闭判定（`verify.run`，不带 `baseline`）。不能做的：`check/v2`、矩阵、二分、基线、`assert text`。封闭判定里的 `copy`、`assert exec`、`assert file_sha256`、`assert probe`（检验机从外面看点名的 TCP 端口，或看 SSH 收不收口令；自测里没有）要有检验机的镜像（用 `engine/vm/checker/build-checker.sh` 造），内存多占 512 MiB（[真机记录](docs/acceptance/MC-real-machine.md)）。已知限制：判定时出不了网；`environment: virtualized` 的证据只在平级虚拟机上复现，不同宿主系统版本上的识别结果可能不同。没有存档读档；除 `check/v1` 的 `power_cut` 外没有故障注入，也没有文本缓冲区：屏幕只能靠识别来读。经 SSH 进去要镜像用 DHCP 拿地址、工位在运行，主机密钥不核对（与模拟的被测机相同）。只在一台 Mac、一份 Debian 云镜像上验证过。真机上，一次封闭判定除被测机自己的启动和检验步骤外，固定开销约 0.2–0.5 秒；3 GiB 的判定镜像取进产物库约用 6.0 秒，随镜像大小而定（[MP2 契约第 4 节](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)）。
+- **平级被测机的判定。** 只有宿主自己的架构（Mac 上是 arm64，Linux 上是 x86_64），从带 EFI 分区的裸盘镜像引导；每个工位最多两台，与别的虚拟机共用同一本内存账。能做的：`check/v1` 的自测（`check.run`）与封闭判定（`verify.run`，不带 `baseline`）。不能做的：`check/v2`、矩阵、二分、基线、`assert text`。封闭判定里的 `copy`、`assert exec`、`assert file_sha256`、`assert probe`（检验机从外面看点名的 TCP 端口，或看 SSH 收不收口令；自测里没有）要有检验机的镜像（用 `engine/vm/checker/build-checker.sh` 造），内存多占 512 MiB（[真机记录](docs/acceptance/MC-real-machine.md)）。已知限制：判定时出不了网；`environment: virtualized` 的证据只在平级虚拟机上复现，不同宿主系统版本上的识别结果可能不同。没有存档读档；除 `check/v1` 的 `power_cut` 外没有故障注入，也没有文本缓冲区：屏幕只能靠识别来读。经 SSH 进去要镜像用 DHCP 拿地址、工位在运行，主机密钥不核对（与模拟的被测机相同）。只在一台 Mac、一份 Debian 云镜像上验证过。真机上，一次封闭判定除被测机自己的启动和检验步骤外，固定开销约 0.2–0.5 秒；3 GiB 的判定镜像取进产物库约用 6.0 秒，随镜像大小而定（[MP2 契约第 4 节](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)）。
 - **对照只覆盖工位。** 被测机的盘不在工位的检查点里，判被测机的检验没有前后可比。`caused` 的意思是这份检验在两个状态之间由不过变成了过，不说明是谁、是什么造成的。
 - **被判定的机器用它自己的程序回答。** 封闭管住的是判定时 agent 插不了手；agent 准备的盘里如果放着会说谎的程序，它看不出来。
-- **试过的范围还小。** 上面这些检验在一台 Mac、一份 Debian 镜像上跑过；软件清单在虚拟机里只取过 Debian 的，Fedora、Arch 与 Alpine 只在容器里对过；还没有在第二台电脑上重跑过证据。
+- **试过的范围还小。** 上面这些检验在一台 Mac 和一台 Linux 笔记本电脑上跑过，各用一份 Debian 镜像；软件清单在虚拟机里只取过 Debian 的，Fedora、Arch 与 Alpine 只在容器里对过；还没有在第二台电脑上重跑过证据。
 - **从光盘装系统只用一种系统试过。** 是 arm64 的 Debian 13：一次答案事先放在里面，窗口前没有人；一次在窗口里用文字界面一步一步装（[记录](docs/acceptance/MV-in-the-app.md)）。别的系统、带图形界面的安装程序都还没有试过。装得很小的系统可能不理会电源键，这时 App 会说明它还在运行，不会替你断电。
 - **窗口不改变客户机的分辨率。** 画面是缩放出来的，每秒最多约 29 幅。
 - **停掉工位等于给它的被测机断电。** 被测机和它们的网络仍然登记着，可以用 `sysemble target up` 再起来，但没落盘的内容会丢。
 - **工具不配置被测机。** 具名网络没有 DHCP、也不通外网；被测系统自己设地址。
 - **二分只沿第一父提交**，最多 64 次判定、10 000 个候选；矩阵的各格依次执行。
-- **只在虚拟机里验证过。** 构建出的镜像在 QEMU 中启动，工位在 Virtualization.framework 中运行；没有在实体硬件上验证过。
-- **没有正式签名。** App 与助手是临时签名，未公证；在别的 Mac 上需要手动解除隔离标记。
+- **只在虚拟机里验证过。** 构建出的镜像在 QEMU 中启动，工位在 Virtualization.framework 中运行，在 Linux 上则由 KVM 运行；没有在实体硬件上验证过。
+- **没有正式签名。** App 与助手是临时签名，未公证；在别的 Mac 上需要手动解除隔离标记。Linux 的安装包没有签名。
 - **主人验证是 App 的一面之词。** 运行时记下的是“App 说它验证过这台 Mac 的主人”；两者在同一个进程里，运行时自己核实不了。
 - **遮盖只认原样的值。** 令牌的值逐字节出现时才会被换掉（承载 base64 的字段会先解开再找）。编码过、拆开、截断的值，画面里显示出来的值，以及工位和被测机写进它们自己磁盘的东西，都不遮。凭据的主机名单防的是用错地方，不防存心滥用的 agent。
 - **运行时被强杀会留下密钥代理。** `kill -9` 之后，每台工位的 SSH 代理会一直留到你注销（它的套接字在私有目录里，下次挂上时被新的取代）；转发进程在工位停下之后约 45 秒退出。
@@ -269,7 +318,7 @@ Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，�
 尚未实现。计划以 [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md) 为准；架构取舍见 [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md)。
 
 - **信任。** 正式签名与公证；发布闸门：一个产物的检验和 `minimal` 都通过、你批准之后，签出一份声明；记录上的签名；用同一把签名保护基线。
-- **更多被测机。** 参考构建搬进工位、多台平级被测机的判定、存档读档和故障注入、Android、虚拟硬件档案、Linux 宿主。
+- **更多被测机。** 参考构建搬进工位、多台平级被测机的判定、存档读档和故障注入、Android、虚拟硬件档案。
 - **可用的虚拟机。** 从安装盘新建、加磁盘、把机器导出和带入。先后次序见 [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md)，第一份设计是 [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md)。
 - **评测**：复杂场景下的对比。
 
@@ -283,7 +332,7 @@ Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，�
 | `checks/` | 安全检验和种下的缺陷，以及检验的样例 |
 | `crates/` | Rust 工作区：命令行工具、核心模型、运行时、工位内工具、独立的证据核对程序 |
 | `builders/` | Debian 构建器与安装器资产 |
-| `engine/` | 引擎镜像、工位镜像、工位内脚本、macOS 助手 |
+| `engine/` | 引擎镜像、工位镜像、工位内脚本、macOS 与 Linux 助手 |
 | `apps/desktop/` | 桌面 App |
 | `tools/` | 校验、启动与安装检查、端到端套件及其材料 |
 | `tests/` | 黑盒验收套件 |

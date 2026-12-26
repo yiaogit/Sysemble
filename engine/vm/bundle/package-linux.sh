@@ -13,6 +13,8 @@
 #   usr/bin/sysemble                  a link to Helpers/sysemble
 #   usr/share/applications/tech.sysemble.desktop.desktop
 #   usr/share/icons/hicolor/512x512/apps/tech.sysemble.desktop.png
+#   usr/share/polkit-1/actions/tech.sysemble.desktop.policy
+#                                   what the system asks the user to confirm
 #
 # The app and the command line find each other by where they are in the tree,
 # so it works from any place, installed or not.
@@ -113,6 +115,7 @@ verify() {
   [ "$(readlink "$root/usr/bin/sysemble")" = ../lib/sysemble/Helpers/sysemble ] || wrong "usr/bin/sysemble is not the link to the command line"
   [ "$(cat "$root/usr/share/applications/$APP_ID.desktop" 2>/dev/null)" = "$(desktop_entry)" ] || wrong "the desktop entry is another one"
   [ -s "$root/usr/share/icons/hicolor/512x512/apps/$APP_ID.png" ] || wrong "the icon is missing"
+  cmp -s "$TAURI_DIR/linux/$APP_ID.policy" "$root/usr/share/polkit-1/actions/$APP_ID.policy" || wrong "the policy file for polkit is another one"
   if [ -d "$lib/Resources/engine-vm" ]; then
     bash "$SCRIPT_DIR/build-bundle.sh" --verify "$lib/Resources/engine-vm" >&2 || wrong "the payload is not whole"
   else
@@ -175,6 +178,7 @@ mkdir -p "$NEW/usr/bin" "$NEW/usr/share/applications"
 ln -s ../lib/sysemble/Helpers/sysemble "$NEW/usr/bin/sysemble"
 desktop_entry > "$NEW/usr/share/applications/$APP_ID.desktop"
 install -D -m 644 "$TAURI_DIR/icons/icon.png" "$NEW/usr/share/icons/hicolor/512x512/apps/$APP_ID.png"
+install -D -m 644 "$TAURI_DIR/linux/$APP_ID.policy" "$NEW/usr/share/polkit-1/actions/$APP_ID.policy"
 chmod -R u=rwX,go=rX "$NEW"
 verify "$NEW"
 

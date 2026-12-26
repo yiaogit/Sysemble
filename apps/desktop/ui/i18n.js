@@ -12,6 +12,7 @@
     "nav.stations": "机器",
     "nav.settings": "设置",
     "nav.palette": "搜索或执行…",
+    "nav.palette.key": "⌘K",
     "nav.health.ok": "正常",
     "nav.health.bad": "有问题",
     "nav.health.starting": "启动中",
@@ -36,6 +37,7 @@
     "inbox.runtime.title": "运行时出了问题",
     "inbox.components.title": "缺少 {n} 个必要的组件",
     "inbox.components.sub": "工位暂时无法启动。设置里写着缺的是哪一个、怎么办。",
+    "inbox.host.title": "这台机器起不了虚拟机",
     "inbox.rules.title": "批准规则在 App 之外被改过",
     "inbox.rules.sub": "已按全部打开处理：删除工位、通网、转发端口、挂凭据都要先等你批准。在设置里看一眼并保存一次即恢复。",
     "inbox.rules.open": "看批准规则",
@@ -158,6 +160,7 @@
     "job.kind.verify.compare": "前后对照判定",
     "job.kind.verify.probe": "检验的灵敏度",
     "job.kind.check.run": "自测",
+    "job.kind.audit.run": "从外面看系统盘",
     "job.kind.bisect.run": "二分",
     "job.kind.credential.attach": "挂凭据",
     "job.kind.env.rm": "删除工位",
@@ -268,6 +271,8 @@
     "op.baseline.waive": "{who}请求豁免一条基线偏离",
     "op.verify.run": "{who}对 {target} 做了一次封闭判定",
     "op.verify.run.tried": "{who}想对 {target} 做一次封闭判定",
+    "op.audit.run": "{who}从外面看了 {target} 里的一块系统盘",
+    "op.audit.run.tried": "{who}想从外面看 {target} 里的一块系统盘",
     "op.verify.compare": "{who}对 {target} 做了工作前后的对照判定",
     "op.verify.compare.tried": "{who}想对 {target} 做前后对照判定",
     "op.verify.probe": "{who}在 {target} 的副本上验证检验是否灵敏",
@@ -295,6 +300,8 @@
     "check.helper": "虚拟机助手",
     "check.base_image": "基础镜像文件",
     "check.guest_tool": "工位内的工具",
+    "check.host": "这台机器",
+    "check.host.bad": "起不了虚拟机",
     "check.image": "基础镜像",
     "check.cli": "入口命令",
     "check.skill": "agent 指南",
@@ -633,6 +640,7 @@
 
     "cred.honest": "挂上之后，那台工位里的 agent 能用它：令牌在被用的那一刻拿得到；私钥拿不到，但能用它签名。工具交出去的文字里原样出现的令牌会被遮住，编码过的认不出。",
     "cred.none": "还没有登记凭据。",
+    "cred.linux": "在 Linux 上还不能登记凭据。桌面的口令库解锁以后，你的任何程序都能把里面的值取走，不会再问你，这台电脑上的 agent 也一样；做到取用之前先问你，才会开放。",
     "cred.kind.token": "访问令牌",
     "cred.kind.ssh": "SSH 私钥",
     "cred.hosts": "用于 {hosts}",
@@ -923,6 +931,7 @@
     "pair.before": "之前",
     "pair.after": "现在",
     "pair.none": "没有判定",
+    "pair.judged": "用的是以前的判定（{when}），这之后都没有变",
     "pair.line": "之前{base}，现在{head}",
     "pair.run": "在之前与现在各判定一次…",
     "pair.failed": "没能开始前后对照",
@@ -982,6 +991,7 @@
     "reason.fault_not_applied": "故障没能注入",
     "reason.baseline_target_missing": "缺少基线要的被测机",
     "reason.no_inventory": "没能取得软件清单",
+    "reason.not_read": "没有读出盘，或者读出的结果靠不住",
 
     "filter.all": "全部",
     "filter.machine": "机器",
@@ -1009,6 +1019,7 @@
     "records.none.loaded": "读到的里面没有符合条件的。",
 
     "advice.reinstall": "App 不完整。把 Sysemble 重新装一遍（用新下载的一份替换“应用程序”里的），再打开。磁盘与检查点不受影响。",
+    "advice.host": "按下面写的原因处理。改好以后几秒钟就会变成就绪，不用重开 Sysemble。",
     "advice.image": "退出并重新打开 Sysemble，它会再装一次。先看磁盘空间够不够；还不行，就重新装一遍 App。",
     "advice.cli": "退出并重新打开 Sysemble，它会再试一次。如果下面写的位置写不进去，先把那个目录改成可写。",
     "advice.skill": "退出并重新打开 Sysemble，它会再试一次。没有它，agent 仍能用命令行，只是少了说明。",
@@ -1261,6 +1272,28 @@
     "look.typed": "其中有要人敲口令的方式。",
     "look.silent": "检验里写明了没有回应也算关着。",
     "look.took": "用了 {ms} 毫秒",
+    "ports.from": "从外面把 65535 个 TCP 端口都连了一遍，用了 {s} 秒",
+    "ports.open": "{n} 个开着：{names}。",
+    "ports.none": "一个都没有开。",
+    "ports.extra": "检验没有允许：{names}。",
+    "ports.rest": "{closed} 个拒绝连接，{silent} 个没有回应。",
+    "ports.more": " 等，另有 {n} 个",
+    "audit.of": "没有启动系统，直接读它的盘，与说明书“{name}”对照。",
+    "audit.of.none": "没有启动系统，直接读它的盘。没有给说明书，所以要靠说明书的规则没有对照。",
+    "audit.counts": "{pass} 条规则成立，{fail} 条不成立，{unanswered} 条没有答案，{na} 条不适用。",
+    "audit.table": "应该成立、但没有成立或说不准的：",
+    "audit.severity.critical": "严重",
+    "audit.severity.high": "高",
+    "audit.severity.medium": "中",
+    "audit.severity.low": "低",
+    "audit.where.more": "另有 {n} 处",
+    "audit.unanswered": "没有答案",
+    "audit.blind": "为它埋下 {planted} 处缺陷，只认出 {noticed} 处，所以它没找到的不作数",
+    "audit.accepted": "{n} 处，说明书都写明接受",
+    "audit.accepted.some": "还有 {n} 处，说明书写明接受",
+    "audit.scap": "另外跑了 OpenSCAP 的现成规则（{content}，{profile}）：{pass} 条通过，{fail} 条不通过。除了检验点名的，只作记录。",
+    "audit.file": "完整的报告",
+    "audit.statement": "看的是交上来的那块盘，不是运行着的系统：内核参数、正在听的端口、开机时才生成的文件都不在里面。一处问题后面写的“会怎样”是照这块盘推出来的，系统跑起来以后有没有别的东西挡着，例如另一层安全模块，这里不知道。没有找到问题，只表示列出的规则没有找到，不等于系统安全，也不等于符合某个标准；参考编号只说明与它有关。专门用来攻击读盘机的文件系统可以伪造结果。",
     "inventory.line": "{n} 个软件包 · {os}",
     "inventory.os.none": "系统没有写自己的名字",
     "inventory.via.checker": "由检验机经 SSH 去问的",
@@ -1580,6 +1613,7 @@
     "nav.stations": "Machines",
     "nav.settings": "Settings",
     "nav.palette": "Search or run…",
+    "nav.palette.key": "⌘K",
     "nav.health.ok": "Healthy",
     "nav.health.bad": "Has a problem",
     "nav.health.starting": "Starting",
@@ -1604,6 +1638,7 @@
     "inbox.runtime.title": "The runtime has a problem",
     "inbox.components.title": "{n} required component(s) missing",
     "inbox.components.sub": "Workspaces cannot start. Settings says which one it is and what to do.",
+    "inbox.host.title": "This computer cannot start virtual machines",
     "inbox.rules.title": "The approval rules were changed outside the app",
     "inbox.rules.sub": "Every rule is on until you save them again: removing a workspace, turning its network on, forwarding a port and attaching a credential all wait for your approval. Look them over in Settings and save once.",
     "inbox.rules.open": "Open approval rules",
@@ -1726,6 +1761,7 @@
     "job.kind.verify.compare": "Before-and-after verdict",
     "job.kind.verify.probe": "Check sensitivity test",
     "job.kind.check.run": "Self-test",
+    "job.kind.audit.run": "Look at a system's disk",
     "job.kind.bisect.run": "Bisection",
     "job.kind.credential.attach": "Credential attachment",
     "job.kind.env.rm": "Workspace removal",
@@ -1836,6 +1872,8 @@
     "op.baseline.waive": "{who} asked to waive a baseline deviation",
     "op.verify.run": "{who} asked for a sealed verdict on {target}",
     "op.verify.run.tried": "{who} tried to get a sealed verdict on {target}",
+    "op.audit.run": "{who} had a system's disk in {target} looked at from outside",
+    "op.audit.run.tried": "{who} tried to have a system's disk in {target} looked at from outside",
     "op.verify.compare": "{who} asked for a before-and-after verdict on {target}",
     "op.verify.compare.tried": "{who} tried to get a before-and-after verdict on {target}",
     "op.verify.probe": "{who} tested on a copy of {target} whether a check can fail",
@@ -1863,6 +1901,8 @@
     "check.helper": "Virtual machine helper",
     "check.base_image": "Base image file",
     "check.guest_tool": "In-workspace tool",
+    "check.host": "This computer",
+    "check.host.bad": "cannot start virtual machines",
     "check.image": "Base image",
     "check.cli": "Command-line entry",
     "check.skill": "Agent guide",
@@ -2201,6 +2241,7 @@
 
     "cred.honest": "Once attached, the agent in that workspace can use it: it can read a token at the moment the token is used; it cannot read a private key, but it can sign with it. A token that appears verbatim in what the tool hands out is masked; an encoded one is not recognised.",
     "cred.none": "No credentials yet.",
+    "cred.linux": "Credentials cannot be registered on Linux yet. Once the desktop's keyring is unlocked, any program of yours can take a value out of it without you being asked, and so can an agent on this computer. This opens when there is a way that asks you first.",
     "cred.kind.token": "Access token",
     "cred.kind.ssh": "SSH key",
     "cred.hosts": "For {hosts}",
@@ -2491,6 +2532,7 @@
     "pair.before": "Before",
     "pair.after": "Now",
     "pair.none": "No verdict",
+    "pair.judged": "An earlier verdict ({when}); nothing has changed since",
     "pair.line": "before: {base} · now: {head}",
     "pair.run": "Check before and now…",
     "pair.failed": "Could not start the comparison",
@@ -2550,6 +2592,7 @@
     "reason.fault_not_applied": "a fault could not be brought about",
     "reason.baseline_target_missing": "the baseline's target is missing",
     "reason.no_inventory": "no software inventory could be taken",
+    "reason.not_read": "the disk was not read, or not so that the answer can be relied on",
 
     "filter.all": "All",
     "filter.machine": "Machine",
@@ -2577,6 +2620,7 @@
     "records.none.loaded": "Nothing among what is loaded matches.",
 
     "advice.reinstall": "The app is incomplete. Install Sysemble again (replace the one in Applications with a fresh copy) and open it. Disks and checkpoints are not affected.",
+    "advice.host": "Deal with the reason written below. Once that is done this turns ready within seconds; Sysemble need not be opened again.",
     "advice.image": "Quit Sysemble and open it again: it installs the image again. Check that there is enough disk space; if it still fails, install the app again.",
     "advice.cli": "Quit Sysemble and open it again: it tries once more. If the place named below cannot be written to, make that folder writable first.",
     "advice.skill": "Quit Sysemble and open it again: it tries once more. Without it the agent can still use the command line, only without the guide.",
@@ -2829,6 +2873,28 @@
     "look.typed": "Among them is one that takes a typed password.",
     "look.silent": "The check says that no answer counts as closed.",
     "look.took": "Took {ms} ms",
+    "ports.from": "All 65535 TCP ports, tried from outside in {s} s",
+    "ports.open": "{n} open: {names}.",
+    "ports.none": "None is open.",
+    "ports.extra": "The check does not allow {names}.",
+    "ports.rest": "{closed} refused the connection, {silent} gave no answer.",
+    "ports.more": " and {n} more",
+    "audit.of": "The system was not started: its disk was read and held against the declaration “{name}”.",
+    "audit.of.none": "The system was not started: its disk was read. There was no declaration, so the rules that need one compared nothing.",
+    "audit.counts": "{pass} rules hold, {fail} do not, {unanswered} gave no answer, {na} do not apply.",
+    "audit.table": "What should hold and does not, or could not be told:",
+    "audit.severity.critical": "critical",
+    "audit.severity.high": "high",
+    "audit.severity.medium": "medium",
+    "audit.severity.low": "low",
+    "audit.where.more": "and {n} more",
+    "audit.unanswered": "No answer",
+    "audit.blind": "It noticed {noticed} of the {planted} defects planted for it, so what it did not find does not count",
+    "audit.accepted": "{n}, all accepted in the declaration",
+    "audit.accepted.some": "{n} accepted in the declaration",
+    "audit.scap": "OpenSCAP's ready-made rules ran too ({content}, {profile}): {pass} pass, {fail} fail. Only those the check names count; the rest is for the record.",
+    "audit.file": "The whole report",
+    "audit.statement": "This is what was on the disk as it was handed in, not what a running system does: kernel parameters, listening ports and files made at boot are not in it. What a finding says can happen follows from the disk alone; whether something else in the running system prevents it, a security module for one, is not known. Finding nothing means nothing was found by the listed rules; it does not mean that the system is secure or meets a standard, and a reference only says that a rule has to do with it. A file system made to attack the machine that reads it could forge the result.",
     "inventory.line": "{n} packages · {os}",
     "inventory.os.none": "the system does not name itself",
     "inventory.via.checker": "Asked by the checker machine, over SSH",
@@ -3142,6 +3208,37 @@
     // End of design 0031.
   };
 
+  // The sentences are written for a Mac. On a Linux host the same ones are
+  // said of a computer: the rules below, and the few that need other words.
+  const LINUX = {
+    zh: {
+      "nav.palette.key": "Ctrl+K",
+      "decide.owner.unavailable": "没法请系统确认是你本人，这类决定现在做不了。需要两样：Sysemble 是用系统包装的，桌面上开着 polkit 的认证代理。",
+      "advice.reinstall": "App 不完整。用系统的包管理器把 Sysemble 重新装一遍，再打开。磁盘与检查点不受影响。",
+      "installs.disc.needs": "安装盘要是完整的：安装机没有网络，只有联网才能装的那种盘装不成。还要是给这台电脑的处理器做的：x86_64（amd64）的盘。",
+    },
+    en: {
+      "nav.palette.key": "Ctrl+K",
+      "decide.owner.unavailable": "The system cannot be asked to confirm that it is you, so this decision cannot be made now. It takes two things: Sysemble installed from a package, and a polkit authentication agent running on the desktop.",
+      "advice.reinstall": "The app is incomplete. Install Sysemble again with the package manager of your system and open it. Disks and checkpoints are not affected.",
+      "installs.disc.needs": "The disc has to be a complete installer: the installation machine has no network, so a disc that downloads the system will not do. And it has to be made for the processor of this computer: x86_64 (amd64).",
+    },
+  };
+  const LINUX_RULES = {
+    zh: [
+      [/macOS/g, "系统"],
+      [/触控 ID 或登录口令/g, "登录口令"],
+      [/钥匙串/g, "系统保管口令的地方"],
+      [/ ?Mac ?/g, "电脑"],
+    ],
+    en: [
+      [/macOS/g, "the system"],
+      [/Touch ID or your login password/g, "your login password"],
+      [/the keychain/g, "where the system keeps passwords"],
+      [/\bMac\b/g, "computer"],
+    ],
+  };
+
   const DICTS = { zh, en };
   const LANGS = Object.keys(DICTS);
   const LOCALES = { zh: "zh-CN", en: "en-GB" }; // how dates and times are written
@@ -3173,9 +3270,27 @@
     return system.startsWith("zh") ? "zh" : "en";
   }
 
+  // `host_os` of the snapshot decides; until the first one, the browser's own
+  // word does, so that nothing changes before the user's eyes.
+  let host = /\bLinux\b/.test(String(window.navigator.userAgent || "")) ? "linux" : "macos";
+
+  /** The system of the host; whether that is news. */
+  function setHost(os) {
+    if (!os || os === host) return false;
+    host = os;
+    return true;
+  }
+
+  function wording(key) {
+    const known = Object.prototype.hasOwnProperty.call(DICTS[lang()], key) ? lang() : "en";
+    const text = DICTS[known][key];
+    if (text === undefined || host !== "linux") return text;
+    if (Object.prototype.hasOwnProperty.call(LINUX[known], key)) return LINUX[known][key];
+    return LINUX_RULES[known].reduce((said, [from, to]) => said.replace(from, to), text);
+  }
+
   function t(key, vars) {
-    const dict = DICTS[lang()];
-    let text = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : en[key];
+    let text = wording(key);
     if (text === undefined) return key;
     if (vars) {
       text = text.replace(/\{(\w+)\}/g, (whole, name) =>
@@ -3261,6 +3376,8 @@
     until,
     duration,
     clock,
+    host: () => host,
+    setHost,
     choice: () => choice,
     setChoice(value) {
       choice = value === "zh" || value === "en" ? value : "system";

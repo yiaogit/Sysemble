@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 sysemble-api = { path = "../sysemble-api" }
+sysemble-audit = { path = "../sysemble-audit" }
 sysemble-core = { path = "../sysemble-core" }
 sysemble-env = { path = "../sysemble-env" }
 sysemble-runtime = { path = "../sysemble-runtime" }

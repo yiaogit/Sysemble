@@ -100,12 +100,19 @@ pub const WHEN_TO_USE: &str = "\
 4. **故意弄坏它。** 多台被测机放进没有出口的命名网络（`sysemble net create`）；\
 拔网线、加延迟和丢包用 `sysemble target link`；磁盘写错误、内存压力和拨表用 `sysemble target fault`；\
 检验文件里还能写断电。故障没能造成时，那一步的结果是“没有结论”，不会算作通过。
-5. **出结论。** 把要证明的事写成检验文件，结果只有通过、不通过、没有结论三种。\
+5. **从外面看造出来的盘。** 系统还起不来、里面没有包管理器时也能用：`sysemble audit` 另起一台只读盘的机器，\
+把一块裸盘逐条与规则对照，不执行盘上的任何程序，造的时候反复用。先写一份系统说明书\
+（`apiVersion: sysemble.dev/system/v1`）：系统**应该**由哪些部件组成，有哪些账户、端口和能提权的程序；\
+用 `sysemble validate` 检查它，用 `--system` 给它。没写在上面的就是问题；看过、决定接受的写进 `accept`，说明理由。\
+`--draft` 写出的草稿照抄盘上已有的东西，不读不改就用，什么也查不出来。\
+`not_applicable` 只说明这条规则在这里没有话说，不是通过。有哪些规则：`sysemble audit --rules`。\
+要留证据，把 `- audit: {system: system.yaml}` 写进检验文件，由 `sysemble verify` 判定。
+6. **出结论。** 把要证明的事写成检验文件，结果只有通过、不通过、没有结论三种。\
 先用 `sysemble check run` 自测（不留证据）；要交给人的结论用 `sysemble verify`：\
 它在你进不去的封闭机器里重跑，并留下证据，`sysemble evidence verify` 能查出事后的改动。\
 同一份检验要跑多组设置时在检验文件里写矩阵；要找出是哪个提交弄坏的，用 `sysemble bisect`；\
 加 `--baseline minimal` 会同时跑 App 自带、不是你写的基线检查。
-6. **交给人。** 删工位、开网络、挂凭据可能要等人批准：请求会变成一个等待中的任务，\
+7. **交给人。** 删工位、开网络、挂凭据可能要等人批准：请求会变成一个等待中的任务，\
 用 `sysemble job wait` 等结果，不要绕开。想请人看某个存档时用 `sysemble review request`。
 
 结论的分量取决于检验写了什么：断言要覆盖你声称做到的事。不要为了通过而删断言或改检验；\
@@ -167,14 +174,25 @@ fault injection (except `check/v1`'s `power_cut`).
 cause disk write errors, memory pressure or a clock change with `sysemble target fault`; a check \
 file can also cut the power. When a fault could not be brought about, that step ends in \
 \"no conclusion\", never in a pass.
-5. **Reach a verdict.** Write what you need to prove as a check file; it only ever ends in pass, \
+5. **Look at the disk you built from outside.** This works before the system can start and \
+without a package manager in it: `sysemble audit` starts a machine that only reads disks and holds \
+a raw disk against the rules, running nothing that is on it; use it again and again while you \
+build. Write a declaration of the system first (`apiVersion: sysemble.dev/system/v1`): what it is \
+*meant* to be made of, and which accounts, ports and privileged programs it has. Check it with \
+`sysemble validate` and pass it with `--system`. What it does not name is a finding; what you have \
+looked at and accept goes into `accept`, with the reason. A `--draft` copies what is on the disk: \
+used without being read and corrected, it finds nothing. `not_applicable` only means that a rule \
+has nothing to say here; it is no pass. `sysemble audit --rules` lists the rules. To keep \
+evidence, write `- audit: {system: system.yaml}` into the check file and judge it with \
+`sysemble verify`.
+6. **Reach a verdict.** Write what you need to prove as a check file; it only ever ends in pass, \
 fail or no conclusion. Self-test first with `sysemble check run` (no evidence). For a verdict to \
 hand to a person, use `sysemble verify`: it runs the check again in a sealed machine you cannot \
 enter and leaves evidence, in which `sysemble evidence verify` finds any later change. To run one \
 check over several settings, write a matrix in the check file; to find the commit that broke \
 something, use `sysemble bisect`; `--baseline minimal` also runs the app's own baseline checks, \
 which you did not write.
-6. **Hand over to a person.** Removing a workspace, enabling the network and attaching a \
+7. **Hand over to a person.** Removing a workspace, enabling the network and attaching a \
 credential may wait for approval: the request becomes a waiting job. Wait for its outcome with \
 `sysemble job wait`, and do not work around it. To ask a person to look at a checkpoint, use \
 `sysemble review request`.

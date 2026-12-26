@@ -8,6 +8,7 @@
 //! the state before — is asked for through [`Ask`], by the public methods'
 //! names; a runtime without those methods exports a bundle without them.
 
+mod audit;
 mod facts;
 mod inventory;
 mod junit;

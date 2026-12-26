@@ -566,6 +566,19 @@ impl Client {
     }
 }
 
+/// One request from a client that is in the directory `cwd`.
+pub fn call_from(client: &Client, cwd: &Path, method: &str, params: Value) -> Value {
+    let mut stream = UnixStream::connect(&client.socket).unwrap();
+    let request = json!({
+        "v": 11, "id": "from", "method": method, "params": params,
+        "client": {"cli": "test", "session": "s-test", "agent": "test", "cwd": cwd, "actor": "user"}
+    });
+    writeln!(stream, "{request}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
 pub fn result(frame: &Value) -> &Value {
     frame
         .get("result")

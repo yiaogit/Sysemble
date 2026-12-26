@@ -4,17 +4,17 @@
 
 **Tu agente dice que funciona. Sysemble lo verifica.**
 
-Un banco de trabajo Linux para agentes de programación, en tu Mac. Los sandboxes le dan al agente una caja donde ejecutar código; Sysemble le da un banco de trabajo: construir un sistema Linux, arrancarlo en máquinas separadas, cortar la corriente a mitad de una escritura, desenchufar el cable de red, rebobinar en segundos y, al final, recibir el veredicto de una máquina sellada en la que el agente no puede entrar, con una prueba que otra persona puede verificar sin instalarlo.
+Un banco de trabajo Linux para agentes de programación, en tu propio ordenador. Los sandboxes le dan al agente una caja donde ejecutar código; Sysemble le da un banco de trabajo: construir un sistema Linux, arrancarlo en máquinas separadas, cortar la corriente a mitad de una escritura, desenchufar el cable de red, rebobinar en segundos y, al final, recibir el veredicto de una máquina sellada en la que el agente no puede entrar, con una prueba que otra persona puede verificar sin instalarlo.
 
-Para el desarrollo, las pruebas y la verificación que necesitan una máquina entera —con su propio kernel, sus discos y su red—, no solo un proceso. Por ahora, solo invitados Linux y solo Macs con Apple silicon.
+Para el desarrollo, las pruebas y la verificación que necesitan una máquina entera —con su propio kernel, sus discos y su red—, no solo un proceso. Por ahora, solo invitados Linux. Funciona en Macs con Apple silicon y en [ordenadores x86_64 con Linux y KVM](#en-un-ordenador-con-linux), una parte más reciente y menos probada.
 
-![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue) ![Funciona en Macs con Apple silicon](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![Local: sin cuenta, sin nube](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Estado: proyecto en fase inicial](https://img.shields.io/badge/status-early%20project-orange)
+![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue) ![Funciona en Macs con Apple silicon y en Linux x86_64](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs%20%7C%20x86__64%20Linux-555) ![Local: sin cuenta, sin nube](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Estado: proyecto en fase inicial](https://img.shields.io/badge/status-early%20project-orange)
 
 > **Proyecto en fase inicial.** Esta página solo recoge lo que está implementado y respaldado por evidencias en este repositorio. Todo lo planificado se indica como tal.
 
 ## Por qué
 
-Un agente de programación puede escribir por su cuenta un sistema Linux, un servicio o una migración de datos. Lo que le falta es un lugar donde averiguar si el resultado funciona de verdad: una máquina que pueda romper y rebobinar, una forma de arrancar lo que ha construido y romperlo a propósito, un juez al que no pueda convencer y un registro de lo ocurrido. Sysemble ofrece eso en tu propio Mac y deja la arquitectura en manos del agente.
+Un agente de programación puede escribir por su cuenta un sistema Linux, un servicio o una migración de datos. Lo que le falta es un lugar donde averiguar si el resultado funciona de verdad: una máquina que pueda romper y rebobinar, una forma de arrancar lo que ha construido y romperlo a propósito, un juez al que no pueda convencer y un registro de lo ocurrido. Sysemble ofrece eso en tu propio ordenador y deja la arquitectura en manos del agente.
 
 ## Qué puede hacer un agente
 
@@ -79,6 +79,55 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 
 Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/env-basic](examples/env-basic/README.md) (en inglés).
 
+## En un ordenador con Linux
+
+Sysemble también funciona en un ordenador x86_64 con Linux y KVM. Es más reciente que la parte de Mac y se ha probado mucho menos, así que esta sección dice qué se ha probado y qué falta. No hay versión para ordenadores arm64 con Linux ni ninguna que funcione sin KVM.
+
+**Qué necesita.** `/dev/kvm` accesible para tu usuario, QEMU, `virtiofsd` 1.13 o posterior, `passt`, el firmware OVMF y OpenSSH; el paquete declara esos programas como dependencias. El `.deb` es para Debian 13 o posterior y Ubuntu 26.04 o posterior; el `virtiofsd` de Ubuntu 24.04 es demasiado antiguo. Un sistema de archivos que pueda compartir bloques, como btrfs, hace que un punto de control sea rápido y pequeño; en ext4 cada uno es una copia completa de lo que contiene el disco.
+
+**Instalación.** Todavía no hay un paquete para descargar. Lo construyes en tu propio ordenador, con las herramientas de Rust, Docker (o podman con su orden `docker`), `zstd` y los archivos de desarrollo de GTK 3, WebKitGTK 4.1, librsvg y OpenSSL:
+
+```bash
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+cargo fetch --locked
+bash tools/build-guest.sh --arch x86_64
+bash engine/vm/image/build-image.sh
+bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
+bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
+sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
+```
+
+En Debian y Ubuntu, escribe `deb` en lugar de `arch` e instala con `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Después abre Sysemble desde el menú o ejecuta `sysemble env up`, que inicia la aplicación en segundo plano. El primer inicio desempaqueta la imagen de los puestos (15 s aquí). `sysemble doctor` dice qué falta. La CI hace los dos paquetes en cada push, sin una imagen de puesto dentro; la imagen se construyó en el portátil de la tabla. La lista entera no se ha ejecutado de una vez en un ordenador recién instalado.
+
+**Qué se ha probado.**
+
+| Sistema | Qué se hizo |
+| --- | --- |
+| CachyOS (basado en Arch) en un portátil, btrfs, escritorio Hyprland sobre Wayland | La ejecución predeterminada completa de la batería en máquina real: 280 comprobaciones superadas, ninguna fallida, 22 omitidas ([registro](docs/acceptance/LX-real-machine.md)). El paquete instalado y usado en el escritorio: ventana, terminal, la ventana propia de una máquina, notificaciones, diálogo de contraseña ([registro](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)) |
+| Debian 13 y Arch, contenedores limpios | El paquete se instala, la aplicación arranca en una pantalla virtual y al desinstalarlo no queda nada; no se arrancó ningún puesto (CI, en cada push) |
+| Ubuntu 26.04, sistema mínimo limpio | Lo mismo, una vez ([registro](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
+| Ubuntu 24.04 en una máquina virtual, ext4 | Funciona tras sustituir `virtiofsd` por la versión 1.13; los puntos de control tardaron 1,4 s y superaron el límite de 0,5 s de la batería ([registro](docs/experiments/2026-12-25-lx17-ubuntu.md)) |
+| Sin probar | Cualquier otra distribución instalada en un ordenador, las que usan SELinux, como Fedora, los escritorios GNOME y KDE, dos pantallas, un método de entrada en la ventana de una máquina |
+
+**Qué tiene el Mac y no tiene Linux.**
+
+- **Credenciales.** No se puede registrar ninguna, así que tampoco asignarla a un puesto. Con la sesión iniciada, el lugar habitual para los secretos en un escritorio Linux se los da sin preguntar a cualquier programa tuyo, incluido un agente.
+- **Suspender y reanudar.** La memoria de una máquina no se puede guardar; detén la máquina y arráncala desde su disco.
+- **Sonido.** Las máquinas no tienen.
+- **Leer texto en una imagen.** La consola de texto de una máquina emulada se lee con exactitud, como en un Mac. Una pantalla gráfica se puede ver y comparar, pero no leer: en una máquina `peer` se rechaza una comprobación que espere texto en la pantalla, y en una emulada la que necesita ese texto queda sin conclusión.
+- **Máquinas arm64 junto al puesto.** Las máquinas `peer` y los discos de instalación tienen que ser x86_64, igual que en un Mac tienen que ser arm64. Una imagen de puesto hecha para uno no arranca en el otro.
+- **Un icono en la barra de menús.** Al cerrar la ventana la aplicación sigue en marcha; al abrir Sysemble otra vez vuelve la ventana, y *Quit* está en el menú de la propia ventana.
+- **Touch ID.** Las decisiones que te necesitan pasan por polkit, que pide tu contraseña de inicio de sesión en el diálogo de tu escritorio. Hacen falta el paquete instalado y un escritorio con un agente de polkit; sin ellos, esas decisiones se rechazan.
+
+**Medido en ese portátil** (Core Ultra 5 135U, 15 GiB, btrfs; una ejecución):
+
+| Arrancar un puesto | Orden corta (mediana) | Punto de control (mediana) | Restaurar | Detener |
+| --- | --- | --- | --- | --- |
+| 6,2 s | 30 ms | 0,31 s | 7,6 s | 0,9 s |
+
+Cómo está hecho se explica en el [diseño 0037](docs/design/0037-linux-host.md).
+
 ## Cómo encajan las piezas
 
 <picture>
@@ -90,7 +139,7 @@ El comando `sysemble` del agente y tu aplicación de escritorio llegan al mismo 
 
 ## En detalle
 
-*Se ejecuta en macOS con Apple silicon, mediante Virtualization.framework.*
+*Se ejecuta en macOS con Apple silicon, mediante Virtualization.framework, y en Linux x86_64, mediante QEMU con KVM. El texto que sigue se escribió en un Mac y sus cifras se midieron allí; [En un ordenador con Linux](#en-un-ordenador-con-linux) enumera lo que Linux no tiene.*
 
 ### Puestos de trabajo para agentes
 
@@ -228,10 +277,10 @@ Evidencias: [.github/workflows/ci.yml](.github/workflows/ci.yml) (`boot-smoke`, 
 
 ## Cuándo encaja mejor otra cosa
 
-Sysemble es una máquina virtual entera en un Mac. Para cierto trabajo no tiene la forma adecuada:
+Sysemble es una máquina virtual entera en un ordenador. Para cierto trabajo no tiene la forma adecuada:
 
 - **El código solo necesita un proceso y un sistema de archivos**: una batería de pruebas, un linter, una aplicación web. Un contenedor o un sandbox en la nube arranca antes y necesita menos memoria.
-- **Los agentes deben ejecutarse fuera de tu Mac**, muchos a la vez o para otras personas. Usa un sandbox en la nube: Sysemble solo funciona en tu Mac, y el número de sus puestos lo limita un presupuesto de memoria.
+- **Los agentes deben ejecutarse fuera de tu ordenador**, muchos a la vez o para otras personas. Usa un sandbox en la nube: Sysemble solo funciona en tu propio ordenador, y el número de sus puestos lo limita un presupuesto de memoria.
 - **Necesitas invitados macOS, Windows o Android.** Los invitados de Sysemble son Linux; un gestor de máquinas virtuales general encaja mejor.
 
 Sysemble es para el trabajo intermedio: lo que hace el agente es un sistema, o funciona sobre uno, y la pregunta es si sobrevive al arranque, a las caídas y a una mala red, con una respuesta respaldada por evidencias que puedes comprobar.
@@ -243,17 +292,17 @@ Sysemble es para el trabajo intermedio: lo que hace el agente es un sistema, o f
 - **Las evidencias muestran los cambios; no los impiden.** Las evidencias y el registro se encadenan por su resumen, así que un cambio se detecta, pero alguien con acceso a tu cuenta de usuario puede borrarlos o reescribirlos. Una protección más fuerte está planificada.
 - **Un punto de control cubre el disco del puesto, no el repositorio montado.**
 - **Las máquinas de prueba son emuladas, salvo las `peer`.** Una máquina de prueba es una máquina x86_64 o arm64 emulada por software dentro del puesto (o de la máquina sellada), así que es mucho más lenta que el anfitrión: la imagen de nube de las pruebas tardó unos 30 s en llegar al inicio de sesión ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
-- **Veredictos en máquinas `peer`.** Solo arm64, arrancadas desde una imagen de disco en bruto con partición EFI; como mucho dos por puesto, dentro del mismo presupuesto de memoria. Una comprobación `check/v1` se puede autoprobar (`check run`) y recibir un veredicto sellado (`verify`, sin `baseline`). Todavía no: `check/v2`, matrices, bisección, líneas base ni `assert text`. Los pasos `copy`, `assert exec`, `assert file_sha256` y `assert probe` (la máquina que comprueba mira desde fuera un puerto TCP nombrado, o si SSH acepta contraseñas; no existe en una autoprueba) de un veredicto sellado necesitan la imagen de la máquina verificadora (la construye `engine/vm/checker/build-checker.sh`) y 512 MiB más ([registro en máquina real](docs/acceptance/MC-real-machine.md)). Limitaciones conocidas: el veredicto no tiene salida a ninguna red; la evidencia con `environment: virtualized` solo se reproduce en una máquina virtual `peer`, y el reconocimiento puede variar entre versiones del sistema anfitrión. Sin puntos de control; sin inyección de fallos salvo el `power_cut` de `check/v1`, y sin búfer de texto: la pantalla se lee por reconocimiento. Entrar por SSH exige que la imagen tome su dirección por DHCP y que el puesto esté en marcha, y su clave de anfitrión no se comprueba (igual que en las emuladas). Verificado en un solo Mac con una sola imagen de nube de Debian. En la máquina real, el coste fijo de un veredicto sellado, sin contar el arranque de la máquina de prueba ni los pasos de la comprobación, es de unos 0,2–0,5 s; llevar la imagen del veredicto de 3 GiB al almacén de artefactos tardó unos 6,0 s y crece con el tamaño de la imagen ([contrato MP2, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
+- **Veredictos en máquinas `peer`.** Solo la arquitectura del anfitrión (arm64 en un Mac, x86_64 en Linux), arrancadas desde una imagen de disco en bruto con partición EFI; como mucho dos por puesto, dentro del mismo presupuesto de memoria. Una comprobación `check/v1` se puede autoprobar (`check run`) y recibir un veredicto sellado (`verify`, sin `baseline`). Todavía no: `check/v2`, matrices, bisección, líneas base ni `assert text`. Los pasos `copy`, `assert exec`, `assert file_sha256` y `assert probe` (la máquina que comprueba mira desde fuera un puerto TCP nombrado, o si SSH acepta contraseñas; no existe en una autoprueba) de un veredicto sellado necesitan la imagen de la máquina verificadora (la construye `engine/vm/checker/build-checker.sh`) y 512 MiB más ([registro en máquina real](docs/acceptance/MC-real-machine.md)). Limitaciones conocidas: el veredicto no tiene salida a ninguna red; la evidencia con `environment: virtualized` solo se reproduce en una máquina virtual `peer`, y el reconocimiento puede variar entre versiones del sistema anfitrión. Sin puntos de control; sin inyección de fallos salvo el `power_cut` de `check/v1`, y sin búfer de texto: la pantalla se lee por reconocimiento. Entrar por SSH exige que la imagen tome su dirección por DHCP y que el puesto esté en marcha, y su clave de anfitrión no se comprueba (igual que en las emuladas). Verificado en un solo Mac con una sola imagen de nube de Debian. En la máquina real, el coste fijo de un veredicto sellado, sin contar el arranque de la máquina de prueba ni los pasos de la comprobación, es de unos 0,2–0,5 s; llevar la imagen del veredicto de 3 GiB al almacén de artefactos tardó unos 6,0 s y crece con el tamaño de la imagen ([contrato MP2, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
 - **Una comparación solo cubre el puesto.** Los discos de las máquinas de prueba no están en los puntos de control del puesto, así que las comprobaciones que las juzgan no tienen un antes y un después. `caused` significa que esa comprobación pasó de suspender a aprobar entre los dos estados; no dice quién ni qué lo causó.
 - **La máquina juzgada responde con sus propios programas.** El sellado impide que el agente intervenga durante un veredicto. No puede saber si un disco preparado por el agente contiene programas que mienten.
-- **Probado en poco todavía.** Estas comprobaciones se ejecutaron en un solo Mac con una sola imagen de Debian; los inventarios se tomaron allí de Debian, y de Fedora, Arch y Alpine solo en contenedores; ningún paquete se ha repetido en un segundo ordenador.
+- **Probado en poco todavía.** Estas comprobaciones se ejecutaron en un solo Mac y en un solo portátil con Linux, con una sola imagen de Debian en cada uno; los inventarios se tomaron allí de Debian, y de Fedora, Arch y Alpine solo en contenedores; ningún paquete se ha repetido en un segundo ordenador.
 - **La instalación desde un disco se probó con un solo sistema.** Fue Debian 13 para arm64: una vez con las respuestas incluidas y sin nadie ante la ventana, y otra paso a paso en la ventana con el instalador de texto ([registro](docs/acceptance/MV-in-the-app.md)). Otros sistemas y los instaladores gráficos no se han probado. Un sistema muy pequeño puede no hacer caso del botón de encendido; la aplicación lo dice y deja la máquina en marcha.
 - **La ventana no cambia la resolución del sistema invitado.** La imagen se escala y muestra como mucho unas 29 imágenes por segundo.
 - **Detener un puesto corta la corriente de sus máquinas de prueba.** Ellas y sus redes siguen registradas y vuelven a arrancar con `sysemble target up`, pero lo que no habían escrito en disco se pierde.
 - **La herramienta no configura las máquinas de prueba.** Las redes con nombre no tienen DHCP ni salida; el sistema bajo prueba se asigna sus propias direcciones.
 - **La bisección solo sigue el primer padre**, con un máximo de 64 veredictos y 10 000 candidatos; las celdas de una matriz se ejecutan una tras otra.
-- **Verificado solo en máquinas virtuales.** Las imágenes construidas arrancan en QEMU y los puestos funcionan bajo Virtualization.framework. Nada se ha verificado en hardware físico.
-- **Sin firma formal.** La aplicación y su componente auxiliar llevan una firma ad hoc y no están notarizados; en otro Mac hay que retirar a mano la marca de cuarentena.
+- **Verificado solo en máquinas virtuales.** Las imágenes construidas arrancan en QEMU y los puestos funcionan bajo Virtualization.framework, o bajo KVM en Linux. Nada se ha verificado en hardware físico.
+- **Sin firma formal.** La aplicación y su componente auxiliar llevan una firma ad hoc y no están notarizados; en otro Mac hay que retirar a mano la marca de cuarentena. Los paquetes de Linux no están firmados.
 - **La verificación del propietario es la palabra de la aplicación.** El entorno de ejecución registra que la aplicación dijo haber verificado al propietario del Mac; no puede comprobarlo por sí mismo, porque ambos corren en el mismo proceso.
 - **El enmascaramiento solo reconoce el valor exacto.** El valor de un token se sustituye donde aparece byte a byte (los campos que llevan base64 se decodifican antes). No se enmascaran los valores codificados, partidos o recortados, los que se ven en una pantalla, ni lo que los puestos y las máquinas de prueba escriben en sus propios discos. La lista de hosts de una credencial evita usarla en el sitio equivocado, no frena a un agente que quiera abusar de ella.
 - **Un entorno de ejecución matado deja su agente de claves.** Tras un `kill -9`, el agente SSH de cada puesto sigue hasta que cierres la sesión (su socket está en un directorio privado y la siguiente asignación lo sustituye); los procesos de reenvío terminan unos 45 s después de que el puesto se detenga.
@@ -271,7 +320,7 @@ Sysemble es para el trabajo intermedio: lo que hace el agente es un sistema, o f
 Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); las decisiones de arquitectura, en [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
 - **Confianza.** Firma formal y notarización; una puerta de publicación que firma una declaración para un artefacto cuando sus comprobaciones y `minimal` pasan y tú lo apruebas; firmas sobre el registro; líneas base protegidas por la misma firma.
-- **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, los veredictos con varias máquinas `peer`, puntos de control e inyección de fallos, Android, perfiles de hardware virtual y un anfitrión Linux.
+- **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, los veredictos con varias máquinas `peer`, puntos de control e inyección de fallos, Android y perfiles de hardware virtual.
 - **Una máquina virtual utilizable.** Crear una máquina desde un disco de instalación, añadir discos, y exportar e importar máquinas. El orden de trabajo está en [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md); el primer diseño, en [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluación** en escenarios complejos.
 
@@ -285,7 +334,7 @@ Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/p
 | `checks/` | Comprobaciones de seguridad con sus defectos provocados y comprobaciones de ejemplo |
 | `crates/` | Espacio de trabajo de Rust: herramienta de línea de comandos, modelo central, entorno de ejecución, herramienta del sistema invitado, verificador de evidencias independiente |
 | `builders/` | Constructor de Debian y recursos del instalador |
-| `engine/` | Imagen del motor, imagen de los puestos, scripts del sistema invitado, componente auxiliar de macOS |
+| `engine/` | Imagen del motor, imagen de los puestos, scripts del sistema invitado, componentes auxiliares de macOS y de Linux |
 | `apps/desktop/` | Aplicación de escritorio |
 | `tools/` | Validación, comprobaciones de arranque e instalación, batería de extremo a extremo y sus materiales |
 | `tests/` | Batería de aceptación de caja negra |

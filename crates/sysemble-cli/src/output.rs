@@ -4,6 +4,7 @@
 //! process streams, so the output formats can be unit-tested.
 
 use sysemble_core::{Diagnostic, Plan, SpecError};
+use sysemble_runtime::audit::declaration::{self, Wrong};
 
 /// Human-readable diagnostic line: `error[code] /path: message`.
 pub fn diagnostic_line(diagnostic: &Diagnostic) -> String {
@@ -50,9 +51,75 @@ pub fn spec_error_diagnostic(error: &SpecError) -> Diagnostic {
     Diagnostic::error(code, "/", error.to_string())
 }
 
+/// What is wrong with the declaration of a system in `text`, each with its
+/// place, in the shape of a build spec's diagnostics.
+pub fn declaration_diagnostics(text: &str) -> Vec<Diagnostic> {
+    if text.len() as u64 > declaration::MAX_BYTES {
+        let most = declaration::MAX_BYTES;
+        return vec![Diagnostic::error(
+            "system.size",
+            "/",
+            format!("larger than a declaration may be ({most} bytes)"),
+        )];
+    }
+    match declaration::read(text.as_bytes()) {
+        Ok(_) => Vec::new(),
+        Err(Wrong::Unparsable(why)) => vec![Diagnostic::error("system.parse", "/", why)],
+        Err(Wrong::Fields(problems)) => problems
+            .iter()
+            .map(|problem| {
+                let (field, message) = problem.split_once(": ").unwrap_or(("", problem));
+                Diagnostic::error("system.invalid", pointer(field), message)
+            })
+            .collect(),
+    }
+}
+
+/// `components[0].files` as `/components/0/files`.
+fn pointer(field: &str) -> String {
+    let steps: Vec<&str> = field
+        .split(['.', '[', ']'])
+        .filter(|step| !step.is_empty())
+        .collect();
+    format!("/{}", steps.join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_wrong_with_a_declaration_is_told_by_its_place() {
+        let good = "apiVersion: sysemble.dev/system/v1\nname: Fieldbox\n";
+        assert!(declaration_diagnostics(good).is_empty());
+        let wrong = format!(
+            "{good}components: [{{name: a, version: \"1\", files: [bin]}}]\nports: [0]\naccept: [{{rule: none, because: x}}]\n"
+        );
+        let found: Vec<(String, String)> = declaration_diagnostics(&wrong)
+            .into_iter()
+            .map(|one| (one.code, one.path))
+            .collect();
+        let at = |path: &str| ("system.invalid".to_string(), path.to_string());
+        assert_eq!(
+            found,
+            [
+                at("/ports"),
+                at("/components/0/files"),
+                at("/accept/0/rule")
+            ]
+        );
+        for (text, code) in [
+            (format!("{good}prots: [1]\n"), "system.parse"),
+            (
+                format!("{good}# {}\n", "x".repeat(4 * 1024 * 1024)),
+                "system.size",
+            ),
+        ] {
+            let found = declaration_diagnostics(&text);
+            assert_eq!((found.len(), found[0].code.as_str()), (1, code));
+            assert_eq!(found[0].path, "/");
+        }
+    }
 
     #[test]
     fn formats_diagnostics_one_per_line() {

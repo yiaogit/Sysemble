@@ -13,6 +13,7 @@ mod config;
 mod error;
 mod format;
 mod help;
+mod kept;
 mod lang;
 mod launcher;
 mod local;

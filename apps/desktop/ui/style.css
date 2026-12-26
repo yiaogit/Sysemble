@@ -1699,6 +1699,12 @@ button.event:focus-visible {
   margin: 4px 0 2px;
 }
 
+/* One without a mark keeps the place of one. */
+.audit-list .mark-icon {
+  justify-content: center;
+  width: 14px;
+}
+
 .steps-list .text {
   flex: 1 1 0;
   min-width: 0;

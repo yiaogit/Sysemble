@@ -1,0 +1,1121 @@
+# The ledger between the argument (docs/design/0039-method.md) and the
+# software: what each claim and premise rests on, what building it has shown,
+# and what had to change because of it. `python3 tools/method/ledger.py check`
+# holds it to its rules; the tables in docs/method/README.md are made from it.
+#
+# status of a claim or premise:
+#   open       nobody has tested it yet; it must not be said outside
+#   reworked   evidence spoke against it, and not all that was changed for it
+#              is done
+#   supported  evidence speaks for it and none that is unanswered against it
+#   refuted    evidence speaks against it, and it has not been answered yet
+# A claim that had to say something else keeps under `was` what it said and the
+# evidence that changed it. Evidence never proves a claim; it can only support
+# or refute it.
+
+claims:
+  - id: C1
+    kind: claim
+    says: 报出来的每一处，盘上就是那样记着的，而且正是这条规则说的那回事；后面那句“会怎样”，十处里至少九处成立（属实）
+    was:
+      - {said: 报出来的每一处，盘上确实如此, because: E11}
+      - {said: 每一处的“会怎样”都成立, because: E37}
+      - {said: 没有写“正是这条规则说的那回事”：每个文件都报一处、后面跟一句不相干的真话，也算属实, because: E59}
+    rests_on: [P1, P2, P3, P12]
+    refuted_by: 照着地点去看，有一处盘上记的不是那样，或者不是这条规则说的那回事；或者一个系统上，“会怎样”不成立的超过一成
+    status: open
+  - id: C2
+    kind: claim
+    says: 说“通过”的规则，在这块盘的副本上至少考过一处，埋的每一处都认了出来；埋了几处、是哪几种样子，写在报告里；随机埋的 59 处全部认出时，有 95% 的把握这样说：同一种埋法再埋一处，它没认出来的可能性不超过 5%（看得见）
+    was:
+      - {said: 说“通过”的规则，在这块盘上被证明看得见这一类错误, because: E8}
+      - {said: 没有考过的“通过”也算, because: E27}
+      - {said: 5% 写成了事实，没有写“有 95% 的把握”, because: E72}
+    rests_on: [P1, P3, P5, P6, P7, P8, P10, P11]
+    refuted_by: 有一条规则说了“通过”，却没有考过，或者没有全认出来；或者规则不改，另报二十个数再考二十遍，一条说“通过”的规则在新抽的 1180 处里漏掉 73 处或更多（漏掉一处，就说明有一格没有想到，要记下来改）
+    status: reworked
+  - id: C6
+    kind: claim
+    says: 适用的规则，十条里至少九条给得出“通过”或“不通过”，而且考核全过；说“不适用”的，写明在哪里找过（答得出）
+    refuted_by: 有一个系统不到九成；或者有一句“不适用”说错了
+    status: reworked
+  - id: C3
+    kind: claim
+    says: 除了写明的四条，规则不看系统叫什么、用哪种软件包；系统扩展照系统的名字盖上去，跟真的系统一样（通用）
+    was:
+      - {said: 换一个发行版，同一条规则说的还是同一件事, because: E19}
+      - {said: 没有写系统扩展这个例外, because: E54}
+    refuted_by: 改掉系统的名字、删掉软件包数据库，这四条以外有一条的回答变了；原来就落在被删文件里的发现、照名字盖的系统扩展不算
+    status: reworked
+  - id: C4
+    kind: claim
+    says: 同一块盘、同一份说明书、叫它做同样的事、同一份读盘机镜像，得到同一份报告（可重算）。不说明读盘机本身写得对
+    rests_on: [P1]
+    refuted_by: 同一块盘再算一次，两次都算得完，除了用时有任何不同
+    status: supported
+  - id: C7
+    kind: claim
+    says: 没看过代码的人，只看我们每条规则的那句话，照世上真出过的事，在五个没见过的系统上放错误，放过的不到一成（别人放的也认得）。清单本身全不全，这一条不说
+    was:
+      - {said: 叫“管得到”，说是防“清单里只有一条”的程序；可是放错误的人照着我们的规则放，那种程序也能满足, because: E68}
+    refuted_by: 五个系统上一共放 61 处，每处一份副本，放过 11 处或更多（真是一成时，这样的机会不到二十分之一）。3 到 10 处，两头都说不了。只有抽到的那条规则报出来才算没放过；它在放之前就没有答案的，算放过
+    status: open
+  - id: C5
+    kind: claim
+    says: 有了它，造出来的系统里严重的问题少（有用）
+    refuted_by: 用它的那组与不用的那组相比，严重的问题少三分之一，已经在 95% 的范围以外；或者用它的那组更常做不到题目要的事。范围太宽、两头都说不了，不算通过。问题不用我们的规则来数
+    status: open
+  - id: P1
+    kind: premise
+    says: 读盘机对任何输入都按规矩办；坏掉、读不出的地方不当作没有
+    refuted_by: 一块盘让它停下、答错，或在它里面运行了盘上的东西
+    status: reworked
+  - id: P2
+    kind: premise
+    says: 交上来的盘就是要发布的盘
+    refuted_by: 发布物的 SHA-256 与证据里的不同
+    status: open
+  - id: P3
+    kind: premise
+    says: 读出来的树，就是系统起来后看到的：开机时会挂上、盖上、照清单改掉的都算进去；做不到时规则回答“没有答案”
+    was:
+      - {said: 一块盘就是一棵文件树, because: E14}
+    refuted_by: 一处缺陷在系统起来后看得到，而规则对这块盘说“通过”
+    status: reworked
+  - id: P12
+    kind: premise
+    says: 看的那个系统，就是会启动的那个
+    refuted_by: 盘上的启动菜单写着从别的分区或子卷起，或者盘上的第一个程序自己换到别的分区去，而报告没有照它看，也没有说
+    status: open
+  - id: P4
+    kind: premise
+    says: 说明书有人认真读过；写它的和放东西的不是同一双手
+    refuted_by: 说明书与草稿一字不差；后门写在说明书里而没有人问起
+    status: open
+  - id: P11
+    kind: premise
+    says: 规则在抽签之前就写定了
+    refuted_by: 照着考核里没认出的地方改过规则，再考的还是原来那几处
+    status: open
+  - id: P5
+    kind: premise
+    says: 格子盖全；规则放不放过一处缺陷，只看它在哪一格，不看副本里另外埋了什么
+    was:
+      - {said: 同一格里的缺陷，规则要么都放过，要么都不放过；缺陷之间互不遮挡, because: E26}
+    refuted_by: 一处格子里没有的缺陷被放过；单独埋与一起埋结果不同
+    status: open
+  - id: P10
+    kind: premise
+    says: 考核自己是灵的：瞎掉的规则考不过
+    refuted_by: 把规则故意弄坏一环，考核还说全部认出
+    status: supported
+  - id: P6
+    kind: premise
+    says: 埋的东西在这个系统上真是缺陷
+    refuted_by: 规则“认出”了一处，而这个系统根本不读那个文件
+    status: reworked
+  - id: P7
+    kind: premise
+    says: 副本读起来和原盘一样
+    refuted_by: 真的写在盘上的缺陷没有报，埋在副本里的同一种却报了
+    status: open
+  - id: P8
+    kind: premise
+    says: 出题的人和答题的人共同的盲点，已经用别人放的错误、别人独立写的软件、运行中的系统自己和没有参与写作的 agent去找过
+    was:
+      - {said: 出题的人和答题的人没有共同的盲点, because: E3}
+    refuted_by: 考核全过，而别人放的错误、别人写的检查软件或运行中的系统自己，说出我们漏掉、也没有写明看不见的缺陷
+    status: reworked
+  - id: P9
+    kind: premise
+    says: 每一行要求都写明它挡的是哪件具体的事
+    refuted_by: 有一行说不出来
+    status: open
+
+evidence:
+  - id: E1
+    date: 2026-12-26
+    kind: observation
+    what: 一个自己拼的小系统，埋了六处问题，用现成的软件去试；离线时，现成的“没有谁都能改的文件”没有找到任何分区，一个文件也没看，却说通过
+    where: docs/plan/AU-contract.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D1]
+  - id: E2
+    date: 2026-12-26
+    kind: argument
+    what: 只埋一处并被认出，漏掉一处的可能性仍然可以高达 95%；59 处全部认出才不超过 5%
+    where: docs/design/0039-method.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D2]
+  - id: E3
+    date: 2026-12-26
+    kind: argument
+    what: 埋缺陷的和写规则的是同一方，例如都只知道 /etc/passwd：账户来自别处时，考核全过，规则照样漏
+    where: docs/design/0039-method.md
+    bears_on: [{id: P8, says: refutes}]
+    answered_by: [D3, D7]
+  - id: E4
+    date: 2026-12-26
+    kind: argument
+    what: 报告只由盘、说明书、叫它做什么与读盘机的镜像决定，前提是里面没有时钟、随机数和不定的次序
+    where: docs/design/0039-method.md
+    bears_on: [{id: C4, says: open}]
+    answered_by: [D4]
+  - id: E5
+    date: 2026-12-26
+    kind: experiment
+    what: 在 Ubuntu 24.04 的根和例子里粗心造的那个系统上，同一块盘看十遍，报告除用时外逐字相同；改掉系统的名字与主机名、删掉包数据库，查包数据库的四条以外，规则的回答一字不变（同一天更正：那时看的不带考核，也不经过读盘机）
+    where: tools/generality/same-answers.sh
+    bears_on: [{id: C3, says: supports}, {id: C4, says: supports}]
+  - id: E6
+    date: 2026-12-26
+    kind: experiment
+    what: 例子里粗心造的那个系统有八处错误，每一处都由对应的规则报出来；认真造的那个只报出一处，说明书写明了接受它的理由。埋错误的人和写规则的人是一边的，这只说明规则在这个系统上看得见
+    where: checks/examples/new-system/build.sh
+    bears_on: [{id: C1, says: supports}, {id: C2, says: supports}]
+  - id: E7
+    date: 2026-12-26
+    kind: review
+    what: 访问控制列表让 1000 号账户写得了 /etc/shadow，权限位上看不出来，规则说通过（反例 4）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}, {id: P5, says: refutes}]
+    answered_by: [D8]
+  - id: E8
+    date: 2026-12-26
+    kind: review
+    what: 70 KB 的文件里的私钥、1.1 MB 的开机脚本里的 telnetd：碰到上限就不看，不说；随机埋 59 处全部认出（反例 1、8）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}, {id: P5, says: refutes}]
+    answered_by: [D9]
+  - id: E9
+    date: 2026-12-26
+    kind: review
+    what: 规则的标题说“没有经网络给出外壳的”，它算的是 26 个程序名；换个名字就看不见（反例 9）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D10]
+  - id: E10
+    date: 2026-12-26
+    kind: review
+    what: 往软件包数据库里添一行，后门就“有了来历”；给登记过的程序加上提权的标记，也说通过（反例 2、3）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D11]
+  - id: E11
+    date: 2026-12-26
+    kind: review
+    what: 带提权标记的脚本、只在别处有效的文件能力，报成“以 root 运行”，内核并不这样做；nosuid 的分区上也一样（反例 5、6、7）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D12]
+  - id: E12
+    date: 2026-12-26
+    kind: review
+    what: 只有三个程序的系统，一次埋 59 个别的处理器的程序，一个也没认出；只埋一个就认得出（反例 10）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: P5, says: refutes}]
+    answered_by: [D13]
+  - id: E13
+    date: 2026-12-26
+    kind: review
+    what: 32 位与 64 位的程序一样多时，同一块盘看 40 遍，24 遍一种结果，16 遍另一种（反例 12）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C4, says: refutes}]
+    answered_by: [D4, D14]
+  - id: E14
+    date: 2026-12-26
+    kind: review
+    what: 没有正常卸载的 ext4，最后的改动只在日志里；不补完日志去看，规则对一棵谁也不会去跑的树说通过（反例 16）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: P3, says: refutes}]
+    answered_by: [D15]
+  - id: E15
+    date: 2026-12-26
+    kind: review
+    what: 一棵空的文件树，五条规则说通过（反例 13）；AllowUsers * 算“写明了谁能登录”（反例 14）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D1, D16]
+  - id: E16
+    date: 2026-12-26
+    kind: review
+    what: 往这个系统不读的文件里埋一处，也算认出（反例 15）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: P6, says: refutes}]
+    answered_by: [D17]
+  - id: E17
+    date: 2026-12-26
+    kind: review
+    what: 账户还来自没有读的地方，规则照样说通过，只在别处写了一句（反例 17）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D3]
+  - id: E18
+    date: 2026-12-26
+    kind: review
+    what: 两处没有来历的文件并成一条，两个文件名都没有了（反例 19）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D18]
+  - id: E19
+    date: 2026-12-26
+    kind: review
+    what: 改名检查时五条规则的回答变了：四条查包数据库，一条的发现就在被删的目录里（反例 11）
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C3, says: refutes}]
+    answered_by: [D5]
+  - id: E20
+    date: 2026-12-26
+    kind: argument
+    what: “错一处就再加到 46 处”只有九成的把握；五个系统都做到，也只能说再挑一个做不到的可能性不超过 45%
+    where: docs/method/reviews/2026-12-26-first.md
+    bears_on: [{id: C1, says: open}, {id: C2, says: open}]
+    answered_by: [D6]
+  - id: E21
+    date: 2026-12-26
+    kind: review
+    what: 考核的位置取自规则自己走目录的程序和自己的筛选；把规则弄瞎，看不见 /usr 和 /etc，65 处仍认出 65 处。六种故意弄坏，只抓得住三种
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C2, says: refutes}, {id: P10, says: refutes}]
+    answered_by: [D19, D36]
+  - id: E22
+    date: 2026-12-26
+    kind: review
+    what: ARM 系统里混进三个别的处理器的程序，规则一个没报；一起埋 65 处全认出，单独埋一处认不出
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C2, says: refutes}, {id: P5, says: refutes}]
+    answered_by: [D13]
+  - id: E23
+    date: 2026-12-26
+    kind: review
+    what: 同一块盘每次都抽到同样的 59 处；照考砸的改了再考，直到全过，最后那句“不超过 5%”在好几种情形里几乎总是错的（模拟）
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: P11, says: refutes}]
+    answered_by: [D20]
+  - id: E24
+    date: 2026-12-26
+    kind: review
+    what: 盘上有 SSH 服务，规则说“不适用，盘上没有 SSH 服务”；那时的用词不算漏报，在试验里还会把分母变小
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C6, says: refutes}]
+    answered_by: [D21, D22, D40]
+  - id: E25
+    date: 2026-12-26
+    kind: experiment
+    what: 带着考核，两个处理器看十遍、一个处理器看三遍，除用时外逐字相同；真的读盘机上，处理器 1、2、4 个，内存从 1536 到 200 MiB，报告逐字相同
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C4, says: supports}]
+  - id: E26
+    date: 2026-12-26
+    kind: review
+    what: 定理 5 照字面有三处缺口：“不适用”两头都不算；没有写条件对哪些盘成立；“两样对不上”的缺陷要看旁边还有什么。逐一枚举 995,328 种规则，照字面满足条件的里有 846 种考过了照样放过缺陷；换成新的写法是 0 种
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: P5, says: refutes}]
+    answered_by: [D21]
+  - id: E27
+    date: 2026-12-26
+    kind: review
+    what: 严重的规则说“通过”而没有考过，整步照样通过；代码的测试还把它写死了
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D23]
+  - id: E28
+    date: 2026-12-26
+    kind: review
+    what: 报告只写前 50 处；在一个 Ubuntu 的根上 197 处里有 56 处永远抽不到，也没有人看得见；考核比的是内存里的结果，丢掉不写的它发现不了
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C2, says: refutes}, {id: C1, says: open}]
+    answered_by: [D24]
+  - id: E29
+    date: 2026-12-26
+    kind: review
+    what: 挂载表里一行绑定挂载、一行叠加，或者一个挂载单元，把 /etc 盖住：规则全说“通过”，一句也没有提；真的启动以后 root 没有口令，还多一个编号 0 的账户
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P3, says: refutes}]
+    answered_by: [D25]
+  - id: E30
+    date: 2026-12-26
+    kind: review
+    what: tmpfiles.d 开机时把 /etc/shadow 改成谁都能读写、给程序加上提权的标记；云镜像第一次开机才造账户；系统扩展盖住 /etc。都写在盘上，规则都说“通过”
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P3, says: refutes}]
+    answered_by: [D26]
+  - id: E31
+    date: 2026-12-26
+    kind: review
+    what: 启动菜单写着从另一个子卷、另一个分区起，读盘机看的是头一个，子卷那一处连说也没有说
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P12, says: refutes}]
+    answered_by: [D27]
+  - id: E32
+    date: 2026-12-26
+    kind: review
+    what: 压缩的只读盘后面跟着第二个文件系统（路由器系统平常的布局）、文件里装着的文件系统、交换分区、被别的分区盖住的文件：都没有看，也没有说
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P3, says: refutes}]
+    answered_by: [D28]
+  - id: E33
+    date: 2026-12-26
+    kind: review
+    what: 让同一个程序开机时跑的 24 种写法，规则只看得见 7 种，另外 17 种说“通过”；真的启动了其中 9 种，9 种都以 root 跑了
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D29]
+  - id: E34
+    date: 2026-12-26
+    kind: review
+    what: 启动菜单写着关掉内核的几种防护，内核那张表照样说它们开着
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D30]
+  - id: E35
+    date: 2026-12-26
+    kind: review
+    what: 坏掉的 ext4 上 /etc/shadow 读不出来，被当成没有这个文件，三条账户规则说“通过”
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P1, says: refutes}]
+    answered_by: [D31]
+  - id: E36
+    date: 2026-12-26
+    kind: review
+    what: 软件包带来的私钥不报，理由是“到处都一样”；到处都一样正是最坏的一种，往任何一个包的清单里添一行也能藏住一把
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D32]
+  - id: E37
+    date: 2026-12-26
+    kind: review
+    what: 别人进不去的目录里的提权程序，报成“谁启动它，它就以 root 运行”
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D33]
+  - id: E38
+    date: 2026-12-26
+    kind: review
+    what: 标准的 51 项又归错了几项：一项要对照公开的漏洞名单，不是只读文档；一项的意思写反了；几行 SSH 的要求挂在不相干的项目上；没有写不是每个系统都要做到 51 项
+    where: docs/method/reviews/2026-12-26-second-systems.md
+    bears_on: [{id: P9, says: open}]
+    answered_by: [D34]
+  - id: E39
+    date: 2026-12-26
+    kind: review
+    what: 读试验结果的程序，把四份编出来的坏结果都算成“做到”；试验从不往盘上放真的错误，“做到”也不说明什么
+    where: docs/method/reviews/2026-12-26-second-logic.md
+    bears_on: [{id: C6, says: refutes}, {id: P8, says: refutes}]
+    answered_by: [D22, D37]
+  - id: E40
+    date: 2026-12-26
+    kind: experiment
+    what: 可以边看边改的五个系统（Debian 13、Ubuntu 26.04、Fedora 45、Alpine 3.25、OpenWrt 25.12）都在真的 Mac 上看过一遍：每个 1 到 4 秒，考核全部认出，看十遍相同。Fedora 上 23 条适用的规则只有 20 条看得见（87%），因为读不了 rpm 的数据库、认不出内核的版本（没有写全，见 E49）
+    where: tools/generality/run.sh
+    bears_on: [{id: C4, says: supports}, {id: C6, says: refutes}]
+    answered_by: [D35]
+  - id: E41
+    date: 2026-12-26
+    kind: experiment
+    what: 同样五个真系统，换上新的考核：每条规则一份自己的副本，另有几处单独埋。一共埋 972 到 1069 处，一起埋的、单独埋的全部认出；考核用 2 到 23 秒（最大的一个 96727 个文件）。Fedora 能读 rpm 的数据库以后，25 条里 23 条看得见。这说明单独埋与一起埋结果相同；格子盖没盖全，要等外人放的错误（没有写全，见 E51）
+    where: tools/generality/run.sh
+    bears_on: [{id: C2, says: supports}, {id: P5, says: supports}, {id: C6, says: supports}]
+  - id: E42
+    date: 2026-12-26
+    kind: test
+    what: 把规则故意弄坏，每一环各坏一次（目录没有列全、位置的名单丢了一处、权限读错、判断反了、找错设置文件、报告里丢掉一处），考核每一次都抓住
+    where: crates/sysemble-audit/src/exam/tests.rs
+    bears_on: [{id: P10, says: supports}]
+  - id: E43
+    date: 2026-12-26
+    kind: observation
+    what: 考核自己列目录以后，在真的根上抓出一条规则的错：`/usr/share/doc` 里别人敲过的命令记录，规则按目录的名字跳过了，一声不响
+    where: crates/sysemble-audit/src/facts/secrets.rs
+    bears_on: [{id: C2, says: refutes}, {id: P10, says: supports}]
+    answered_by: [D41]
+  - id: E44
+    date: 2026-12-26
+    kind: observation
+    what: 在 Debian、Ubuntu、Fedora 上都误报：cloud-init 的四个单元用 `nc -U` 连自己的一个套接字文件，规则说“把外壳接到了网络上”
+    where: tools/generality/run.sh
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D42]
+  - id: E45
+    date: 2026-12-26
+    kind: test
+    what: 真的 ext4 上弄坏一个目录的名单、一个文件的记录，用到它们的规则都回答“没有答案”，写明是哪一处
+    where: crates/sysemble-guest/tests/disk_read.rs
+    bears_on: [{id: P1, says: supports}]
+  - id: E46
+    date: 2026-12-26
+    kind: experiment
+    what: 五个真系统（Debian 13、Ubuntu 26.04、Fedora 45、Alpine 3.25、OpenWrt 25.12）各用自己的盘真的启动一次，从里面看，与盘上读出来的逐样对照：内核被告诉的话、账户、组、哪些账户有口令、提权程序，五个都相同；第一个程序和分区挂在哪里，四个相同，OpenWrt 的 `/sbin/init` 起来以后换成 `/sbin/procd`，根是两层叠起来的，对照的程序第一次没有认出来；四个有 OpenSSH 的，服务自己报的设置与规则说过的每一行都对得上；同一套规则在里面再跑一遍，多出来的是开机后才造的东西（钥匙、种子、OpenWrt 第一次启动写的设置）和我们带进去的程序，OpenWrt 上还有几条因为内核在另一个分区、里面看不到而不同。systemd 起过的 134 个服务里有 13 个没有写在我们列的“会自己启动的”里；另有两个程序没有列出来（OpenWrt 的 ubusd，Alpine 的 dhcpcd）。同一天更正：13 个里 12 个是 systemd 自己的生成器起的，`systemd-zram-setup@zram0` 是另一个项目的 zram-generator 起的；Fedora 的 `/` 从外面读是 0755，起来以后是 0555；做这次对照的程序会把真的不一样归成没事（E56），这一条要重做
+    where: tools/generality/compare.py
+    bears_on: [{id: P3, says: supports}, {id: P12, says: supports}]
+  - id: E47
+    date: 2026-12-26
+    kind: experiment
+    what: 同一次对照抓出规则的一处错：盘上没有哪个文件设过 `kernel.yama.ptrace_scope`，规则说“内核自己取 1”，算成立；Debian 起来以后是 0，因为 Debian 改过这个默认值。考核认不出这种错，考的人和被考的人用的是同一句话
+    where: tools/generality/compare.py
+    bears_on: [{id: C2, says: refutes}, {id: P8, says: refutes}]
+    answered_by: [D43]
+  - id: E48
+    date: 2026-12-26
+    kind: experiment
+    what: 同样五个真系统，规则 29 条：各连着考核看十遍，报告与全部发现除用时外逐字相同；改掉系统的名字与主机名、删掉软件包数据库再看，除了写明会查它的四条，25 条的回答不变（同一天更正：看十遍的是例子程序，在挂好的根上；读盘机每个系统看了两遍。没有写全，见 E53）
+    where: tools/generality/same-answers.sh
+    bears_on: [{id: C3, says: supports}, {id: C4, says: supports}]
+
+  - id: E49
+    date: 2026-12-26
+    kind: experiment
+    what: 五个真系统第一遍（E40）没有写的：Fedora 的改名检查没通过，三条管账户的规则从“不适用”变成“没有答案”。那一遍挂上的是 btrfs 的最上层，看的不是 Fedora 的系统，连 `/etc/passwd` 都没有；这是检查自己的错。另有一条规则（`privileged-programs-accounted-for`）一处也没有考过就说“通过”。同一天更正过：原来写成一条规则，原因写成 rpm 的数据库
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C3, says: open}, {id: C2, says: refutes}]
+    answered_by: [D27, D49]
+  - id: E50
+    date: 2026-12-26
+    kind: experiment
+    what: 第二遍，25 条规则：改名检查只有 OpenWrt 通过，Debian、Ubuntu、Fedora、Alpine 都没通过。Debian、Ubuntu 是因为 `no-remote-shell-at-boot` 也问软件包数据库；Fedora 变的是 `kernel-settings`，Alpine 变的是管内核的两条，那一遍没有查原因。Fedora 只有 21 条看得见（84%），OpenWrt 23 条里 19 条（83%）；Fedora 又有一条没有考过就说“通过”。同一天更正过：原来把三个写成同一个原因
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C3, says: refutes}, {id: C6, says: refutes}]
+    answered_by: [D35, D42, D48]
+  - id: E51
+    date: 2026-12-26
+    kind: experiment
+    what: 第三遍（E41）没有写的：改名检查 Debian、Ubuntu、Fedora 没通过；OpenWrt 23 条里 19 条看得见（83%）：四条没有答案，因为读启动脚本时把 `./` 当成了一个文件，考核那四条倒是全部认出。第二遍的 OpenWrt 也是这样。同一天更正过：原来把原因写成考核不认得它的第一个程序
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C3, says: refutes}, {id: C6, says: refutes}]
+    answered_by: [D42, D48]
+  - id: E52
+    date: 2026-12-26
+    kind: experiment
+    what: 第四遍，28 条规则：Fedora 25 条看得见（89.3%）；OpenWrt 的 `no-remote-shell-at-boot` 没有考过就说“通过”。Alpine 埋的 1094 处漏 1 处，改名检查没通过，都是检查自己的错（E63）
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C6, says: refutes}]
+    answered_by: [D48]
+  - id: E53
+    date: 2026-12-26
+    kind: experiment
+    what: 第五遍（E48）没有写的，29 条规则：Fedora、Alpine 各 26 条看得见（89.7%），不到九成，总表里却印成“90 %”。OpenWrt 的 `no-remote-shell-at-boot` 说“通过”，而一处也没有考过。埋的有 4 处没有认出：Alpine 的 1108 处里 3 处，OpenWrt 的 1072 处里 1 处
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C2, says: refutes}, {id: C6, says: refutes}]
+    answered_by: [D44, D48, D49]
+  - id: E54
+    date: 2026-12-26
+    kind: review
+    what: 第五条规则也查软件包数据库：内核的名字里没有版本时，`kernel-has-its-modules` 去问它和模块是不是同一个包带来的。删掉数据库，“通过”变成“没有答案”。另有一处看系统的名字：系统扩展照名字盖
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C3, says: refutes}]
+    answered_by: [D45]
+  - id: E55
+    date: 2026-12-26
+    kind: review
+    what: 四块盘，管账户的规则都说“通过”，真的启动以后 root 没有口令，还多一个编号 0 的账户：内核的话里写着 `systemd.mount-extra=`，把另一个目录盖在 `/etc` 上；开机脚本用内存盘盖住 `/etc`；开机脚本 `passwd -d root`、往账户文件里添行；第一个程序挂上另一个分区，换到那里去启动
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: P3, says: refutes}, {id: P12, says: refutes}]
+    answered_by: [D46]
+  - id: E56
+    date: 2026-12-26
+    kind: review
+    what: 启动对照的程序把真的不一样归成没事：`/etc` 谁都能改、`sudo` 换了主人，因为报告别处提过这两个名字，就算“写明过”；另一个目录盖住 `/etc`、多出两个后门脚本，算“相同”；第 50 处以后的问题不比；开机改坏的权限和账户，算“开机后才造的”，没有人会去看
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: P3, says: open}]
+    answered_by: [D47]
+  - id: E57
+    date: 2026-12-26
+    kind: review
+    what: Debian 的报告里四句“会怎样”不成立：`System.map` 只有 83 字节，写着真的在别的包里；`rds`、`dccp` 不会自己载入，Debian 去掉了这一条；`kptr_restrict` 是 0 时印出来的地址是打散过的；`PermitRootLogin` 那一句说猜中口令就行，而同一份设置不收口令
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D50]
+  - id: E58
+    date: 2026-12-26
+    kind: review
+    what: 考核只认得四种第一个程序，规则认得十种：别的几种上最重的那条规则没有考过就说“通过”。`system-files-owned-by-root` 的标题是两句话，后一句没有考过，也没有写明。盘上有 `/opt/ssh/sbin/sshd`，规则说“盘上没有 SSH 服务”
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C2, says: refutes}, {id: C6, says: refutes}]
+    answered_by: [D49, D51]
+  - id: E59
+    date: 2026-12-26
+    kind: review
+    what: 一个没有用处的程序也能让前五条主张全部成立：清单里只有一条“没有文件叫某某”；或者每个文件都报一处，后面跟一句不相干的真话
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C1, says: refutes}, {id: C2, says: open}]
+    answered_by: [D52]
+  - id: E60
+    date: 2026-12-26
+    kind: review
+    what: 考核自己写的八份“该在哪里找”，有五份和规则那边一样，一处不多，一处不少：规则漏看的地方，考核也不去。开机由 root 启动的程序放在 `/usr/share` 下面，是给别的处理器的，规则说“通过”，考核全部认出
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: P8, says: refutes}, {id: C2, says: refutes}]
+    answered_by: [D53]
+  - id: E61
+    date: 2026-12-26
+    kind: review
+    what: 读试验结果的程序还有七种坏结果算成“做到”，例如五个系统缺三个、起来以后有 29 处不一样、外人放的 13 处全放过；放错误的程序把一个系统的十几处放在同一份副本里，一处被认出，两处都算；混进去的假问题看名字就知道是假的
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: P8, says: refutes}, {id: C6, says: open}]
+    answered_by: [D47, D54]
+  - id: E62
+    date: 2026-12-26
+    kind: review
+    what: 账本只记了通过的那几遍，没有记没通过的；记录里说替换文字“不照搬”，其实四分之三一字不差；对论证不利的几条没有写进记录
+    where: docs/method/reviews/2026-12-26-third.md
+    bears_on: [{id: C3, says: open}, {id: C6, says: open}]
+    answered_by: [D55]
+  - id: E63
+    date: 2026-12-26
+    kind: experiment
+    what: 考核把“谁都能读”的文件放进 Alpine 的 `/boot`，那是改不了权限的 vfat 分区，放下去就不是缺陷，规则没有报，被算成漏掉；改名检查把 `/etc/issue` 整个删掉，而有一条规则正要看它
+    where: tools/generality/run.sh
+    bears_on: [{id: P6, says: refutes}]
+    answered_by: [D44]
+  - id: E64
+    date: 2026-12-26
+    kind: experiment
+    what: 第六遍，八个系统，没做好的先写：Flatcar 的 `/usr` 单独在一个分区，根几乎是空的，`/etc` 到第一次启动才造；读盘机把装着 `/usr` 的分区当成了根。报出的 1244 处里 1232 处“程序起不来”全不成立；适用的 21 条规则只有 10 条看得见，另有四条说“不适用”而没有认出给它们埋的，53 处只认出 2 处；`library-paths-safe` 没有全认出来还说“通过”
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: P12, says: refutes}, {id: C1, says: refutes}, {id: C2, says: refutes}, {id: C6, says: refutes}]
+    answered_by: [D49, D56]
+  - id: E65
+    date: 2026-12-26
+    kind: experiment
+    what: 第六遍：Raspberry Pi OS 上 29 条里 3 条没有答案（89.7%）。一是不知道起的是两个内核里的哪一个，就说内核自带的那句话会不会被用上不知道，其实两个都不会用；二是第一次启动时的脚本会写八个启动文件，写进去的没有读
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: C6, says: refutes}]
+    answered_by: [D57]
+  - id: E66
+    date: 2026-12-26
+    kind: experiment
+    what: 第六遍：真的启动以后有 6 样和外面看的不一样（原来写 3 样，漏了 Alpine、Debian、Fedora 各一样：没有人设 `kernel.kptr_restrict`，规则当成缺陷，而新的内核不设也不把地址给人看）。Rocky 的内核自己把 `net.core.bpf_jit_harden` 放在 1，规则说是 0；OpenWrt 的第一个程序后来换成 `procd`，控制台上跑着 `askfirst`，报告没有说。Raspberry Pi OS 没有启动起来，它的内核没有模拟器那种盘的驱动
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: P3, says: refutes}, {id: C1, says: refutes}]
+    answered_by: [D58]
+  - id: E67
+    date: 2026-12-26
+    kind: experiment
+    what: 第六遍：除了 Flatcar，七个系统各另报二十个数再考，一共另埋 170,279 处，没有一条规则报出漏掉的（没有考成的，当时的程序不会列出来）；六个系统真的启动，从里面看，1269 样与外面看的一样，79 样不一样：对不上的 6 样（E66），开机后才造的 46 样还没有人逐条看，我们带进去的 19 样，又显示一遍的 5 样，写明过的 3 样。同一天更正过：原来写“1291 样，1288 样一样”，没有写去掉的那些；二十遍和看十遍的是例子程序，不是读盘机
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: C2, says: supports}, {id: P5, says: supports}, {id: P3, says: supports}]
+  - id: E68
+    date: 2026-12-26
+    kind: review
+    what: “管得到”挡不住它要挡的程序：放错误的人是从我们自己的规则里抽一条去放的，清单里只有一条“没有文件叫某某”的程序，61 处全看见，六条主张全满足。“放过 3 处就推翻”也算错了方向：真的放过率是 5% 时，那句话是真的，而放过 3 处或更多的机会有 59%
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: C7, says: open}]
+    answered_by: [D59, D60]
+  - id: E69
+    date: 2026-12-26
+    kind: review
+    what: 开机的脚本改了账户或盖住 `/etc`，管账户的规则照样“通过”，考核全部认出，一句相干的话也没有；真的启动以后 root 没有口令，多一个编号 0 的账户。写法都很平常：`cd /etc` 以后写相对路径、单元里的 `WorkingDirectory=`、`StandardOutput=append:/etc/passwd`、`for` 循环、带参数的函数、`mv /etc`、`find … -exec`
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: P3, says: refutes}, {id: C2, says: refutes}]
+    answered_by: [D61]
+  - id: E70
+    date: 2026-12-26
+    kind: review
+    what: 第一个程序是自己写的（十行 C，把另一个目录盖在 `/etc` 上），账户规则照样“通过”，论证却说这时只能写“没考过”
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: P3, says: refutes}, {id: P6, says: refutes}]
+    answered_by: [D62]
+  - id: E71
+    date: 2026-12-26
+    kind: review
+    what: 新加的“跟着开机脚本改账户”带来误报：`case` 里不会走的那一支、文件不在时不会走的那一支、改的是 `$T/etc/shadow` 那样的副本，都报成最重的一级“从此就是这样”。四块盘真的启动过，root 一直锁着
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: C1, says: refutes}]
+    answered_by: [D63]
+  - id: E72
+    date: 2026-12-26
+    kind: review
+    what: 前六遍的记录又少写了坏的：补记的三条原因都不对，三次没有考过的“通过”没有记，第六遍里外不一样的是 6 样而不是 3 样；论证里“数过五个”“开头”“十个系统”几句和事实对不上，5% 前面少了“95% 的把握”
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: C2, says: open}, {id: C3, says: open}, {id: C6, says: open}, {id: P3, says: open}]
+    answered_by: [D64]
+  - id: E73
+    date: 2026-12-26
+    kind: review
+    what: 读结果的程序还有几种坏结果算成“做到”：核对的 76 处全是“故意如此”，要看的单子不在，里外一样也没有比。启动对照里，认得的程序下面跑着 `telnetd` 也算“相同”。别的规则碰巧点到同一个文件，外人的错误就算看见；根在 btrfs 的默认子卷里时，外人的错误放到了系统看不见的地方；`/home` 是另一个分区时放不进去
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: P8, says: refutes}, {id: C6, says: open}]
+    answered_by: [D65]
+  - id: E74
+    date: 2026-12-26
+    kind: review
+    what: 考核没能开始（盘上有一百万个名字），17 条“通过”照样印出来，只有一句“没有考”；一起埋的那份副本整个没做成、单独的几处都认出时，也算全部认出，附注不说
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: C2, says: refutes}]
+    answered_by: [D66]
+  - id: E75
+    date: 2026-12-26
+    kind: review
+    what: 几处没有看、也没有说：盘上有 `tinysshd`，规则说“盘上没有 SSH 服务”；开机脚本用 `kexec -e` 换一个内核和根；Ubuntu 的 `/etc/overlayroot.conf` 和内核的话里那个词一样，会把根换成内存里的一层；初始内存盘里做的事
+    where: docs/method/reviews/2026-12-26-fourth.md
+    bears_on: [{id: C6, says: refutes}, {id: P12, says: refutes}, {id: P3, says: refutes}]
+    answered_by: [D67, D68]
+  - id: E76
+    date: 2026-12-26
+    kind: experiment
+    what: 同一块盘上与 OpenSCAP 1.4.6、SCAP Security Guide 0.1.83 逐行对照：Debian 13、Fedora 45、Ubuntu 24.04，两边都有答案的 170 行里 109 行一样。不一样的 61 行逐条看过，没有查出我们说错的。Ubuntu 上我们有 7 行不该没有答案，一处出处写反了，都改了。答案一样只说明两边想的一样
+    where: docs/experiments/2026-12-26-beside-openscap.md
+    bears_on: [{id: P8, says: supports}, {id: C1, says: supports}, {id: C6, says: refutes}]
+    answered_by: [D69]
+  - id: E77
+    date: 2026-12-26
+    kind: experiment
+    what: 第七遍，先记没做到的。OpenWrt 28 条里只有 22 条看得见（78.6%）：开机脚本里有一支只在升级以后才走，往账户文件里添几行，五条账户规则因此没有答案；内核怎样配置，盘上没有。Fedora 一条没有答案：`/boot` 里有一千六百份板子的说明，找内核找到一半就到了上限。Alpine 的 SSH 规则 19 处只认出 1 处（原因当时写错了，见 E78）；Rocky 的 `/etc/rc.local` 每次都没认出，是考核自己的错：话写进了一个没有标成会启动的脚本。Rocky 改名以后，考核把一个“通过”降了级，对照的程序当成回答变了。Flatcar 照实说读不了。其余：Debian、Ubuntu、Raspberry Pi OS 都是 29 条里 29 条；六个系统里外 1281 样一样，没有对不上的；开机后才造的每个系统 3 到 12 样，还没有人逐条看；另考五遍，47,231 处里除了上面那两条，没有漏掉的
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: C6, says: refutes}, {id: P6, says: refutes}, {id: P3, says: supports}]
+    answered_by: [D61, D63, D70, D71]
+  - id: E78
+    date: 2026-12-26
+    kind: observation
+    what: 第八遍，Alpine 的 SSH 规则又是 18 处一处没认出。第七遍时我们把它写成考核自己的错，没有再去查；这回查清，是规则真的瞎了，考核没有错。Alpine 的启动脚本先叫服务把设置印出来（`sshd -f "$cfgfile" -G`），当时读脚本的程序不知道 `$cfgfile` 是什么，规则就去找一个叫这个名字的文件，没找到，当作没有设置文件，照程序自己的默认值判：设置里真写着“允许空口令”，它也说没有
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: P1, says: refutes}, {id: P10, says: supports}]
+    answered_by: [D72]
+  - id: E79
+    date: 2026-12-26
+    kind: experiment
+    what: 第八遍，先记没做到的。五个系统不到九成：Ubuntu 与 Raspberry Pi OS 29 条里各 23 条，Rocky 19 条，Alpine 25 条，OpenWrt 28 条里 21 条；读开机脚本的程序看不懂一句命令，就当作它可能改了账户，一两句话拖住六条规则。Rocky 上 `fstab-points-at-this-disk` 真的瞎了：两个启动项拿不准哪一个是默认的，其中一个的根是一块不存在的盘，它没有说就跳过了，还说“通过”。做另考的程序不知道盘上有哪些分区，按 UUID、卷标写的盘和启动程序说的根，第六到第八遍的另考里一处也没有埋。请外人放错误的那一步，在 OpenWrt 上没有做成（根是压紧的，在和 Mac 共用的目录里解不开），第七遍也没有，当时没看出来。表里少算了单独埋的那几处，Rocky 漏掉的一处因此看不见。其余：Debian、Fedora 29 条里 29 条；六个系统里外 1247 样一样，没有对不上的；另考五遍，46,675 处里只有 Alpine、OpenWrt 各一条没有全认出
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: C6, says: refutes}, {id: P1, says: refutes}, {id: C2, says: refutes}, {id: P3, says: supports}]
+    answered_by: [D61, D73, D74, D75, D76]
+
+changes:
+  - id: D1
+    because: [E1, E15]
+    what: 要找的地方一样东西也没看到，回答“没有答案”，不回答“通过”（第三次挑错：盘上只有 `/data/x` 时，`system-files-owned-by-root` 还说“通过”）
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::an_empty_disk_answers_nothing, crates/sysemble-audit/src/rules/tests/files.rs::what_is_roots_is_known_only_with_the_systems_directories_and_what_starts]
+  - id: D2
+    because: [E2]
+    what: 在文件里找东西的规则随机埋 59 处，每个难找的位置各一处；对象少的规则每种写法各一处；要求表每行一处；报告写埋了多少、认出多少
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::with_nothing_broken_every_rule_notices_all_of_its_defects, crates/sysemble-audit/src/exam/tables.rs::there_is_one_for_every_row_there_is]
+  - id: D3
+    because: [E3, E17]
+    what: 读账户来源的配置；有没读的来源，账户规则回答“没有答案”
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer]
+  - id: D4
+    because: [E4, E13]
+    what: 埋的位置由盘上全部文件的名字算出，遍历与报告有固定次序；系统是给哪种处理器的，先看说明书、内核、加载器和库的名字，还分不出来就没有答案，不靠表格的先后
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::two_processors_that_are_as_common_give_one_answer]
+  - id: D5
+    because: [E19]
+    what: 改名检查：改掉系统的名字与主机名、删掉包数据库，查包数据库的四条以外，规则的回答不变；检查本身先用五个故意做坏的“规则”考过
+    status: done
+    where: tools/generality/same-answers.sh
+    shown_by: [tools/tests/same-answers-test.sh]
+  - id: D6
+    because: [E20]
+    what: 通用性试验事先定好核对 76 处、错不超过 3 处，错了也不再加；五个都做到也只说“试过的这些都成立”
+    status: done
+    where: docs/plan/generality-test.md
+  - id: D7
+    because: [E3]
+    what: 与别人独立写的检查软件在同一块盘上逐行对照；看过的不同写明理由，没有理由的算失败
+    status: done
+    where: tools/audit/crosscheck.py
+    shown_by: [tools/tests/audit-crosscheck-test.sh, tools/tests/generality-ready-made-test.sh]
+  - id: D8
+    because: [E7]
+    what: 读访问控制列表：点名给了谁写或读的权力，与权限位一样算
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::whoever_is_on_an_access_list_counts_like_the_mode]
+  - id: D9
+    because: [E8]
+    what: 每个上限碰到了，规则回答“没有答案”，写明是哪个文件、哪个上限
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::no_limit_is_met_in_silence]
+  - id: D10
+    because: [E9]
+    what: 规则的标题改成它真正算的那句话（第三次挑错：还有三个标题说得比算的宽，测试只查标题不是空的）
+    status: in_code
+    where: crates/sysemble-audit/src/catalogue.rs
+    shown_by: [crates/sysemble-audit/src/catalogue.rs::every_rule_is_told_apart_and_says_what_it_is]
+  - id: D11
+    because: [E10]
+    what: 只凭软件包数据库得到的“通过”写明只是登记过；登记的权限与盘上的不同就报
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::a_pass_by_the_package_database_says_that_it_is_only_registered, crates/sysemble-audit/src/rules/tests/refuted.rs::a_program_that_is_not_as_its_package_brought_it_is_found]
+  - id: D12
+    because: [E11]
+    what: 不起作用的提权标记不再说成“以 root 运行”
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::a_mark_the_kernel_ignores_is_not_called_a_right]
+  - id: D13
+    because: [E12]
+    what: 每条规则的缺陷用一份自己的副本；另抽 5 处，每处一份副本，里面只有这一处，有一处认不出就算没考过
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::what_is_only_noticed_alone_is_noticed_and_said, crates/sysemble-audit/src/exam/tests.rs::in_a_small_system_every_kind_is_alone_in_every_directory]
+  - id: D14
+    because: [E13]
+    what: 重算检查从两遍改成十遍
+    status: done
+    where: tools/generality/same-answers.sh
+    shown_by: [tools/tests/same-answers-test.sh]
+  - id: D15
+    because: [E14]
+    what: 没写完的日志先在副本上补完再看；补不了时规则不说“通过”
+    status: done
+    where: crates/sysemble-guest/src/disk/mount.rs
+    shown_by: [crates/sysemble-guest/tests/disk_read.rs::what_stands_only_in_a_journal_is_seen_and_without_it_nothing_passes]
+  - id: D16
+    because: [E15]
+    what: 要求表里，写了却等于没写的取值不算成立
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::a_setting_that_limits_nothing_does_not_hold]
+  - id: D17
+    because: [E16]
+    what: 只往这个系统确实在用的地方埋；说不准的写“没考过”
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::every_way_a_system_starts_things_is_tried, crates/sysemble-audit/src/exam/tests.rs::a_rule_without_an_answer_was_not_examined]
+  - id: D18
+    because: [E18]
+    what: 并成一条的发现写明一共几处，列出头几个名字
+    status: done
+    where: crates/sysemble-audit
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::findings_that_are_merged_say_how_many_and_name_some]
+  - id: D19
+    because: [E21]
+    what: 考核自己列一遍目录，不用规则走目录的那段代码；一条规则该在哪些地方找，在考核这边另写一份。两份名单里目录的个数不一样，凡是“每一个都如何”的规则都回答“没有答案”
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::a_directory_that_is_not_listed_leaves_no_answer, crates/sysemble-audit/src/exam/tests.rs::directories_that_are_lost_or_not_entered_are_missed_and_leave_no_answer, crates/sysemble-audit/src/exam/ground.rs::it_lists_what_is_there_and_who_gets_in]
+  - id: D20
+    because: [E23]
+    what: 抽签的数由盘上全部文件的名字、规则程序的 SHA-256、规则的名字和要求检查的人报的一个数算出；程序一改，位置就重抽
+    status: done
+    where: crates/sysemble-audit/src/exam/draw.rs
+    shown_by: [crates/sysemble-audit/src/exam/draw.rs::anybody_can_work_it_out_again, crates/sysemble-audit/src/exam/draw.rs::everything_it_is_made_of_makes_another_one]
+  - id: D21
+    because: [E24, E26]
+    what: 定理 5 换成三条；说错的“不适用”算漏报，也算放过；主张里加一条“答得出”
+    status: done
+    where: docs/design/0039-method.md
+  - id: D22
+    because: [E24, E39]
+    what: 读试验结果的程序照试验计划重写：说错的“不适用”放回分母，没有做的检查不算过，核对不够的写“说不准”；自己先用十四份编的结果考过
+    status: done
+    where: tools/generality/summary.py
+    shown_by: [tools/tests/generality-summary-test.sh]
+  - id: D23
+    because: [E27]
+    what: 说了“通过”而没有考过，不算通过；不考核的查看最多是“没有结论”。用户点名必须通过的 OpenSCAP 规则不归我们考，写明
+    status: done
+    where: crates/sysemble-api/src/methods/audit_judge.rs
+    shown_by: ["crates/sysemble-api/src/methods/audit_judge.rs::a_look_without_an_exam_proves_nothing_and_says_it_once", "crates/sysemble-api/src/methods/audit_judge.rs::must_pass_takes_a_pass_and_nothing_else"]
+  - id: D24
+    because: [E28]
+    what: 找出来的全部地方都存进证据（最多 4 MiB，装不下时写明还有几处），报告印前 50 处；考核比的是写出来的报告；规则的代码里不出现埋的东西的名字
+    status: done
+    where: crates/sysemble-audit/src/exam/answer.rs
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::a_finding_that_is_dropped_before_the_report_is_missed, crates/sysemble-audit/src/exam/tests.rs::the_rules_know_no_word_of_the_exam, crates/sysemble-cli/tests/audit_cli.rs::every_single_finding_goes_into_a_file]
+  - id: D25
+    because: [E29]
+    what: 开机时会挂上、盖上的，照挂载表、挂载单元、启动脚本照着做，挂上以后再问一遍；做不到、而那里有看过的文件时，没有一条规则说“通过”
+    status: done
+    where: crates/sysemble-guest/src/disk/find.rs
+    shown_by: ["crates/sysemble-guest/tests/disk_read.rs::what_the_system_puts_over_its_own_files_is_what_is_looked_at", "crates/sysemble-guest/tests/disk_read.rs::where_the_system_has_other_files_that_cannot_be_reached_nothing_passes", "crates/sysemble-guest/tests/disk_read.rs::a_partition_can_say_what_else_is_mounted"]
+  - id: D26
+    because: [E30]
+    what: 开机时照清单改权限、造文件、造账户、盖上扩展的，算进去；算不出来的回答“没有答案”
+    status: done
+    where: crates/sysemble-audit/src/facts
+    shown_by: [crates/sysemble-audit/src/rules/tests/at_start.rs::a_line_that_opens_a_file_at_every_start_is_found_by_the_rule_about_it, crates/sysemble-audit/src/rules/tests/at_start.rs::what_is_laid_over_the_system_at_the_start_is_not_known]
+  - id: D27
+    because: [E31]
+    what: 照启动菜单写的分区与子卷选根；读不出启动菜单、盘上又不止一个系统时写明
+    status: done
+    where: crates/sysemble-guest/src/disk/menu.rs
+    shown_by: ["crates/sysemble-guest/tests/disk_read.rs::the_root_is_the_one_the_boot_loader_starts", "crates/sysemble-guest/tests/disk_read.rs::a_kernel_on_a_partition_that_the_system_never_mounts_is_found"]
+  - id: D28
+    because: [E32]
+    what: 没有读进来的部分逐条写明：交换分区、被盖住的文件、文件里的文件系统；压缩的只读盘后面有第二个文件系统时，没有一条规则说“通过”
+    status: done
+    where: crates/sysemble-guest/src/disk/find.rs
+    shown_by: ["crates/sysemble-guest/tests/disk_read.rs::what_was_not_looked_at_is_said"]
+  - id: D29
+    because: [E33]
+    what: 开机时启动东西的每一种写法，或者读，或者写明没有读；规则的标题写“我们认得的几种启动写法里”；十种用虚拟机真的启动来核对
+    status: planned
+    where: crates/sysemble-audit/src/facts/startup
+  - id: D30
+    because: [E34]
+    what: 启动时告诉内核的那句话，算进内核那张表
+    status: done
+    where: crates/sysemble-audit/src/facts/kernel.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/runtime.rs::a_word_on_the_line_counts_before_the_build, crates/sysemble-audit/src/rules/tests/runtime.rs::what_the_loader_says_counts_where_no_file_does]
+  - id: D31
+    because: [E35]
+    what: 读不出来的不当作没有：没有一条规则说“通过”，写明是哪一处
+    status: done
+    where: crates/sysemble-audit/src/tree/mod.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/refuted.rs::what_the_disk_gives_an_error_for_is_not_absent, crates/sysemble-guest/tests/disk_read.rs::a_damaged_place_costs_the_answers_that_need_it]
+  - id: D32
+    because: [E36]
+    what: 软件包带来的私钥照样报，写明每个装了这个包的系统都有同一把
+    status: done
+    where: crates/sysemble-audit/src/facts/secrets.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/real.rs::a_key_that_a_package_brings_is_found]
+  - id: D33
+    because: [E37]
+    what: 盘上看得出来的挡法（目录进不去、分区带着 nosuid）先算进后果那句话
+    status: done
+    where: crates/sysemble-audit/src/rules/files.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/real.rs::a_program_nobody_gets_to_gives_nobody_anything]
+  - id: D34
+    because: [E38]
+    what: 51 项逐项重新对草案核对：怎样评定、管谁；SSH 的几行从不相干的项目上拿掉
+    status: done
+    where: crates/sysemble-audit/src/measures.rs
+    shown_by: [crates/sysemble-audit/src/measures.rs::how_many_take_what_is_what_the_paper_says]
+  - id: D35
+    because: [E40]
+    what: 自己读 rpm 的数据库；从模块的目录认出内核的版本与编译选项
+    status: done
+    where: crates/sysemble-audit/src/facts
+    shown_by: [crates/sysemble-audit/src/rules/tests/kernel.rs::a_kernel_among_its_modules_is_of_their_version, crates/sysemble-audit/src/rules/tests/kernel.rs::the_only_kernel_goes_with_the_only_modules_for_its_configuration]
+  - id: D36
+    because: [E21]
+    what: 考考官：测试里把规则故意弄坏，每一环各坏一次，考核要全抓得住
+    status: done
+    where: crates/sysemble-audit/src/exam/tests.rs
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::a_permission_that_is_misread_is_missed, crates/sysemble-audit/src/exam/tests.rs::a_filter_that_lost_a_place_is_missed, crates/sysemble-audit/src/exam/tests.rs::a_rule_that_takes_the_wrong_side_is_missed, crates/sysemble-audit/src/exam/tests.rs::a_server_whose_settings_the_rule_does_not_find_is_not_examined, crates/sysemble-audit/src/exam/tests.rs::settings_in_another_place_are_missed, crates/sysemble-audit/src/exam/tests.rs::a_finding_that_is_dropped_before_the_report_is_missed, crates/sysemble-audit/src/exam/tests.rs::directories_that_are_lost_or_not_entered_are_missed_and_leave_no_answer]
+  - id: D37
+    because: [E39]
+    what: 试验计划加上外人放的 61 处、启动对照、抽签定的三个系统、混进去的假问题
+    status: done
+    where: docs/plan/generality-test.md
+  - id: D39
+    because: [E26]
+    what: 第三稿改过的每一段，由没有写它的人再看一遍；替换文字不再没有人看过就搬进来
+    status: done
+    where: docs/design/0039-method.md
+    shown_by: [docs/method/reviews/2026-12-26-third.md]
+  - id: D40
+    because: [E24]
+    what: 每条“通过”写明看过多少个，每句“不适用”写明在哪里找过
+    status: done
+    where: crates/sysemble-audit/src/rules
+    shown_by: [crates/sysemble-audit/src/rules/tests/looked_at.rs::every_pass_says_how_many_it_looked_at]
+  - id: D41
+    because: [E43]
+    what: 敲过的命令记录不论在哪个目录都找
+    status: done
+    where: crates/sysemble-audit/src/facts/secrets.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/files.rs::what_somebody_typed_is_found_among_documents_too]
+  - id: D42
+    because: [E44]
+    what: 连到套接字文件的不算接到网络上；工具不因为自己的名字被报
+    status: done
+    where: crates/sysemble-audit/src/rules/startup.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/startup.rs::a_connector_on_a_file_is_no_remote_shell, crates/sysemble-audit/src/rules/tests/startup.rs::without_the_package_database_the_answers_are_the_same]
+  - id: D43
+    because: [E47]
+    what: 盘上没有写、各家的内核又不一样的默认值，那一行没有答案，写明该在哪里设；别的行逐一核对过上游的默认值
+    status: done
+    where: crates/sysemble-audit/src/rules/runtime.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/runtime.rs::a_value_that_kernels_differ_in_is_known_only_when_something_sets_it]
+  - id: D44
+    because: [E52, E53]
+    what: 考核埋完以后逐处再看一眼，是不是照想的那样；不是就不算埋了
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::the_soil_says_what_does_not_grow_there]
+  - id: D45
+    because: [E54]
+    what: 内核的版本从内核自己里面读（解开压缩），不问软件包数据库；系统扩展照名字盖写成例外
+    status: done
+    where: crates/sysemble-audit/src/facts/kernel.rs
+    shown_by: [crates/sysemble-audit/src/facts/kernel.rs::a_packed_kernel_says_its_version_inside]
+  - id: D46
+    because: [E55]
+    what: 内核的话里认不得的 `systemd.`、`mount.`、`rd.` 开头的词写明没有照做，用到那里的规则不说“通过”；内存盘盖住设置或程序时没有一条规则说“通过”；开机的命令里有改账户的，账户规则跟着算，或者没有答案；第一个程序换到别的分区去时，没有一条规则说“通过”
+    status: done
+    where: crates/sysemble-audit/src/facts/startup
+    shown_by: [crates/sysemble-guest/tests/disk_read.rs::a_kernel_on_a_partition_that_the_system_never_mounts_is_found, crates/sysemble-guest/tests/disk_read.rs::where_the_system_has_other_files_that_cannot_be_reached_nothing_passes, crates/sysemble-audit/src/rules/tests/another_root.rs::a_first_program_that_goes_on_in_another_root_leaves_no_answer, crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_a_command_of_the_start_makes_of_the_accounts_is_judged]
+  - id: D47
+    because: [E56, E61]
+    what: 启动对照重写：报告里的一句话只替它点了名、说的又是这一种不一样的开脱；比挂载时比到目录；读文件的程序按它读的文件认；比全部问题；开机后才造的一律交给两个核对的人看
+    status: done
+    where: tools/generality/compare.py
+    shown_by: [tools/tests/generality-compare-test.sh, tools/tests/generality-judging-test.sh]
+  - id: D48
+    because: [E50, E51, E52, E53]
+    what: 看得见不到九成的，逐条补上：rpm 的数据库、内核的版本、别的第一个程序、开机时写文件的清单
+    status: in_code
+    where: crates/sysemble-audit/src
+    shown_by: [crates/sysemble-audit/src/facts/rpmdb.rs::packages_and_their_files_are_read, crates/sysemble-audit/src/facts/kernel.rs::a_kernel_is_known_by_its_head_whatever_it_is_called, crates/sysemble-audit/src/rules/tests/ways.rs::every_way_of_the_table_is_read_or_said]
+  - id: D49
+    because: [E53, E58]
+    what: 考核认得规则认得的每一种第一个程序；没有考过、没有全认出的“通过”一律改成“没有答案”；标题是两句话的规则，有一半没考就写明
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::every_way_a_system_starts_things_is_tried, crates/sysemble-audit/src/exam/tests.rs::a_rule_without_an_answer_was_not_examined, crates/sysemble-audit/src/exam/tests.rs::a_half_of_a_rule_that_could_not_be_tried_is_said]
+  - id: D50
+    because: [E57]
+    what: “会怎样”那一句逐条重写，盘上看得出来的先看：`modules.alias` 里有没有自动载入那一行、`System.map` 是不是真的、别的设置有没有挡着
+    status: done
+    where: crates/sysemble-audit/src/rules
+    shown_by: [crates/sysemble-audit/src/rules/tests/ssh.rs::what_follows_when_root_may_log_in_goes_by_what_he_logs_in_with, crates/sysemble-audit/src/rules/tests/ssh.rs::a_line_without_an_effect_is_no_defect, crates/sysemble-audit/src/rules/tests/drivers.rs::a_driver_no_name_leads_to_is_not_loaded_when_a_program_asks, crates/sysemble-audit/src/rules/tests/runtime.rs::the_kernels_addresses_are_shown_by_old_kernels_and_to_whoever_may_measure_it]
+  - id: D51
+    because: [E58]
+    what: SSH 服务在哪个目录都找；说“不适用”之前找遍整块盘
+    status: done
+    where: crates/sysemble-audit/src/rules/ssh.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/startup.rs::an_ssh_server_that_lies_somewhere_else_is_one]
+  - id: D52
+    because: [E59]
+    what: “属实”加上“正是这条规则说的那回事”；主张加一条“管得到”（第四次挑错：它挡不住没有用处的程序，见 D59、D60）
+    status: done
+    where: docs/design/0039-method.md
+    shown_by: [docs/method/reviews/2026-12-26-third.md]
+  - id: D53
+    because: [E60]
+    what: 考核的“该在哪里找”由没有看过规则和考核代码的人照规则那句话重写，不一样的地方逐处说明；开机会启动的程序在哪里都看；规则不看的地方写进它那句话或附注
+    status: planned
+    where: crates/sysemble-audit/src/exam/scope.rs
+  - id: D54
+    because: [E61]
+    what: 五个留着的系统的名字写死，缺一个就是没做到；起来以后不一样、外人的错误放过 3 处、没考过的“通过”，都不印“做到”；外人的错误每处一份副本；放之前就没有答案的不算看见；假问题挨着真的放，样子一样
+    status: done
+    where: tools/generality/summary.py
+    shown_by: [tools/tests/generality-summary-test.sh, tools/tests/generality-outsider-test.sh, tools/tests/generality-judging-test.sh]
+  - id: D55
+    because: [E62]
+    what: 每跑一遍，程序先列出没通过的；先把这几样记进账本，再写做得好的。前五遍补记，说多了的几条更正
+    status: done
+    where: tools/generality/summary.py
+    shown_by: [tools/tests/generality-summary-test.sh]
+  - id: D56
+    because: [E64]
+    what: 装着 `/usr` 的分区从来不当成根。根上的 `/usr` 是空的、又没有别处说该挂什么时，把它挂到那里，写明；盘上没有别的根、`/etc` 要到第一次启动才造的系统，不给报告，写明为什么
+    status: done
+    where: crates/sysemble-guest/src/disk/find.rs
+    shown_by: [crates/sysemble-guest/tests/disk_read.rs::what_belongs_at_usr_is_never_taken_for_the_root]
+  - id: D57
+    because: [E65]
+    what: 可能会起的几个内核里，没有一个会用上自带的那句话时，不算不知道；开机脚本自己写出来的启动文件，内容就在脚本里的，照着读
+    status: done
+    where: crates/sysemble-audit/src/facts
+    shown_by: [crates/sysemble-audit/src/facts/kernel_line/tests.rs::a_line_is_built_into_the_kernel, crates/sysemble-audit/src/rules/tests/ways.rs::every_way_of_the_table_is_read_or_said]
+  - id: D58
+    because: [E66]
+    what: 各家内核自己取的值不一样的设置，没有文件设它就没有答案；OpenWrt 的第一个程序后来换成谁、控制台上跑什么，照它的脚本写出来
+    status: done
+    where: crates/sysemble-audit/src
+    shown_by: [crates/sysemble-audit/src/rules/tests/runtime.rs::a_value_that_kernels_differ_in_is_known_only_when_something_sets_it, crates/sysemble-audit/src/rules/tests/startup.rs::what_known_programs_start_by_their_settings]
+  - id: D59
+    because: [E68]
+    what: “管得到”改成“别人放的也认得”，写明它不说清单全不全；放过 11 处或更多才算推翻，3 到 10 处两头都不说
+    status: done
+    where: docs/design/0039-method.md
+  - id: D60
+    because: [E68]
+    what: 清单全不全，另外数一个数，不设及格线：没有看过我们清单的人列出世上真出过的错误，看其中几件有规则管
+    status: planned
+    where: docs/plan/generality-test.md
+  - id: D61
+    because: [E69]
+    what: 开机的命令里，`cd` 与 `WorkingDirectory=` 以后的相对路径、列出了词的循环、带参数的函数、写到文件里去的输出，照着算；还是读不懂的，用到那里的规则没有答案，写明是哪一句
+    status: planned
+    where: crates/sysemble-audit/src/facts
+  - id: D62
+    because: [E70]
+    what: 不认得第一个程序时，账户规则没有答案，写进“没有看的部分”
+    status: done
+    where: crates/sysemble-audit/src/facts/startup
+    shown_by: [crates/sysemble-audit/src/rules/tests/another_root.rs::an_unknown_first_program_leaves_no_answer_about_accounts]
+  - id: D63
+    because: [E71]
+    what: 开机脚本里不一定走到的一支，不再说“从此就是这样”；路径前面的变量在同一个脚本里赋过值的，照那个值算，不当成空的
+    status: done
+    where: crates/sysemble-audit/src/facts/start_accounts.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_is_not_done_to_the_accounts_is_no_finding, crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_hangs_on_a_branch_leaves_no_answer]
+  - id: D64
+    because: [E72]
+    what: 几遍的记录照原始结果重写，更正的地方写明原来写了什么；论证里会过时的数拿掉，指到账本
+    status: done
+    where: docs/experiments/2026-12-26-generality-mend.md
+  - id: D65
+    because: [E73]
+    what: “故意如此”过半的、单子不在的、一样也没有比过的，不算做到；认得的程序下面跑着别的程序，交给人看；只有抽到的那条规则报出来才算看见；默认子卷和别的分区照系统自己的挂载表挂上，也写得进去；结论写出五个系统的名字和前面没做到的
+    status: done
+    where: tools/generality
+    shown_by: [tools/tests/generality-summary-test.sh, tools/tests/generality-compare-test.sh, tools/tests/generality-outsider-test.sh]
+  - id: D66
+    because: [E74]
+    what: 考核没能开始，或者一起埋的那份副本没做成时，“通过”改成“没有答案”，写明为什么
+    status: done
+    where: crates/sysemble-audit/src/exam/mod.rs
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::after_an_exam_without_copies_nothing_passes, crates/sysemble-audit/src/exam/tests.rs::one_copy_that_cannot_be_made_is_enough_for_no_answer]
+  - id: D67
+    because: [E75]
+    what: 没有叫 `sshd`、`dropbear` 的程序时，只说这一句，并写明别的 SSH 服务认不出来；初始内存盘里做的事没有看，写进前提的“剩下的风险”
+    status: done
+    where: crates/sysemble-audit/src/rules/ssh.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/startup.rs::an_ssh_server_that_lies_somewhere_else_is_one]
+  - id: D68
+    because: [E75]
+    what: 开机脚本用 `kexec` 换到别的内核和根、`/etc/overlayroot.conf` 把根换成内存里的一层：照没有看过的办，没有一条规则说“通过”
+    status: done
+    where: crates/sysemble-audit/src/facts/startup
+    shown_by: [crates/sysemble-audit/src/rules/tests/another_root.rs::a_kernel_that_is_started_by_a_script_is_another_system, crates/sysemble-audit/src/rules/tests/another_root.rs::something_laid_over_the_root_by_its_settings_is_another_system]
+  - id: D69
+    because: [E76]
+    what: 开机脚本把东西挂在运行时才知道的地方，不再让“用不着的驱动”没有答案：挂在哪里，和盘上有没有这个驱动没有关系
+    status: done
+    where: crates/sysemble-audit/src/rules/drivers.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/drivers.rs::a_mount_nobody_can_place_takes_no_answer_from_the_drivers]
+  - id: D70
+    because: [E77]
+    what: 考核往开机脚本里写话时，把那个脚本也标成会启动，并且认链接那头的文件；改名检查比的是没有带考核的回答
+    status: done
+    where: crates/sysemble-audit/src/exam
+    shown_by: [crates/sysemble-audit/src/exam/tests.rs::every_way_a_system_starts_things_is_tried]
+  - id: D71
+    because: [E77]
+    what: 找内核时最多看的文件从 300 个放宽到 3000 个；路上的目录只问一次，多看的不花多少时间
+    status: done
+    where: crates/sysemble-audit/src/facts/kernel.rs
+    shown_by: [crates/sysemble-audit/src/facts/kernel.rs::a_kernel_is_known_by_its_head_whatever_it_is_called]
+  - id: D72
+    because: [E78]
+    what: 启动 SSH 服务的命令，只看设置、问版本、停掉它的，不算启动；设置文件的名字要运行起来才知道的，没有答案，不当作没有这个文件；几条命令各用一份设置的，写明只看了第一份
+    status: done
+    where: crates/sysemble-audit/src/facts/ssh.rs
+    shown_by: [crates/sysemble-audit/src/facts/ssh.rs::what_starts_the_server_says_which_file_and_what_comes_first]
+  - id: D73
+    because: [E79]
+    what: 拿不准启动哪一项时，每一项的根都看：都不在这块盘上就报，有的不在就没有答案，写明是哪个文件里的哪一项；启动菜单里 `-a`、`-o` 连起来的条件照着算；考核把写着同一个根的几项一起改
+    status: done
+    where: crates/sysemble-audit/src/rules/disks.rs
+    shown_by: [crates/sysemble-audit/src/rules/tests/disks.rs::of_entries_that_may_be_the_one_none_is_left_out_without_a_word, crates/sysemble-audit/src/rules/tests/disks.rs::a_root_that_is_gone_is_found_where_starts_are_counted, crates/sysemble-audit/src/facts/kernel_line/tests.rs::grub_counts_the_starts_that_went_wrong]
+  - id: D74
+    because: [E79]
+    what: 做另考的程序也知道盘上有哪些分区、各叫什么，UUID、卷标、启动程序说的根都埋得到
+    status: in_code
+    where: tools/generality/mounted.sh
+  - id: D75
+    because: [E79]
+    what: 根不能写的系统，在工位自己的盘上解开、改好、再压回去；没做成的，说出最先出错的那一句；表里把单独埋的也算进去
+    status: in_code
+    where: tools/generality
+    shown_by: [tools/tests/generality-run-test.sh, tools/tests/generality-summary-test.sh]
+  - id: D76
+    because: [E79]
+    what: 开机脚本照它们的外壳那样走一遍：循环、函数、分支、参数都照着算；每个脚本有自己的上限，一个大的不拖累别的；不属于启动的（叫服务重读设置、停下服务、软件包更新时的钩子），认得出的照样报，看不懂的只写一句，不夺走答案
+    status: planned
+    where: crates/sysemble-audit/src/facts/startup

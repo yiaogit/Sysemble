@@ -32,7 +32,8 @@ use crate::artifacts::{free_bytes, SPACE_MARGIN};
 use crate::jobs::HostJobContext;
 use crate::offline::{self, Ledger};
 use crate::oplog::now_timestamp;
-use crate::target::peer::checker::image as checker;
+use crate::target::peer::own_image::{self, Kind, OwnImage};
+use crate::target::peer::{checker, reader};
 
 pub const IMAGE_FORMAT: &str = "sysemble.dev/image-archive/v1";
 pub const STATE_FORMAT: &str = "sysemble.dev/replay-state/v1";
@@ -43,8 +44,18 @@ pub const DISK_IMAGE_FILE: &str = "sysemble-disk.json";
 const VM_MANIFEST: &str = sysemble_env::MANIFEST_FILE;
 const DISK: &str = "disk.img";
 const IMAGE_FILES: [&str; 4] = [VM_MANIFEST, "vmlinuz", "initrd.img", DISK];
-/// The image of the checker machine of verdicts (MP2b contract item 5).
-const CHECKER_FILES: [&str; 2] = [checker::MANIFEST_FILE, "checker.img"];
+/// The images of the machines of the runtime's own (MP2b contract item 5, AU
+/// contract item 7), with what is missing without them.
+const OWN_IMAGES: [(&Kind, &str); 2] = [
+    (
+        &checker::image::KIND,
+        "verdicts that go into a peer target need it",
+    ),
+    (
+        &reader::image::KIND,
+        "looking at a system's disk, `audit`, needs it",
+    ),
+];
 /// What an import in progress is called, after the prefix every image being
 /// installed has.
 const IMPORT_MARK: &str = "-import-";
@@ -520,33 +531,35 @@ impl Supervisor {
                     "an image that has a reference keeps its name and its architecture",
                 ));
             }
-            let checkers = params.image.strip_prefix(checker::IMAGE_NAME);
-            match disk_image(self.home(), &params.image) {
-                None if checkers.is_some_and(|rest| rest.starts_with(':')) => {
-                    let image = self.checker_image()?;
-                    let own = format!("{}:{}", checker::IMAGE_NAME, image.manifest.version);
+            let name = params.image.split(':').next().unwrap_or_default();
+            let own = own_kind(|kind| kind.name == name);
+            match (disk_image(self.home(), &params.image), own) {
+                (None, Some(kind)) => {
+                    let image = self.own_image_of(kind)?;
+                    let own = kind.reference();
                     if own != params.image {
                         return Err(ApiError::new(
                             ErrorCode::SysembleNotFound,
                             format!(
-                                "the checker's image here is `{own}`, not `{}`",
-                                params.image
+                                "the {}'s image here is `{own}`, not `{}`",
+                                kind.machine, params.image
                             ),
                         ));
                     }
-                    let files = CHECKER_FILES
+                    let files = kind
+                        .files()
                         .iter()
                         .map(|name| open(&image.dir, name))
                         .collect::<Result<_, _>>()?;
-                    ("checker", own, image.manifest.arch, files)
+                    (kind.machine, own, image.manifest.arch, files)
                 }
-                Some((dir, about)) => (
+                (Some((dir, about)), _) => (
                     "disk",
                     params.image.clone(),
                     about["arch"].as_str().unwrap_or("aarch64").to_string(),
                     vec![open(&dir, DISK)?],
                 ),
-                None => {
+                (None, None) => {
                     let image = self.resolve_image(Some(&params.image))?;
                     let files = IMAGE_FILES
                         .iter()
@@ -625,15 +638,14 @@ impl Supervisor {
             .iter()
             .map(|one| one.path.as_str())
             .collect();
-        let expected: &[&str] = match manifest.kind.as_str() {
-            "workspace" => &IMAGE_FILES,
-            "checker" => &CHECKER_FILES,
-            "disk" => &[DISK],
-            other => {
-                return Err(ApiError::invalid(format!(
-                    "an image of kind `{other}` is not known here"
-                )))
-            }
+        let expected: Vec<&str> = match manifest.kind.as_str() {
+            "workspace" => IMAGE_FILES.to_vec(),
+            "disk" => vec![DISK],
+            other => own_kind(|kind| kind.machine == other)
+                .map(|kind| kind.files().to_vec())
+                .ok_or_else(|| {
+                    ApiError::invalid(format!("an image of kind `{other}` is not known here"))
+                })?,
         };
         if names != expected {
             return Err(ApiError::new(
@@ -687,7 +699,10 @@ impl Supervisor {
         reader
             .unpack(
                 &manifest.members,
-                &|path| IMAGE_FILES.contains(&path) || CHECKER_FILES.contains(&path),
+                &|path| {
+                    IMAGE_FILES.contains(&path)
+                        || own_kind(|kind| kind.files().contains(&path)).is_some()
+                },
                 &filling.dir,
                 &|| !job.cancelled(),
             )
@@ -716,18 +731,19 @@ impl Supervisor {
                 .map_err(|error| ApiError::internal(error.to_string()))?;
             check_image(&own, &manifest.members)?;
         }
-        if manifest.kind == "checker" {
-            let image = checker::load(&filling.dir, self.config.arch).map_err(|why| {
+        if let Some(kind) = own_kind(|kind| kind.machine == manifest.kind) {
+            let machine = kind.machine;
+            own_image::load(kind, &filling.dir, self.config.arch).map_err(|why| {
                 ApiError::new(
                     ErrorCode::SysembleHostUnsupported,
-                    format!("the archive holds no checker's image this runtime can use: {why}"),
+                    format!("the archive holds no {machine}'s image this runtime can use: {why}"),
                 )
             })?;
-            if manifest.reference != format!("{}:{}", checker::IMAGE_NAME, image.manifest.version) {
+            if manifest.reference != kind.reference() {
                 return Err(ApiError::new(
                     ErrorCode::SysembleIntegrity,
                     format!(
-                        "the archive calls a checker's image `{}`",
+                        "the archive calls a {machine}'s image `{}`",
                         manifest.reference
                     ),
                 ));
@@ -1220,6 +1236,22 @@ impl Supervisor {
         .with_details(json!({"offline": true}))
     }
 
+    /// The image of one of the runtime's own machines, for one who only
+    /// looks.
+    fn own_image_of_here(&self, kind: &Kind) -> Result<OwnImage, ApiError> {
+        if kind.name == reader::image::IMAGE_NAME {
+            self.reader_image_here()
+        } else {
+            self.checker_image_here()
+        }
+    }
+
+    /// The same, for one who wants it.
+    fn own_image_of(&self, kind: &Kind) -> Result<OwnImage, ApiError> {
+        self.own_image_of_here(kind)
+            .map_err(|error| self.image_missing(error))
+    }
+
     /// For `doctor`: whether everything that is needed is here, and what
     /// would need the network.
     pub fn offline_readiness(&self) -> (bool, String) {
@@ -1256,20 +1288,18 @@ impl Supervisor {
                 "the default image {default} is missing (bring it with `sysemble image import`)"
             ));
         }
-        // Only some verdicts need the checker, so its absence is said and
-        // is not unreadiness.
-        match self.checker_image_here() {
-            Ok(image) => {
-                present.insert(
-                    format!("{}:{}", checker::IMAGE_NAME, image.manifest.version),
-                    (),
-                );
+        // Only some work needs these, so that one is absent is said and is
+        // not unreadiness.
+        for (kind, without) in OWN_IMAGES {
+            if self.own_image_of_here(kind).is_ok() {
+                present.insert(kind.reference(), ());
+            } else {
+                needs.push(format!(
+                    "the {}'s image {} is missing ({without}; bring it with `sysemble image import`)",
+                    kind.machine,
+                    kind.reference()
+                ));
             }
-            Err(_) => needs.push(format!(
-                "the checker's image {}:{} is missing (verdicts that go into a peer target need it; bring it with `sysemble image import`)",
-                checker::IMAGE_NAME,
-                checker::IMAGE_VERSION
-            )),
         }
         let connected: Vec<String> = self
             .records()
@@ -1306,6 +1336,14 @@ impl Supervisor {
         let ready = why.is_none() || (have_default && connected.is_empty());
         (ready, detail)
     }
+}
+
+/// The kind among the runtime's own images that `which` picks.
+fn own_kind(which: impl Fn(&Kind) -> bool) -> Option<&'static Kind> {
+    OWN_IMAGES
+        .iter()
+        .map(|(kind, _)| *kind)
+        .find(|kind| which(kind))
 }
 
 pub(super) fn disk_digest(image: &ResolvedImage) -> Option<&String> {

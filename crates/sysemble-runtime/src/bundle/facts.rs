@@ -51,6 +51,8 @@ pub(crate) struct Facts {
     pub claims: Vec<Value>,
     /// The software inventories, and what they have apart in a pair.
     pub inventories: super::inventory::Inventories,
+    /// What was found on the disks that were looked at from outside.
+    pub looks: super::audit::Looks,
 }
 
 impl Facts {
@@ -118,6 +120,7 @@ impl Facts {
             .or_else(|| claims.iter().find_map(|claim| pair_of_claim(claim, id)));
         let inventories =
             super::inventory::Inventories::gather(sources, &manifest, comparison.as_ref());
+        let looks = super::audit::Looks::gather(&dir, &manifest);
         Ok(Facts {
             manifest,
             files,
@@ -133,6 +136,7 @@ impl Facts {
             comparison,
             claims,
             inventories,
+            looks,
         })
     }
 
@@ -165,8 +169,10 @@ impl Facts {
             })
             .map(|file| file.path.clone())
             .collect();
-        // The inventory stands at the top of the evidence, not with the step.
+        // The inventory stands at the top of the evidence, not with the step;
+        // so does the report on a disk.
         found.extend(step.sbom.as_ref().and_then(|record| record.file.clone()));
+        found.extend(step.audit.as_ref().and_then(|record| record.file.clone()));
         let whose = step
             .target
             .as_ref()
@@ -274,6 +280,7 @@ impl Facts {
                             "finished_at": step.finished_at,
                             "exit_code": step.exit_code,
                             "sbom": step.sbom,
+                            "audit": step.audit,
                             "files": self.files_of_step(run.run, step),
                         })
                     })

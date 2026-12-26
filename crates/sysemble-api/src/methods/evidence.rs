@@ -71,7 +71,8 @@ pub fn evidence_seal_summary(verdict: Verdict, workspace: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputFile {
-    /// What the file was used as: `image`, `disk`, `key`, `copy_src`.
+    /// What the file was used as: `image`, `disk`, `key`, `copy_src`,
+    /// `system`.
     pub role: InputRole,
     /// The path as written in the definitions, relative to `/work`.
     pub path: String,
@@ -88,6 +89,8 @@ pub enum InputRole {
     Disk,
     Key,
     CopySrc,
+    /// A system's declaration, for an `audit` step.
+    System,
 }
 
 /// The emulator a target ran in.

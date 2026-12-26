@@ -211,7 +211,8 @@ pub struct Exported {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ImageImported {
     pub image: String,
-    /// `workspace` or `disk`.
+    /// `workspace`, `disk`, or the machine of the runtime's own it is for:
+    /// `checker` or `reader`.
     pub kind: String,
     pub dir: String,
     /// The same image was there before; nothing was changed.

@@ -4,17 +4,17 @@
 
 **Your agent says it works. Sysemble verifies.**
 
-A Linux workbench for coding agents, on your Mac. Sandboxes give an agent a box to run code in; Sysemble gives it a bench: build a Linux system, boot it as separate machines, cut the power mid-write, pull the network cable, rewind in seconds — then get a verdict from a sealed machine the agent can't enter, with proof that somebody else can check without installing it.
+A Linux workbench for coding agents, on your own computer. Sandboxes give an agent a box to run code in; Sysemble gives it a bench: build a Linux system, boot it as separate machines, cut the power mid-write, pull the network cable, rewind in seconds — then get a verdict from a sealed machine the agent can't enter, with proof that somebody else can check without installing it.
 
-For development, testing and verification that needs a whole machine — its own kernel, disks and network — not just a process. Linux guests only, Apple-silicon Macs only, for now.
+For development, testing and verification that needs a whole machine — its own kernel, disks and network — not just a process. Linux guests only, for now. It runs on Apple-silicon Macs, and on [x86_64 Linux computers with KVM](#on-a-linux-computer), which is newer and has been tried less.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Runs on: Apple-silicon Macs](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![Local: no account, no cloud](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Status: early project](https://img.shields.io/badge/status-early%20project-orange)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Runs on: Apple-silicon Macs and x86_64 Linux](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs%20%7C%20x86__64%20Linux-555) ![Local: no account, no cloud](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Status: early project](https://img.shields.io/badge/status-early%20project-orange)
 
 > **Early project.** This page lists only what is implemented and backed by evidence in this repository. Anything planned is marked as planned.
 
 ## Why
 
-A coding agent can write a Linux system, a service or a data migration on its own. What it lacks is a place to find out whether the result really works: a machine it can break and rewind, a way to boot what it built and break that on purpose, a judge it cannot talk round, and a record of what happened. Sysemble supplies those on your own Mac, and leaves the architecture to the agent.
+A coding agent can write a Linux system, a service or a data migration on its own. What it lacks is a place to find out whether the result really works: a machine it can break and rewind, a way to boot what it built and break that on purpose, a judge it cannot talk round, and a record of what happened. Sysemble supplies those on your own computer, and leaves the architecture to the agent.
 
 ## What an agent can do
 
@@ -78,6 +78,55 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 
 To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](examples/env-basic/README.md).
 
+## On a Linux computer
+
+Sysemble also runs on an x86_64 Linux computer with KVM. This is newer than the Mac side and has been tried on far less, so this section says what has been tried and what is missing. There is no version for arm64 Linux computers, and none that works without KVM.
+
+**What it needs.** `/dev/kvm` open to your user, QEMU, `virtiofsd` 1.13 or later, `passt`, OVMF firmware and OpenSSH; the package names the programs as its dependencies. The `.deb` is for Debian 13 or later and Ubuntu 26.04 or later; the `virtiofsd` of Ubuntu 24.04 is too old. A filesystem that can share blocks, such as btrfs, makes a checkpoint quick and small; on ext4 each one is a full copy of what the disk holds.
+
+**Installing.** There is no package to download yet. You build it on your own computer, with a Rust toolchain, Docker (or podman with its `docker` command), `zstd` and the development files of GTK 3, WebKitGTK 4.1, librsvg and OpenSSL:
+
+```bash
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+cargo fetch --locked
+bash tools/build-guest.sh --arch x86_64
+bash engine/vm/image/build-image.sh
+bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
+bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
+sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
+```
+
+For Debian and Ubuntu, write `deb` instead of `arch` and install with `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Then open Sysemble from the menu, or run `sysemble env up`, which starts the app in the background. The first start unpacks the workspace image (15 s here). `sysemble doctor` names whatever is missing. CI makes both packages on every push, without a workspace image in them; the image was built on the laptop below. The whole list has not been run in one go on a fresh computer.
+
+**What has been tried.**
+
+| System | What was done |
+| --- | --- |
+| CachyOS (based on Arch) on a laptop, btrfs, Hyprland desktop on Wayland | The whole default run of the real-machine suite: 280 checks passed, none failed, 22 skipped ([record](docs/acceptance/LX-real-machine.md)). The package installed and used on the desktop: window, terminal, a machine's own window, notifications, password dialog ([record](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)) |
+| Debian 13 and Arch, clean containers | The package installs, the app starts on a virtual screen, and removal leaves nothing behind; no workspace was started (CI, every push) |
+| Ubuntu 26.04, clean minimal system | The same, once ([record](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
+| Ubuntu 24.04 in a virtual machine, ext4 | Works once `virtiofsd` is replaced by 1.13; checkpoints took 1.4 s and missed the suite's limit of 0.5 s ([record](docs/experiments/2026-12-25-lx17-ubuntu.md)) |
+| Not tried | Any other distribution installed on a computer, any with SELinux such as Fedora, the GNOME and KDE desktops, two screens, an input method in a machine's window |
+
+**What the Mac has and Linux does not.**
+
+- **Credentials.** None can be registered, so none can be attached to a workspace. Once you are logged in, the usual place for secrets on a Linux desktop gives them to any program of yours without asking, an agent included.
+- **Suspend and resume.** A machine's memory cannot be saved; stop the machine and start it from its disk.
+- **Sound.** Machines have none.
+- **Reading text off a picture.** The text console of an emulated target is read exactly, as on a Mac. A graphical screen can be looked at and compared, but not read: on a peer target a check that waits for text on the screen is refused, and on an emulated target one that needs such text is inconclusive.
+- **arm64 machines beside the workspace.** Peer targets and install discs have to be x86_64, as those on a Mac have to be arm64. A workspace image made for one does not start on the other.
+- **An icon in the menu bar.** Closing the window leaves the app running; opening Sysemble again brings the window back, and *Quit* is in the window's own menu.
+- **Touch ID.** Decisions that need you go through polkit, which asks for your login password in your desktop's own dialog. That takes the installed package and a desktop that runs a polkit agent; without them those decisions are refused.
+
+**Measured on that laptop** (Core Ultra 5 135U, 15 GiB, btrfs; one run):
+
+| Start a workspace | Short command (median) | Checkpoint (median) | Restore | Stop |
+| --- | --- | --- | --- | --- |
+| 6.2 s | 30 ms | 0.31 s | 7.6 s | 0.9 s |
+
+How it is built is in [design 0037](docs/design/0037-linux-host.md).
+
 ## How it fits together
 
 <picture>
@@ -89,7 +138,7 @@ The agent's `sysemble` command and your desktop app reach the same runtime, so b
 
 ## In detail
 
-*Runs on Apple-silicon macOS, using Virtualization.framework.*
+*Runs on Apple-silicon macOS, using Virtualization.framework, and on x86_64 Linux, using QEMU with KVM. The text below was written on a Mac, and its figures were measured there; [On a Linux computer](#on-a-linux-computer) lists what Linux does not have.*
 
 ### Workspaces for agents
 
@@ -227,10 +276,10 @@ Evidence: [.github/workflows/ci.yml](.github/workflows/ci.yml) (`boot-smoke`, `d
 
 ## When something else fits better
 
-Sysemble is a whole virtual machine on one Mac. That is the wrong shape for some work:
+Sysemble is a whole virtual machine on one computer. That is the wrong shape for some work:
 
 - **The code only needs a process and a filesystem** — a test suite, a linter, a web app. A container or a cloud sandbox starts faster and needs less memory.
-- **Agents should run away from your Mac**, many at once, or for other people. Use a cloud sandbox: Sysemble runs only on your Mac, and the number of its workspaces is capped by a memory budget.
+- **Agents should run away from your computer**, many at once, or for other people. Use a cloud sandbox: Sysemble runs only on your own computer, and the number of its workspaces is capped by a memory budget.
 - **You need macOS, Windows or Android guests.** Sysemble's guests are Linux; a general virtual-machine manager fits better.
 
 Sysemble is for the work in between: what the agent makes is a system, or runs on one, and the question is whether it survives booting, crashing and a bad network — answered with evidence you can check.
@@ -242,17 +291,17 @@ Sysemble is for the work in between: what the agent makes is a system, or runs o
 - **Evidence shows changes; it does not prevent them.** Evidence and the record are chained by digest, so a change is detected, but someone with access to your user account can still delete or rewrite them. Stronger protection is planned.
 - **A checkpoint covers the workspace disk, not the mounted repository.**
 - **Targets are emulated, except peer targets.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the sealed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
-- **Peer target verdicts.** arm64 only, booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. A `check/v1` check can be self-tested (`check run`) and given a sealed verdict (`verify`, without `baseline`). Not yet: `check/v2`, matrices, bisection, baselines, `assert text`. A sealed verdict's `copy`, `assert exec`, `assert file_sha256` and `assert probe` (the checker machine's look from outside at a named TCP port, or at whether SSH takes passwords; not in a self-test) need the image of the checker machine (built by `engine/vm/checker/build-checker.sh`) and 512 MiB more ([real-machine record](docs/acceptance/MC-real-machine.md)). Known limits: a verdict has no way out to a network; evidence with `environment: virtualized` reproduces only on a peer virtual machine, and recognition can differ across host system versions. No checkpoints; no fault injection other than `check/v1`'s `power_cut`, and no text buffer: the screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image. On the real machine, a sealed verdict's fixed overhead, apart from the target's own boot and the check's steps, is about 0.2–0.5 s; taking the 3 GiB verdict image into the artifact store took about 6.0 s and scales with the image size ([MP2 contract, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
+- **Peer target verdicts.** Only the architecture of the host (arm64 on a Mac, x86_64 on Linux), booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. A `check/v1` check can be self-tested (`check run`) and given a sealed verdict (`verify`, without `baseline`). Not yet: `check/v2`, matrices, bisection, baselines, `assert text`. A sealed verdict's `copy`, `assert exec`, `assert file_sha256` and `assert probe` (the checker machine's look from outside at a named TCP port, or at whether SSH takes passwords; not in a self-test) need the image of the checker machine (built by `engine/vm/checker/build-checker.sh`) and 512 MiB more ([real-machine record](docs/acceptance/MC-real-machine.md)). Known limits: a verdict has no way out to a network; evidence with `environment: virtualized` reproduces only on a peer virtual machine, and recognition can differ across host system versions. No checkpoints; no fault injection other than `check/v1`'s `power_cut`, and no text buffer: the screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image. On the real machine, a sealed verdict's fixed overhead, apart from the target's own boot and the check's steps, is about 0.2–0.5 s; taking the 3 GiB verdict image into the artifact store took about 6.0 s and scales with the image size ([MP2 contract, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
 - **A comparison covers the workspace only.** The disks of targets are not in the workspace's checkpoints, so checks that judge a target have no before and after. `caused` means that this check went from failing to passing between the two states; it does not say who or what did it.
 - **The judged machine answers with its own programs.** The seal keeps the agent out while a verdict runs. It cannot tell whether a disk the agent prepared holds programs that lie.
-- **Tried on little so far.** The checks above ran on one Mac, with one Debian image; inventories were taken from Debian there, and from Fedora, Arch and Alpine only in containers; no bundle has been replayed on a second computer.
+- **Tried on little so far.** The checks above ran on one Mac and one Linux laptop, with one Debian image on each; inventories were taken from Debian there, and from Fedora, Arch and Alpine only in containers; no bundle has been replayed on a second computer.
 - **Installing from a disc was tried with one system.** It was Debian 13 for arm64: with its answers built in and nobody at the window, and step by step in the window with the text installer ([record](docs/acceptance/MV-in-the-app.md)). Other systems and graphical installers have not been tried. A very small system may take no notice of the power button; the app then says so and leaves the machine running.
 - **The window does not change the guest's resolution.** The picture is scaled. It shows at most about 29 pictures a second.
 - **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.
 - **The tool does not configure targets.** Named networks have no DHCP and no route out; the system under test sets its own addresses.
 - **Bisection follows the first parent only**, at most 64 verdicts and 10 000 candidates; the cells of a matrix run one after another.
-- **Verified in virtual machines only.** Built images boot in QEMU and workspaces run under Virtualization.framework. Nothing has been verified on physical hardware.
-- **No formal signing.** The app and its helper are ad-hoc signed and not notarized; on another Mac the quarantine flag has to be cleared by hand.
+- **Verified in virtual machines only.** Built images boot in QEMU and workspaces run under Virtualization.framework, or under KVM on Linux. Nothing has been verified on physical hardware.
+- **No formal signing.** The app and its helper are ad-hoc signed and not notarized; on another Mac the quarantine flag has to be cleared by hand. The Linux packages are not signed.
 - **The owner check is the app's word.** The runtime records that the app said it verified the owner of the Mac; it cannot check that itself, since both run in the same process.
 - **Masking sees only the exact value.** A token's value is replaced where it appears byte for byte (fields that carry base64 are decoded first). Values that are encoded, split or cut short, values shown on a screen, and what workspaces and targets write to their own disks are not masked. A credential's list of hosts guards against using it in the wrong place, not against an agent that means to misuse it.
 - **A killed runtime leaves its key agent.** After `kill -9`, the per-workspace SSH agent stays until you log out (its socket is in a private directory, and the next attachment replaces it); the forwarding processes end about 45 s after the workspace stops.
@@ -270,7 +319,7 @@ Sysemble is for the work in between: what the agent makes is a system, or runs o
 Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); the architectural choices are in [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
 - **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record; baselines protected by the same signature.
-- **More targets.** The reference build moved into the workspace, verdicts on multiple peer targets, checkpoints and faults, Android, virtual hardware profiles, and a Linux host.
+- **More targets.** The reference build moved into the workspace, verdicts on multiple peer targets, checkpoints and faults, Android, and virtual hardware profiles.
 - **A usable virtual machine.** A machine created from an install disc, more disks, taking a machine in and out as files. The order of work is in [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluation** on complex scenarios.
 
@@ -284,7 +333,7 @@ Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/
 | `checks/` | Security checks with their planted defects, and example checks |
 | `crates/` | Rust workspace: command-line tool, core model, runtime, guest tool, standalone evidence verifier |
 | `builders/` | Debian builder and installer assets |
-| `engine/` | Engine image, workspace image, guest scripts, macOS helper |
+| `engine/` | Engine image, workspace image, guest scripts, macOS and Linux helpers |
 | `apps/desktop/` | Desktop app |
 | `tools/` | Validation, boot and install checks, end-to-end suite and its fixtures |
 | `tests/` | Black-box acceptance suite |

@@ -1,0 +1,596 @@
+//! rpm's database: which packages it has, and what each says of its files.
+//!
+//! It is an SQLite file with one table that matters, `Packages`. Each row is
+//! the head of one package: two lengths, a list of what is in it, and the
+//! values. Two other forms are only seen. An empty database is no database:
+//! `rpm` makes one wherever it is started, also when it only looks at somebody
+//! else's system.
+
+use crate::text::shown;
+use crate::tree::{join, Found, Reading, Tree};
+
+/// Where rpm has kept it, newest first.
+const PLACES: &[&[u8]] = &[b"/usr/lib/sysimage/rpm", b"/usr/share/rpm", b"/var/lib/rpm"];
+
+/// The other forms: SUSE's of today, and the one that all had before.
+const OTHER_FORMS: &[&[u8]] = &[b"Packages.db", b"Packages"];
+
+/// No head of a package is longer, and no system has more paths.
+const HEAD_MAX: usize = 64 * 1024 * 1024;
+const PATHS_MAX: usize = 256 * 1024 * 1024;
+
+/// What a package says of itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Head {
+    pub name: String,
+    pub version: String,
+    pub files: Vec<File>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct File {
+    pub path: Vec<u8>,
+    /// Its permissions, and the names of its owner and of its group. `None`
+    /// when the package only says that such a file will be its own.
+    pub rights: Option<(u32, String, String)>,
+    /// Whether the package gives it capabilities.
+    pub is_capable: bool,
+}
+
+/// The packages of the first database there is, or why nobody can say.
+pub(crate) fn read(tree: &Tree) -> Found<Vec<Head>> {
+    for place in PLACES {
+        let there = |name: &[u8]| {
+            let (real, meta) = tree.stat(&join(place, name))?;
+            (meta.is_file() && meta.size > 0).then_some((real, meta.size))
+        };
+        let unread = |why: &str| Found::Unread(format!("the files of rpm's packages: {why}"));
+        if let Some((real, size)) = there(b"rpmdb.sqlite") {
+            // What is not written back yet stands in a file beside it.
+            if there(b"rpmdb.sqlite-wal").is_some() {
+                return unread("its database was not closed, and the last changes are beside it");
+            }
+            let Ok(file) = tree.open(&real) else {
+                return unread("its database cannot be opened");
+            };
+            match Database::of(&file, size).and_then(|mut database| database.heads()) {
+                Some(heads) if heads.is_empty() => {}
+                Some(heads) => return Found::There(heads),
+                None => return unread("its database is damaged"),
+            }
+        } else if let Some(name) = OTHER_FORMS.iter().find(|name| there(name).is_some()) {
+            return unread(&format!(
+                "its database (`{}`) has a form that is not read here",
+                shown(&join(place, name))
+            ));
+        }
+    }
+    Found::Absent
+}
+
+/// An SQLite file, as far as it takes to go through one table.
+struct Database<'a> {
+    file: &'a Reading<'a>,
+    /// The length of a page, and how much of it is used.
+    page: usize,
+    used: usize,
+    /// How many pages may still be read: each is there for one thing only.
+    left: u64,
+}
+
+impl Database<'_> {
+    fn of<'a>(file: &'a Reading<'a>, size: u64) -> Option<Database<'a>> {
+        let mut head = [0; 100];
+        file.read_exact_at(&mut head, 0).ok()?;
+        let page = match short(&head, 16)? {
+            1 => 65536,
+            page @ 512.. if page.is_power_of_two() => page,
+            _ => return None,
+        };
+        let used = page - usize::from(head[20]);
+        // The next check keeps every sum about cells above zero.
+        (head.starts_with(b"SQLite format 3\0") && used >= 480).then_some(Database {
+            file,
+            page,
+            used,
+            left: size / page as u64 + 1,
+        })
+    }
+
+    fn page(&mut self, number: usize) -> Option<Vec<u8>> {
+        self.left = self.left.checked_sub(1)?;
+        let at = number.checked_sub(1)?.checked_mul(self.page)?;
+        let mut bytes = vec![0; self.page];
+        self.file.read_exact_at(&mut bytes, at as u64).ok()?;
+        Some(bytes)
+    }
+
+    /// Every row of the table whose first page this is, without its number:
+    /// `each` gets what the row says.
+    fn rows(&mut self, first: usize, mut each: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
+        let mut ahead = vec![first];
+        while let Some(number) = ahead.pop() {
+            let bytes = self.page(number)?;
+            // The first page of the file begins with the file's own head.
+            let head = if number == 1 { 100 } else { 0 };
+            let cells = short(&bytes, head + 3)?;
+            match bytes.get(head)? {
+                0x05 => {
+                    let mut below = Vec::new();
+                    for cell in 0..cells {
+                        let at = short(&bytes, head + 12 + 2 * cell)?;
+                        below.push(long(&bytes, at)?);
+                    }
+                    below.push(long(&bytes, head + 8)?);
+                    ahead.extend(below.into_iter().rev());
+                }
+                0x0d => {
+                    for cell in 0..cells {
+                        let at = short(&bytes, head + 8 + 2 * cell)?;
+                        each(&self.row(&bytes, at)?)?;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    /// What a row says: the beginning stands in its page, and what does not fit
+    /// there in a chain of others.
+    fn row(&mut self, page: &[u8], at: usize) -> Option<Vec<u8>> {
+        let mut at = at;
+        let length = number(page, &mut at)?;
+        number(page, &mut at)?;
+        let most = self.used - 35;
+        if length > HEAD_MAX {
+            return None;
+        }
+        let here = if length <= most {
+            length
+        } else {
+            let least = (self.used - 12) * 32 / 255 - 23;
+            let fits = least + (length - least) % (self.used - 4);
+            if fits <= most {
+                fits
+            } else {
+                least
+            }
+        };
+        let mut row = page.get(at..at.checked_add(here)?)?.to_vec();
+        let mut next = match here < length {
+            true => long(page, at + here)?,
+            false => 0,
+        };
+        while row.len() < length {
+            let more = self.page(next)?;
+            next = long(&more, 0)?;
+            let take = (length - row.len()).min(self.used - 4);
+            row.extend_from_slice(more.get(4..4 + take)?);
+        }
+        Some(row)
+    }
+
+    /// The first page of a table, by the list of tables, which is one itself.
+    fn table(&mut self, name: &[u8]) -> Option<Option<usize>> {
+        let mut found = None;
+        self.rows(1, |row| {
+            let [kind, _, table, root, ..] = &values(row)?[..] else {
+                return None;
+            };
+            if *kind == b"table" && *table == name {
+                let root = root
+                    .iter()
+                    .fold(0, |sum, byte| sum << 8 | usize::from(*byte));
+                found = Some(root);
+            }
+            Some(())
+        })?;
+        Some(found)
+    }
+
+    fn heads(&mut self) -> Option<Vec<Head>> {
+        let (mut heads, mut room) = (Vec::new(), PATHS_MAX);
+        let Some(first) = self.table(b"Packages")? else {
+            return Some(heads);
+        };
+        self.rows(first, |row| {
+            // The number of the row, and what it says.
+            let head = head(values(row)?.last()?, &mut room)?;
+            // rpm keeps the keys it checks packages with as if they were some.
+            if head.name != "gpg-pubkey" {
+                heads.push(head);
+            }
+            Some(())
+        })?;
+        Some(heads)
+    }
+}
+
+/// The values of a row. In front of them stands how long each is.
+fn values(row: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut at = 0;
+    let mut next = number(row, &mut at)?;
+    let end = next;
+    let mut values = Vec::new();
+    while at < end {
+        let length = match number(row, &mut at)? {
+            0 | 8 | 9 => 0,
+            one @ 1..=4 => one,
+            5 => 6,
+            6 | 7 => 8,
+            10 | 11 => return None,
+            length => (length - 12) / 2,
+        };
+        let after = next.checked_add(length)?;
+        values.push(row.get(next..after)?);
+        next = after;
+    }
+    Some(values)
+}
+
+/// Seven bits a byte, the last one without the mark.
+fn number(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let mut value: usize = 0;
+    for _ in 0..9 {
+        let byte = *bytes.get(*at)?;
+        *at += 1;
+        value = value.checked_mul(128)? + usize::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn short(bytes: &[u8], at: usize) -> Option<usize> {
+    let two = bytes.get(at..at.checked_add(2)?)?;
+    Some(usize::from(u16::from_be_bytes(two.try_into().ok()?)))
+}
+
+fn long(bytes: &[u8], at: usize) -> Option<usize> {
+    let four = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_be_bytes(four.try_into().ok()?) as usize)
+}
+
+/// The head of a package: how many values it has and how many bytes these take,
+/// then for each its number, its kind, where it is and how many there are of it.
+struct Values<'a> {
+    list: &'a [u8],
+    bytes: &'a [u8],
+}
+
+impl<'a> Values<'a> {
+    fn of(&self, tag: usize, kind: usize) -> Option<(&'a [u8], usize)> {
+        let list = self.list.as_chunks::<16>().0;
+        let mut list = list.iter().map(|one| &one[..]);
+        let one = list.find(|one| long(one, 0) == Some(tag) && long(one, 4) == Some(kind))?;
+        Some((self.bytes.get(long(one, 8)?..)?, long(one, 12)?))
+    }
+
+    fn texts(&self, tag: usize, kind: usize) -> Vec<&'a [u8]> {
+        let Some((bytes, count)) = self.of(tag, kind) else {
+            return Vec::new();
+        };
+        let mut texts = bytes.split(|b| *b == 0);
+        // Behind the last one there is no zero, so it is none.
+        let most = bytes.iter().filter(|b| **b == 0).count();
+        texts.by_ref().take(count.min(most)).collect()
+    }
+
+    fn text(&self, tag: usize) -> String {
+        const TEXT: usize = 6;
+        let text = self.texts(tag, TEXT);
+        text.first()
+            .map_or(String::new(), |text| crate::text::shown(text))
+    }
+
+    /// Numbers of `width` bytes each.
+    fn numbers(&self, tag: usize, kind: usize, width: usize) -> Vec<usize> {
+        let (bytes, count) = self.of(tag, kind).unwrap_or_default();
+        let all = bytes.chunks_exact(width).take(count);
+        all.map(|one| one.iter().fold(0, |sum, b| sum << 8 | usize::from(*b)))
+            .collect()
+    }
+}
+
+/// `room` is how many bytes the paths may still take: a few letters can stand
+/// for very many paths.
+fn head(bytes: &[u8], room: &mut usize) -> Option<Head> {
+    const NAME: usize = 1000;
+    const VERSION: usize = 1001;
+    const RELEASE: usize = 1002;
+    const EPOCH: usize = 1003;
+    // Of each file: the permissions, marks, its owner and its group, the
+    // number of its directory, and its name there.
+    const MODES: usize = 1030;
+    const FLAGS: usize = 1037;
+    const USERS: usize = 1039;
+    const GROUPS: usize = 1040;
+    const DIRECTORY: usize = 1116;
+    const NAMES: usize = 1117;
+    const DIRECTORIES: usize = 1118;
+    // As text; not there when no file of the package has any.
+    const CAPABILITIES: usize = 5010;
+    const NOT_BROUGHT: usize = 64;
+    // The kinds of values.
+    const TWO: usize = 3;
+    const FOUR: usize = 4;
+    const TEXTS: usize = 8;
+    let behind = long(bytes, 0)?.checked_mul(16)?.checked_add(8)?;
+    let end = behind.checked_add(long(bytes, 4)?)?;
+    let values = Values {
+        list: bytes.get(8..behind)?,
+        bytes: bytes.get(behind..end)?,
+    };
+    let directories = values.texts(DIRECTORIES, TEXTS);
+    let directory = values.numbers(DIRECTORY, FOUR, 4);
+    let (users, groups) = (values.texts(USERS, TEXTS), values.texts(GROUPS, TEXTS));
+    let capabilities = values.texts(CAPABILITIES, TEXTS);
+    let modes = values.numbers(MODES, TWO, 2);
+    let flags = values.numbers(FLAGS, FOUR, 4);
+    let mut files = Vec::new();
+    for (index, name) in values.texts(NAMES, TEXTS).into_iter().enumerate() {
+        let path = [*directories.get(*directory.get(index)?)?, name].concat();
+        *room = room.checked_sub(path.len())?;
+        let brought = flags
+            .get(index)
+            .is_none_or(|flags| flags & NOT_BROUGHT == 0);
+        let rights = brought.then(|| {
+            let owner = |of: &[&[u8]]| of.get(index).map(|name| crate::text::shown(name));
+            Some((modes.get(index)? & 0o7777, owner(&users)?, owner(&groups)?))
+        });
+        files.push(File {
+            path,
+            rights: rights
+                .flatten()
+                .map(|(mode, user, group)| (mode as u32, user, group)),
+            is_capable: capabilities.get(index).is_some_and(|its| !its.is_empty()),
+        });
+    }
+    let version = format!("{}-{}", values.text(VERSION), values.text(RELEASE));
+    Some(Head {
+        name: values.text(NAME),
+        version: match values.numbers(EPOCH, FOUR, 4).first() {
+            Some(epoch) => format!("{epoch}:{version}"),
+            None => version,
+        },
+        files,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::little::Little;
+
+    /// A file, its permissions, its owner and its group. One that begins with
+    /// `~` is not brought; one that is called `ping` gets a capability.
+    type Brought<'a> = (&'a str, u16, &'a str, &'a str);
+
+    /// The head of a package with these files.
+    pub fn package(name: &str, files: &[Brought]) -> Vec<u8> {
+        let (mut list, mut bytes) = (Vec::new(), Vec::new());
+        let mut add = |tag: u32, kind: u32, count: usize, value: &[u8]| {
+            for number in [tag, kind, bytes.len() as u32, count as u32] {
+                list.extend(number.to_be_bytes());
+            }
+            bytes.extend_from_slice(value);
+        };
+        let text = |text: &str| [text.as_bytes(), b"\0"].concat();
+        for (tag, value) in [(1000, name), (1001, "1.2"), (1002, "3")] {
+            add(tag, 6, 1, &text(value));
+        }
+        let count = files.len();
+        let of = |value: &dyn Fn(&Brought) -> Vec<u8>| -> Vec<u8> {
+            files.iter().flat_map(value).collect()
+        };
+        let split = |path: &str| {
+            let path = path.trim_start_matches('~');
+            let at = path.rfind('/').unwrap() + 1;
+            (path[..at].to_string(), path[at..].to_string())
+        };
+        add(
+            1030,
+            3,
+            count,
+            &of(&|file| (file.1 | 0o100_000).to_be_bytes().to_vec()),
+        );
+        let flags = |file: &Brought| u32::from(file.0.starts_with('~')) * 64;
+        add(
+            1037,
+            4,
+            count,
+            &of(&|file| flags(file).to_be_bytes().to_vec()),
+        );
+        add(1039, 8, count, &of(&|file| text(file.2)));
+        add(1040, 8, count, &of(&|file| text(file.3)));
+        if files.iter().any(|file| file.0.ends_with("/ping")) {
+            let its = |file: &Brought| match file.0.ends_with("/ping") {
+                true => text("cap_net_raw=p"),
+                false => text(""),
+            };
+            add(5010, 8, count, &of(&its));
+        }
+        let number = |file: &Brought| files.iter().position(|one| one == file).unwrap() as u32;
+        add(
+            1116,
+            4,
+            count,
+            &of(&|file| number(file).to_be_bytes().to_vec()),
+        );
+        add(1117, 8, count, &of(&|file| text(&split(file.0).1)));
+        add(1118, 8, count, &of(&|file| text(&split(file.0).0)));
+        let count = (list.len() / 16) as u32;
+        [
+            &count.to_be_bytes()[..],
+            &(bytes.len() as u32).to_be_bytes(),
+            &list,
+            &bytes,
+        ]
+        .concat()
+    }
+
+    /// A database with these rows in the table: small pages, a page of its own
+    /// for every row, and one above them.
+    pub fn database(rows: &[Vec<u8>]) -> Vec<u8> {
+        const PAGE: usize = 512;
+        fn varint(mut value: usize) -> Vec<u8> {
+            let mut bytes = vec![(value & 0x7f) as u8];
+            while value > 0x7f {
+                value >>= 7;
+                bytes.push((value & 0x7f) as u8 | 0x80);
+            }
+            bytes.reverse();
+            bytes
+        }
+        // The page number `own`, with one row in it, and the pages behind it.
+        fn leaf(row: &[u8], number: usize, own: usize, start: usize) -> Vec<u8> {
+            let (most, least) = (PAGE - 35, (PAGE - 12) * 32 / 255 - 23);
+            let fits = least + (row.len().max(least) - least) % (PAGE - 4);
+            let here = match row.len() {
+                all if all <= most => all,
+                _ if fits <= most => fits,
+                _ => least,
+            };
+            let mut cell = [varint(row.len()), varint(number)].concat();
+            cell.extend_from_slice(&row[..here]);
+            let rest: Vec<&[u8]> = row[here..].chunks(PAGE - 4).collect();
+            if !rest.is_empty() {
+                cell.extend((own as u32 + 1).to_be_bytes());
+            }
+            let mut page = vec![0; PAGE];
+            let at = PAGE - cell.len();
+            page[at..].copy_from_slice(&cell);
+            page[start] = 0x0d;
+            page[start + 4] = 1;
+            page[start + 8..start + 10].copy_from_slice(&(at as u16).to_be_bytes());
+            for (index, part) in rest.iter().enumerate() {
+                let more = index + 1 < rest.len();
+                let next = if more { own + index + 2 } else { 0 };
+                page.extend((next as u32).to_be_bytes());
+                page.extend_from_slice(part);
+                page.resize((index + 2) * PAGE, 0);
+            }
+            page
+        }
+        let list = |values: &[&[u8]], kinds: &[usize]| {
+            let kinds: Vec<u8> = kinds.iter().flat_map(|kind| varint(*kind)).collect();
+            let head = varint(kinds.len() + if kinds.len() < 127 { 1 } else { 2 });
+            [head, kinds, values.concat()].concat()
+        };
+        // The list of tables, and the page above the rows.
+        let name = b"Packages";
+        let text = |text: &[u8]| 13 + 2 * text.len();
+        let kinds = [text(b"table"), text(name), text(name), 1, text(b"")];
+        let table = list(&[b"table", name, name, &[2]], &kinds);
+        let mut bytes = leaf(&table, 1, 1, 100);
+        bytes[..16].copy_from_slice(b"SQLite format 3\0");
+        bytes[16..18].copy_from_slice(&(PAGE as u16).to_be_bytes());
+        bytes.resize(2 * PAGE, 0);
+        let mut below = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let own = bytes.len() / PAGE + 1;
+            below.push(own as u32);
+            let row = list(&[row], &[0, 12 + 2 * row.len()]);
+            bytes.extend(leaf(&row, index + 1, own, 0));
+        }
+        let above = &mut bytes[PAGE..2 * PAGE];
+        let Some(last) = below.pop() else {
+            above[0] = 0x0d;
+            return bytes;
+        };
+        above[0] = 0x05;
+        above[3..5].copy_from_slice(&(below.len() as u16).to_be_bytes());
+        above[8..12].copy_from_slice(&last.to_be_bytes());
+        for (index, page) in below.iter().enumerate() {
+            let at = PAGE - 5 * (index + 1);
+            above[12 + 2 * index..14 + 2 * index].copy_from_slice(&(at as u16).to_be_bytes());
+            above[at..at + 4].copy_from_slice(&page.to_be_bytes());
+            above[at + 4] = index as u8 + 1;
+        }
+        bytes
+    }
+
+    const DATABASE: &str = "/usr/lib/sysimage/rpm/rpmdb.sqlite";
+
+    fn read_of(bytes: &[u8]) -> Found<Vec<Head>> {
+        let little = Little::new();
+        little.file(DATABASE, 0o644, bytes);
+        read(&little.tree)
+    }
+
+    #[test]
+    fn packages_and_their_files_are_read() {
+        let many: Vec<String> = (0..200).map(|n| format!("/usr/share/many/{n}")).collect();
+        let many: Vec<_> = many
+            .iter()
+            .map(|path| (&path[..], 0o644, "root", "root"))
+            .collect();
+        let rows = [
+            package("sudo", &[("/usr/bin/sudo", 0o4755, "root", "wheel")]),
+            package("gpg-pubkey", &[]),
+            package("many", &many),
+            package("log", &[("~/var/log/x", 0o600, "root", "root")]),
+        ];
+        let Found::There(heads) = read_of(&database(&rows)) else {
+            panic!("it was not read");
+        };
+        let names: Vec<&str> = heads.iter().map(|head| &head.name[..]).collect();
+        assert_eq!(names, ["sudo", "many", "log"]);
+        assert_eq!(heads[0].version, "1.2-3");
+        let rights = Some((0o4755, "root".to_string(), "wheel".to_string()));
+        let sudo = File {
+            path: b"/usr/bin/sudo".to_vec(),
+            rights,
+            is_capable: false,
+        };
+        assert_eq!(heads[0].files, [sudo]);
+        assert_eq!(heads[1].files.len(), 200);
+        assert_eq!(heads[1].files[199].path, b"/usr/share/many/199");
+        assert_eq!(heads[2].files[0].rights, None);
+    }
+
+    #[test]
+    fn an_empty_database_is_none() {
+        assert_eq!(read_of(&database(&[])), Found::Absent);
+        let little = Little::new();
+        assert_eq!(read(&little.tree), Found::Absent);
+        little.file(DATABASE, 0o644, database(&[])).file(
+            &format!("{DATABASE}-wal"),
+            0o644,
+            "not written back",
+        );
+        assert!(matches!(read(&little.tree), Found::Unread(why) if why.contains("beside")));
+    }
+
+    /// Somebody's claims, all of them: whatever they are, there is an end, and
+    /// what cannot be read is not taken for an empty one.
+    #[test]
+    fn a_damaged_database_is_unread() {
+        let rows = [
+            package("a", &[("/a", 0o644, "root", "root")]),
+            package("b", &[]),
+        ];
+        let whole = database(&rows);
+        for end in (100..whole.len()).step_by(7) {
+            assert!(matches!(read_of(&whole[..end]), Found::Unread(_)), "{end}");
+        }
+        for at in 0..whole.len() {
+            for byte in [0, 1, 0x05, 0x0d, 0x7f, 0xff] {
+                let mut other = whole.clone();
+                other[at] = byte;
+                let _ = read_of(&other);
+            }
+        }
+        // A page that is its own next one.
+        let mut round = whole.clone();
+        round[512 + 8..512 + 12].copy_from_slice(&2u32.to_be_bytes());
+        assert!(matches!(read_of(&round), Found::Unread(_)));
+        let little = Little::new();
+        little.file("/var/lib/rpm/Packages", 0o644, "something older");
+        assert!(
+            matches!(read(&little.tree), Found::Unread(why) if why.contains("a form that is not read here"))
+        );
+    }
+}

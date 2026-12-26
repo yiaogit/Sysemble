@@ -173,6 +173,7 @@ fn step(index: u32, verdict: Verdict, reason: Option<Reason>) -> StepRecord {
         fault: None,
         probe: None,
         sbom: None,
+        audit: None,
     }
 }
 

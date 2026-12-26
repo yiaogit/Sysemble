@@ -636,3 +636,37 @@ fn a_software_inventory_is_the_file_its_step_recorded() {
     bundle.list();
     assert_eq!(bundle.problems(), ["verdict.absent"]);
 }
+
+/// The report on a system's disk (AU contract item 16) is held to the same:
+/// the file is the one the step recorded, and what the record says of it is
+/// what the evidence says.
+#[test]
+fn a_report_on_a_disk_is_the_file_its_step_recorded() {
+    const REPORT: &str = "{\"version\": 1, \"rules\": []}\n";
+    let bundle = Bundle::new();
+    let record = json!({"file": "audit.json", "sha256": sha256_hex(REPORT.as_bytes()),
+        "counts": {"pass": 20, "fail": 1}, "declared": null, "root": 2});
+    let on_both = |record: &Value| {
+        for name in ["evidence/manifest.json", "verdict.json"] {
+            bundle.edit(name, |v| v["runs"][0]["steps"][0]["audit"] = record.clone());
+        }
+        bundle.chain();
+        bundle.list();
+    };
+    bundle.write("evidence/audit.json", REPORT);
+    on_both(&record);
+    assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
+
+    bundle.write("evidence/audit.json", "{}\n");
+    bundle.chain();
+    bundle.list();
+    assert_eq!(bundle.problems(), ["verdict.differs"]);
+
+    // The file is right, and the verdict tells of fewer rules that failed.
+    bundle.write("evidence/audit.json", REPORT);
+    bundle.chain();
+    bundle.edit("verdict.json", |v| {
+        v["runs"][0]["steps"][0]["audit"]["counts"]["fail"] = json!(0)
+    });
+    assert_eq!(bundle.problems(), ["verdict.differs"]);
+}

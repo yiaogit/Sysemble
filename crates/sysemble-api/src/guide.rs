@@ -202,7 +202,10 @@ pub fn cli_usage(spec: &MethodSpec, lang: Lang) -> String {
 pub fn cli_arg_token(arg: &CliArg, lang: Lang) -> String {
     let value = tr(lang, arg.value_name.unwrap_or("VALUE"));
     match arg.option {
-        Some(option) if arg.kind == CliValueKind::Bool => option.to_string(),
+        Some(option) if matches!(arg.kind, CliValueKind::Bool | CliValueKind::Off) => {
+            option.to_string()
+        }
+        Some(option) if arg.kind == CliValueKind::Extra => format!("{option}[={value}]"),
         Some(option) => format!("{option} <{value}>"),
         None => format!("<{value}>"),
     }

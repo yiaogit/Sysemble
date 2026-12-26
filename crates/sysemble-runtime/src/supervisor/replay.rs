@@ -26,9 +26,10 @@ use sysemble_api::{
 };
 use sysemble_env::ResolvedImage;
 
+use super::audits::wants_openscap;
 use super::checks::parse_check;
 use super::leases::HostNetwork;
-use super::peers::kept_for_verdict;
+use super::peers::{kept_for_reader, kept_for_verdict};
 use super::portable::{disk_digest, host_path, KeptState};
 use super::probe::DEFECT_STEP;
 use super::states::{entry_refusal, JudgedDisk, Judging, StatePlan};
@@ -42,6 +43,7 @@ use crate::jobs::{HostJobContext, Judged};
 use crate::oplog::{now_timestamp, OplogEntry};
 use crate::replay::{environment_differences, first_difference, verify_bundle, Bundle};
 use crate::target::peer::checker;
+use crate::target::peer::own_image::OwnImage;
 use crate::target::service::parse_definition;
 
 const KIND: &str = "verify.replay";
@@ -138,6 +140,14 @@ impl Supervisor {
             .values()
             .map(|(_, target)| target.memory_mb())
             .sum();
+        // Before the others', as in `start_verdict`: the declarations and the
+        // disks are the bundle's, and were checked with its other inputs.
+        let reader = replay
+            .definition
+            .audits()
+            .next()
+            .map(|_| self.reader_room(true))
+            .transpose()?;
         let mut room = None;
         if replay.own_disk.is_some() {
             room = Some(self.peer_verdict_room(memory_mb, false)?);
@@ -189,6 +199,7 @@ impl Supervisor {
             .jobs
             .spawn_host_judged(KIND, None, session, move |job| {
                 let _held = (held, slot, state_held);
+                let _reader = reader.inspect(|room| kept_for_reader(room, &job.job));
                 let _room = room.map(|room| room.of_job(&job.job, &supervisor));
                 let _verifier = verifier.inspect(|room| kept_for_verdict(room, &job.job));
                 supervisor.replay(replay, &job)
@@ -363,30 +374,20 @@ impl Supervisor {
         let peer = targets.values().any(|(_, target)| target.is_peer());
         if peer && checker::needed_by(&definition) {
             let record = bundle.json("evidence/checker/checker.json")?;
-            let expected = record["image"]["sha256"].as_str().unwrap_or("unknown");
-            let name = format!(
-                "{}:{}",
-                record["image"]["name"]
-                    .as_str()
-                    .unwrap_or("sysemble-checker"),
-                record["image"]["version"].as_str().unwrap_or("unknown")
-            );
-            let here = self.checker_image()?.manifest;
-            if here.disk.sha256 != expected {
-                return Err(ApiError::new(
-                    ErrorCode::SysembleHostUnsupported,
-                    format!(
-                        "the verdict's checker machine ran the image {name} (disk sha256 {expected}), and the one here is {}:{} (disk sha256 {})",
-                        here.name, here.version, here.disk.sha256
-                    ),
-                )
-                .with_next(format!(
-                    "import the image {name} with `sysemble image import <file>`"
-                )));
-            }
+            same_own_image("checker", &record, &self.checker_image()?)?;
         }
 
         let repeat = bundle.verdict["runs"].as_array().map_or(0, Vec::len);
+        // And the same reader's, for every look that was made: another one
+        // may have other rules.
+        for (index, _) in definition.audits() {
+            let here = self.reader_image(wants_openscap(&definition))?;
+            let above = if repeat > 1 { "run-1/" } else { "" };
+            let record = format!("evidence/steps/{above}{}/audit/reader.json", index + 1);
+            if let Ok(record) = bundle.json(&record) {
+                same_own_image("reader", &record, &here)?;
+            }
+        }
         if repeat == 0 || repeat > REPEAT_MAX {
             return Err(unfit(format!(
                 "the verdict in the bundle has {repeat} executions, and a verdict has 1 to {REPEAT_MAX}"
@@ -837,6 +838,32 @@ fn with_a_defect(evidence: &Value) -> bool {
         .flatten()
         .filter_map(|step| step["params"]["exec"].as_str())
         .any(|command| command.starts_with(DEFECT_STEP))
+}
+
+/// Whether the image of one of the runtime's own machines is here as the
+/// verdict had it, by what `record` says of the machine.
+fn same_own_image(machine: &str, record: &Value, here: &OwnImage) -> Result<(), ApiError> {
+    let image = &record["image"];
+    let expected = image["sha256"].as_str().unwrap_or("unknown");
+    let here = &here.manifest;
+    if here.disk.sha256 == expected {
+        return Ok(());
+    }
+    let name = format!(
+        "{}:{}",
+        image["name"].as_str().unwrap_or(&here.name),
+        image["version"].as_str().unwrap_or("unknown")
+    );
+    Err(ApiError::new(
+        ErrorCode::SysembleHostUnsupported,
+        format!(
+            "the verdict's {machine} machine ran the image {name} (disk sha256 {expected}), and the one here is {}:{} (disk sha256 {})",
+            here.name, here.version, here.disk.sha256
+        ),
+    )
+    .with_next(format!(
+        "import the image {name} with `sysemble image import <file>`"
+    )))
 }
 
 fn has_redacted(text: &[u8]) -> bool {

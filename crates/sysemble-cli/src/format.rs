@@ -5,6 +5,7 @@
 //! registry. Unexpected result shapes fall back to pretty JSON instead of
 //! hiding data.
 
+pub(crate) mod audit;
 mod sbom;
 
 use crate::error::CliError;
@@ -79,7 +80,10 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.checkpoint" => vec![text(data, "checkpoint")],
         "target.restore" => target_restore(data),
         "target.diff" => kv(&[("job", text(data, "job"))]),
-        "check.run" | "verify.run" | "bisect.run" => kv(&[("job", text(data, "job"))]),
+        "check.run" | "verify.run" | "bisect.run" | "audit.run" => {
+            kv(&[("job", text(data, "job"))])
+        }
+        "audit.rules" => audit::rules(data),
         "evidence.list" => evidence_list(data),
         "evidence.get" => evidence_show(data),
         "evidence.verify" => evidence_verify(data),
@@ -1215,6 +1219,16 @@ fn check_step_summary(kind: &str, params: &Value) -> String {
             }
             summary
         }
+        "audit" => {
+            let mut summary = "audit".to_string();
+            if let Some(system) = params.get("system").and_then(Value::as_str) {
+                summary.push_str(&format!(" system={}", check_clean(system)));
+            }
+            if let Some(severity) = params.get("fail_on").and_then(Value::as_str) {
+                summary.push_str(&format!(" fail_on={}", check_clean(severity)));
+            }
+            summary
+        }
         "assert" => {
             if let Some(serial) = params.get("serial").and_then(Value::as_str) {
                 format!("assert serial {}", check_quote(serial))
@@ -1230,12 +1244,19 @@ fn check_step_summary(kind: &str, params: &Value) -> String {
                     check_clean(file.get("path").and_then(Value::as_str).unwrap_or(""))
                 )
             } else if let Some(probe) = params.get("probe") {
-                match probe.get("tcp").and_then(Value::as_u64) {
-                    Some(port) => format!(
+                if let Some(port) = probe.get("tcp").and_then(Value::as_u64) {
+                    format!(
                         "assert probe tcp {port} {}",
                         check_clean(probe.get("expect").and_then(Value::as_str).unwrap_or(""))
-                    ),
-                    None => "assert probe ssh_password refused".to_string(),
+                    )
+                } else if let Some(only) = probe.get("tcp_only").and_then(Value::as_array) {
+                    let ports: Vec<String> = only.iter().map(Value::to_string).collect();
+                    match ports.is_empty() {
+                        true => "assert probe tcp_only none".to_string(),
+                        false => format!("assert probe tcp_only {}", ports.join(",")),
+                    }
+                } else {
+                    "assert probe ssh_password refused".to_string()
                 }
             } else {
                 "assert".to_string()
@@ -1338,12 +1359,16 @@ pub(crate) fn check_result_lines(result: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .unwrap_or(&empty);
     let expand_all = runs.len() <= 5;
-    for run in runs {
+    for (index, run) in runs.iter().enumerate() {
         let verdict = run.get("verdict").and_then(Value::as_str).unwrap_or("");
         lines.push(check_run_title(run));
         if expand_all || verdict != "pass" {
             for step in run.get("steps").and_then(Value::as_array).unwrap_or(&empty) {
                 lines.push(check_step_line(step));
+                // Every run has the same disk before it.
+                if index == 0 {
+                    lines.extend(audit::step_lines(step));
+                }
             }
         }
     }
@@ -1979,12 +2004,18 @@ fn job_wait(data: &Value) -> Vec<String> {
 /// One side of a comparison: its evidence, what it came to, on which state.
 fn verdict_side(side: Option<&Value>) -> String {
     match side.filter(|side| side.is_object()) {
-        Some(side) => format!(
-            "{} {} {}",
-            text(side, "checkpoint"),
-            text(side, "result"),
-            text(side, "evidence")
-        ),
+        Some(side) => {
+            let judged = match side.get("judged_at").and_then(Value::as_str) {
+                Some(at) => format!(" (judged {at})"),
+                None => String::new(),
+            };
+            format!(
+                "{} {} {}{judged}",
+                text(side, "checkpoint"),
+                text(side, "result"),
+                text(side, "evidence")
+            )
+        }
         None => "-".to_string(),
     }
 }
@@ -3372,6 +3403,16 @@ mod tests {
                 "assert",
                 json!({"probe": {"ssh_password": "refused"}}),
                 "assert probe ssh_password refused",
+            ),
+            (
+                "assert",
+                json!({"probe": {"tcp_only": [22, 8080]}}),
+                "assert probe tcp_only 22,8080",
+            ),
+            (
+                "assert",
+                json!({"probe": {"tcp_only": []}}),
+                "assert probe tcp_only none",
             ),
         ] {
             assert_eq!(check_step_summary(kind, &params), expected);

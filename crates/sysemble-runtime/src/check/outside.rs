@@ -4,8 +4,8 @@
 //! came to.
 
 use sysemble_api::{
-    AssertStep, Outcome, OutsideProbe, OutsideProbeRecord, OutsideSeen, PortExpect, Reason,
-    StepAction, StepProbe, Verdict,
+    AssertStep, EveryPortRecord, Outcome, OutsideProbe, OutsideProbeRecord, OutsideSeen,
+    PortExpect, Reason, StepAction, StepProbe, Verdict,
 };
 
 use super::steps::{refused, Done, Hands};
@@ -41,9 +41,49 @@ impl Hands<'_> {
     }
 }
 
+/// At most this many ports are named in a sentence.
+const NAMED_MAX: usize = 20;
+
+fn names(ports: &[u16]) -> String {
+    let mut named: Vec<String> = ports.iter().take(NAMED_MAX).map(u16::to_string).collect();
+    if ports.len() > NAMED_MAX {
+        named.push(format!("and {} more", ports.len() - NAMED_MAX));
+    }
+    named.join(", ")
+}
+
+fn said_of_every_port(
+    probe: &OutsideProbe,
+    ports: &EveryPortRecord,
+    outcome: Outcome,
+    elapsed_ms: u64,
+) -> String {
+    let open = match ports.open_count {
+        0 => "none takes a connection".to_string(),
+        1 => format!("one takes a connection ({})", names(&ports.open)),
+        count => format!("{count} take a connection ({})", names(&ports.open)),
+    };
+    let what = format!(
+        "from outside, all 65535 TCP ports in {} s: {open}, {} refuse, {} do not answer",
+        elapsed_ms.div_ceil(1000),
+        ports.closed,
+        ports.no_answer
+    );
+    if outcome.verdict != Verdict::Fail {
+        return what;
+    }
+    format!(
+        "{what}; `tcp_only` does not allow {}",
+        names(&probe.not_allowed(ports))
+    )
+}
+
 /// One sentence: from where, what was seen, and what that comes to when it
 /// is not a plain pass.
 fn said(probe: &OutsideProbe, record: &OutsideProbeRecord, outcome: Outcome) -> String {
+    if let Some(ports) = &record.ports {
+        return said_of_every_port(probe, ports, outcome, record.elapsed_ms);
+    }
     let by = record.by.as_deref().unwrap_or("");
     let seen = match record.seen {
         OutsideSeen::Open => format!("took the connection after {} ms", record.elapsed_ms),
@@ -68,6 +108,7 @@ fn said(probe: &OutsideProbe, record: &OutsideProbeRecord, outcome: Outcome) -> 
             return "from the checker: the SSH service let it in without any credentials"
                 .to_string()
         }
+        OutsideSeen::EveryPort => "was looked at, and nothing was written down".to_string(),
     };
     let what = format!(
         "from the checker: port {} {seen}",

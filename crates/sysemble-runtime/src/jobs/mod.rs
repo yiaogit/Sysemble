@@ -209,7 +209,7 @@ impl HostJobContext {
 
 /// Kinds of job that go on when their workspace is restored, reset or
 /// stopped.
-const OUTLIVES_ITS_WORKSPACE: &[&str] = &["verify.run"];
+const OUTLIVES_ITS_WORKSPACE: &[&str] = &["verify.run", "audit.run"];
 
 /// Starts the thread a host job runs on, under the given name.
 type StartThread = fn(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>;
@@ -1541,7 +1541,8 @@ impl JobManager {
             .filter(|record| record.env.as_deref() == Some(env) && !record.terminal())
             // A sealed verdict names the workspace it was asked for, but it
             // runs in a machine of its own on inputs taken beforehand: what
-            // happens to the workspace does not stop it (contract L8).
+            // happens to the workspace does not stop it (contract L8). A look
+            // at a disk is the same.
             .filter(|record| !OUTLIVES_ITS_WORKSPACE.contains(&record.kind.as_str()))
             .cloned()
             .collect();

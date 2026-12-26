@@ -1,0 +1,118 @@
+{
+  "accounts-as-declared": [
+    "Cada cuenta de los archivos de cuentas está en la declaración, con el mismo número",
+    "Una cuenta que nadie conoce puede ser una entrada que nadie vigila."
+  ],
+  "one-root-account": [
+    "En los archivos de cuentas, solo `root` tiene el número 0 o puede usar un rango de números que lo incluya",
+    "Una cuenta con el número 0, o que pueda usarlo, es root con otro nombre."
+  ],
+  "no-empty-password": [
+    "Ninguna cuenta de los archivos de cuentas tiene la contraseña vacía",
+    "Quien llegue a un inicio de sesión que acepte contraseñas vacías ya está dentro."
+  ],
+  "password-login-as-declared": [
+    "De las cuentas de los archivos de cuentas, solo tienen una contraseña que funciona las declaradas para entrar con ella",
+    "Una contraseña dentro de una imagen es la misma en todas sus copias."
+  ],
+  "password-hash-strong": [
+    "Cada contraseña de los archivos de cuentas se guarda con un resumen criptográfico lento",
+    "Si alguien copia el archivo de contraseñas, puede probarlas muy deprisa."
+  ],
+  "account-files-protected": [
+    "Ninguna cuenta salvo root puede cambiar o sustituir los archivos de cuentas, ni leer los resúmenes de las contraseñas que contienen",
+    "Quien pueda escribirlos puede convertirse en root; quien pueda leer los resúmenes puede ponerlos a prueba."
+  ],
+  "login-keys-as-declared": [
+    "Solo las cuentas declaradas para iniciar sesión tienen claves donde un servidor SSH las busca, o las reciben en el primer arranque",
+    "Una clave olvidada en una imagen abre todas sus copias."
+  ],
+  "privileged-programs-accounted-for": [
+    "Todo programa marcado para dar más permisos a quien lo ejecuta está declarado, o su paquete lo trajo con esa marca",
+    "Uno oculto puede ser una puerta trasera hacia root."
+  ],
+  "no-file-anyone-can-change": [
+    "Ningún archivo al que llega todo el mundo puede ser modificado por todo el mundo",
+    "Lo que arranca o configura el sistema no debe estar al alcance de todos sus programas."
+  ],
+  "shared-directories-safe": [
+    "Cada directorio en el que todos pueden escribir tiene el bit de permanencia (sticky), y está declarado cuando hay una declaración",
+    "De lo contrario, un programa puede poner su propio archivo en el lugar del de otro."
+  ],
+  "system-files-owned-by-root": [
+    "Lo que hay en los directorios del sistema es de root, y nadie más puede cambiar lo que se ha visto que root inicia al arrancar",
+    "Su propietario puede sustituirlos y, con ellos, el sistema."
+  ],
+  "every-owner-exists": [
+    "Cada propietario y cada grupo de un archivo está en los archivos de cuentas, o es de los que el propio sistema reparte",
+    "La próxima cuenta que reciba ese número recibirá también el archivo."
+  ],
+  "sensitive-files-protected": [
+    "De los archivos de su tabla, nadie salvo root puede cambiar aquello por lo que se rige el sistema, y no todos pueden leer lo que es secreto",
+    "Quien pueda cambiar aquello por lo que se rige root es root, y un secreto que todos leen no es un secreto."
+  ],
+  "no-stray-device-files": [
+    "No hay archivos de dispositivo fuera de /dev",
+    "Uno que cualquiera pueda abrir puede llegar al disco o a la memoria saltándose todos los permisos."
+  ],
+  "no-secrets-on-disk": [
+    "En los archivos que se han leído no hay claves privadas en una forma habitual, ni identidad de máquina, ni historial de órdenes",
+    "Todas las copias de la imagen los llevan, y basta con comprar una para conocerlos."
+  ],
+  "every-file-has-an-origin": [
+    "Cada archivo de los directorios del sistema, y cada programa de /etc y /var, está declarado, registrado por un paquete o hecho a partir de ellos por las herramientas del sistema",
+    "Lo que nadie reclama, nadie lo actualiza."
+  ],
+  "programs-can-start": [
+    "Fuera de los lugares para archivos de otras máquinas, cada programa para este procesador encuentra su intérprete y sus bibliotecas, en las versiones que pide",
+    "Falla en el momento en que alguien lo necesita."
+  ],
+  "programs-fit-the-machine": [
+    "El procesador del sistema puede ejecutar cada programa y cada biblioteca que no esté apartado para otro",
+    "No puede ejecutarse ahí."
+  ],
+  "programs-hardened": [
+    "Fuera de los lugares para archivos de otras máquinas, cada programa para este procesador está compilado como PIE y con RELRO, y ni él ni una biblioteca traen una pila en la que se pueda ejecutar código",
+    "Sin ello es más fácil convertir un pequeño error en código de otra persona."
+  ],
+  "library-paths-safe": [
+    "Donde los programas, los ajustes de los cargadores y el arranque dicen que se buscan bibliotecas, nadie salvo root y el propietario del programa puede ponerlas",
+    "Una biblioteca colocada antes en ese lugar se ejecuta con los permisos del programa."
+  ],
+  "init-can-start": [
+    "El primer programa de la raíz está presente y puede arrancar",
+    "Sin él, el núcleo detiene el arranque."
+  ],
+  "no-remote-shell-at-boot": [
+    "En ninguna de las formas de iniciar algo que aquí se conocen aparece un programa conocido por dar un intérprete de órdenes o un acceso sin cifrar",
+    "Quien llegue a él por la red puede usarlo, o escucharlo."
+  ],
+  "ssh-server-settings": [
+    "El servidor SSH está configurado como dice cada fila de su tabla",
+    "Es la puerta al sistema desde la red."
+  ],
+  "kernel-has-its-modules": [
+    "Donde hay módulos, cada núcleo tiene los de su versión, y cada módulo es para la versión de su directorio",
+    "Los controladores que no encajan no se cargan, y sin ellos puede no haber red o disco."
+  ],
+  "kernel-settings": [
+    "El núcleo está configurado como dice cada fila de su tabla",
+    "Con ellas, clases enteras de ataques contra el núcleo fracasan o se vuelven mucho más difíciles."
+  ],
+  "kernel-runtime-settings": [
+    "Lo que los archivos y el cargador de arranque dicen al núcleo en cada arranque, o lo que él hace por sí mismo, es como dice cada fila de su tabla",
+    "Una línea en un archivo retira una protección con la que se compiló el núcleo, o nunca la activa."
+  ],
+  "unneeded-drivers-kept-out": [
+    "Cada controlador de su tabla no está, o no se carga cuando alguien lo pide",
+    "El núcleo carga un controlador en cuanto lo pide cualquier programa y, con él, sus errores."
+  ],
+  "fstab-points-at-this-disk": [
+    "Lo que el gestor de arranque, las tablas de montajes, las unidades y los guiones de arranque toman de un disco al arrancar está en este",
+    "El arranque espera un disco que nunca llega, o sigue sin lo que debería estar ahí."
+  ],
+  "mounts-restricted": [
+    "Donde el sistema monta algo propio en un lugar de su tabla, prohíbe lo que nadie necesita allí",
+    "Los programas con más permisos y los archivos de dispositivo son lo que alguien esconde donde deberían estar los datos."
+  ]
+}

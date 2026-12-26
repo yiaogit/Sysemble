@@ -1,0 +1,583 @@
+building sysemble-cli and sysemble-testhost ...
+runtime real E2E: image=<repo>/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=<repo>/target/l3/e2e/t/l5-30/home repo=<repo>/target/l3/e2e/t/l5-30/repo
+
+PASS R01 host ready at <repo>/target/l3/e2e/t/l5-30/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 6228 ms (address=192.168.64.200 mac=02:aa:7f:41:5c:98 pid=3028202)
+PASS R57 env up --file env.yaml: YAML repo/image resolution reached ready and was cleaned up (yaml-workspace)
+PASS R48 env up --wait failure: non-zero/ok:false, failed record with reason, no helper; corrected retry and rm work
+PASS R05 K2 layout, sparse disk (1512374272 bytes allocated), records, lease, host key, helper parent
+PASS R06 guest has one global address (192.168.64.200), no DHCP client
+PASS R07 second env up is idempotent (boot_id and helper pid unchanged)
+PASS R08 changed configuration rejected (rc=64), boot_id unchanged
+PASS R09 status/list/inspect work (Debian GNU/Linux 13 (trixie), uptime 21s)
+PASS R58 login dirs: pwd=/home/dev, bash -lc=/home/dev, bash -lic=/work, pty=/work
+PASS R59 guest identity: dev uid=1000 gid=1000 equals host 1000/1000
+PASS R60 passwordless sudo: sudo -n true ok, sudo -n id -u = 0
+PASS R61 guest has no persistent sysemble process while idle
+PASS R62 guest has no rustc/cargo/cc/gcc before any project install
+PASS R63 examples/env-basic/hello.sh: hostname, dev, writable /work
+PASS R64 SIGINT during readiness: CLI exit 130; status consistent; down; re-up ready; no extra sigint helper
+PASS R66 control/ip.txt=192.168.64.200 is inside its own network 192.168.64.1/24
+PASS R67 guest sshd -T reports persourcepenalties no
+PASS R68 wait hint: non-JSON stderr carries job id + Ctrl-C message; JSON stdout is exactly one object
+PASS R69 replaced by the host and read by the next command: 5 of 5; removed by the host and made again: 5 of 5; a job and a second inspect as well
+PASS R10 env down stopped the guest gracefully in 875 ms; second down is idempotent
+PASS R11 env up after down kept address=192.168.64.200 mac=02:aa:7f:41:5c:98, /home data and vm-disk.img inode; new boot_id
+PASS R12 exec: exit 0 and 3, stdout/stderr separate, signal exit 143
+PASS R13 exec preserves spaces/quotes/$/newline/empty args, --env, cwd=/home/dev, user=dev
+PASS R14 non-JSON exec: 5 MiB stdout and 5 MiB stderr byte-identical to guest files; non-UTF-8/no-newline sample exact
+PASS R40 JSON exec: each stream keeps the last 256 KiB and reports 4,980,736 dropped bytes; tails match
+PASS R15 exec timeout returned SYSEMBLE_TIMEOUT in 2043 ms and killed sleep 60
+PASS R17 30 short execs succeeded; median 30 ms; no ssh auth failures
+PASS R18 env run: 3 steps, shared cd/var, stops at step 3 (exit 7), per-step timing present
+PASS R19 the guest's clock is at most 0 ms behind and 0 ms ahead of the host's
+PASS R20 /work new file: guest owner=dev, user rw; host 1000:1000 equals repo 1000:1000 (dir group inheritance)
+PASS R21 jobs: exit-5 failed/5, wait rc5 ok, logs/tail, exit-0 control, cancel=SYSEMBLE_CANCELLED, args/env; wall 5098 ms
+PASS R22 5 checkpoints succeeded; median total 306 ms (target <=500); phases: 1 rc=0 total_ms=357 freeze_ms=218 pause_ms=3 clone_ms=6 id=c1 2 rc=0 total_ms=284 freeze_ms=176 pause_ms=4 clone_ms=6 id=c2 
+PASS R23 checkpoint disk e2fsck -fn exit 0 and no journal replay (real_runner_fsck)
+PASS R24 checkpoint tree/head; restore reverted package+file+home marker in 7576 ms; address/SSH up; running job interrupted
+PASS R44 stopped workspace can be checkpointed and restored
+PASS R45 kill -9 in the frozen window (machine paused): the machine went down with it, no checkpoint recorded, earlier writes kept, file system writable, next checkpoint works (half-made directories left for gc: 1)
+PASS R46 guest tool is delivered and executable: sysemble-guest 0.0.1
+PASS R37 env diff: empty before and after boot; diff+immediate checkpoint both succeed; exactly hello + /etc/hosts + cni-dhcp; 8472 ms; no runner residue
+PASS R38 gc --dry-run and real gc: stale runner + expired job removed; workspaces/checkpoints/oplog preserved
+PASS R50 long job (90s): detached CLI exited, job succeeded, duration 89s, status and logs readable
+PASS R25 env reset returned to the initial disk in 6772 ms; address/mac unchanged; marker gone
+PASS R34 repo-mode ro: user and root writes fail; host repo files unchanged
+PASS R42 repo-mode none: ready in 6361 ms, no /work mount, /home present
+round 1 address 192.168.64.212
+round 2 address 192.168.64.213
+round 3 address 192.168.64.214
+round 4 address 192.168.64.215
+round 5 address 192.168.64.216
+PASS R43 address reuse: 5 rounds ready within timeout; addresses rotated (last=192.168.64.216)
+PASS R26 takeover: 3-line hard stop, JSON envelope only ok/error, read-only status works, handback restores exec
+PASS R47 takeover matrix: all 17 non-read-only variants hard-stop; state unchanged; env finish skipped the workspace
+PASS R53 cancel isolation: continuous+silent victims gone within 3 s; peers exit 7 with output; no /run/sysemble-exec records
+PASS R54 takeover during a running command: takeover succeeds, command exits 7 with output, new command hard-stops 66/3 lines, handback restores exec
+PASS R55 env down during a running command: immediate SYSEMBLE_BUSY; command exits 0 with output; later down succeeds and up restores ready
+PASS R56 reverse self-check: marker process detected while present and gone after kill; fake exec record detected and gone after remove
+PASS R28 history query sees writes; verify passes; tampering is detected at 2026-12.jsonl:1
+PASS R29 systemd-inhibit assertion appeared while exec was running and was released afterwards
+PASS R30 kill -9 testhost: helper exited within 15s; restart recovered dev as stopped
+PASS R31 kill -9 helper: status/list report failed with helper reason; exec errors; env up restarts
+PASS R32 SIGTERM testhost stopped the helper within 15s
+PASS R27 untrusted host rejects a self-declared actor:user takeover
+PASS R33 env rm removed the workspace directory and the lease
+PASS R35 two sessions got different addresses (192.168.64.218/192.168.64.219) and env finish only stopped the caller's workspace
+PASS R16 cut: client disconnect stopped the guest process group; next exec was not busy
+PASS R41 cut2: client disconnect stopped the guest process group; next exec was not busy
+PASS R36 budget count=2 accepted a/b and rejected c (rc=69) with occupants listed
+PASS R39 network off: host SSH and /work work; guest DNS/TCP/ICMP to the internet fail
+PASS R49 long SYSEMBLE_HOME (145 chars, spaces): doctor/up/exec/down work; run/api.sock.path points to a <100-byte /tmp/sysemble-<uid>/api-<8hex>.sock; SSH socket short and gone
+PASS R65 E15 guard: existing workspace rejected image hash change (rc64, env reset/env rm), no helper, state stopped; reset+up ready with new sha
+
+--- M2 segment (contract M2 L13) ---
+PASS R100 materials by digest (cloud 7830dc4929f4, installer present); seed built; m2e2e ready
+PASS R101 cloud image with the seed reached login; status reports stages: firmware,bootloader,kernel,initrd,init,login
+     R101 took 46 s
+PASS R102 all 5 lines of issue.txt are on the screen exactly; source textbuf
+     R102 took 0 s
+PASS R103 region 0,0,360,200 at scale 2 is 720x400 and matches the frame pixel for pixel (pair 2); a region outside and --scale 5 are refused, nothing written
+     R103 took 2 s
+PASS R104 wait --serial "Linux version" --timeout 1 after login succeeds at once (140 ms)
+     R104 took 0 s
+PASS R105 target ui in text mode: median 187 ms of 5 (target 1000; all: 180 194 187 187 202)
+     R105 took 1 s
+PASS R106 busy while running; saved t1 when stopped; restarted without a definition; diff lists the new file; restore takes it away; down leaves no target
+     R106 took 74 s
+PASS R107 a power cut waiting for "Linux version" after login fires at once: the step passes, the target is left stopped
+     R107 took 42 s
+SKIP R108 an empty disk never reaches the bootloader: waits 60 s, only with --long
+     R108 took 0 s
+PASS R109 the installer menu: wait --text says that this host reads no text off a picture; a check that needs the text is inconclusive, approximate_only
+     R109 took 140 s
+PASS R110 target ui in graphics mode: median 126 ms of 5 (target 3000; all: 123 115 126 147 133)
+     R110 took 38 s
+PASS R111 pass.yaml sealed: pass, evidence e1; the image changed meanwhile is recorded by its original digest; the verifier (r1798271057698-0 at 192.168.64.201) is not in env list --all and refuses the workspace's key
+     R111 took 55 s
+PASS R112 evidence verify passes; one added byte is SYSEMBLE_INTEGRITY and taking it away passes again; history verify passes and shows the evidence.seal line of e1
+     R112 took 0 s
+PASS R119 fixed cost of a verdict: 8.0 s (before the first step 6.8 s, after the last 1.2 s; target 30)
+     R119 took 0 s
+PASS R113 fail.yaml --repeat 2: both executions ran and failed, the step after the failed one is not_run, overall fail (evidence e2)
+     R113 took 96 s
+PASS R114 an exec assertion on a target with no access: inconclusive, no_access (evidence e3)
+     R114 took 50 s
+PASS R115 a definition with no assertion: inconclusive, no_assert (evidence e4)
+     R115 took 52 s
+PASS R116 a target of 9830 MiB (the verifier would need 10854) is refused with SYSEMBLE_BUDGET_EXCEEDED naming m2e2e; no runner, no evidence
+     R116 took 0 s
+PASS R117 power cut: 1 of 1 hold (waits: 8)
+     R117 took 98 s
+SKIP R118 pass.yaml --repeat 3 takes about three minutes, only with --long
+     R118 took 0 s
+PASS R120 milestone e2e-built is m2e2e:c6 with the repository's commit; m2e2e-b started from it
+     R120 took 6 s
+PASS R121 the tree has the milestone, m2e2e-b with its origin, and verdicts on automatic checkpoints; the summary has its parts and names e4
+     R121 took 0 s
+PASS R122 gc --dry-run keeps the checkpoints evidence points at (with the reason), has its line for the artifact store, and lists nothing under evidence/ or artifacts/
+     R122 took 0 s
+PASS R123 env restore's receipt says the repository was not taken back and gives the commit the milestone recorded
+     R123 took 7 s
+PASS R124 m2e2e-b, which nothing refers to, is removed whole; m2e2e, which evidence refers to, is archived with its checkpoints: not in env list, archived in env list --all
+     R124 took 1 s
+M2 segment took 724 s
+
+--- M3 segment (contract M3 N14) ---
+PASS R200 materials (cloud 7830dc4929f4); keys, four seed disks, definitions; m3e2e ready
+PASS R201 lan with the workspace on it; server and client ping each other and the workspace, the workspace pings both
+     R201 took 136 s
+PASS R202 nothing reached from a target, in a self-test (gateway none; 1 IPv6 neighbour(s) tried on 2 interface(s)) and in a verdict (e1); SSH through the forward ran every step
+     R202 took 81 s
+PASS R203 one way +100 ms, both +201 ms, peer +0 ms, loss 9.3% one way and 20.1% both ways; target link 152 ms (target 1000)
+     R203 took 248 s
+PASS R204 unplug: carrier 0, no traffic; plug: carrier 1, answers again (819 ms from the call); loss 100: carrier 1, no traffic
+     R204 took 7 s
+PASS R205 empty disk vdc: direct writes fail with Input/output error, reads give the known content, --clear writes again; main disk: rw,relatime,discard,errors=remount-ro
+     R205 took 62 s
+PASS R206 with a driver: 512 MiB reached (actual_mb 512), the hog killed, cleared, 1500 MiB again; without: fault_not_applied, released at 2048/2048, next step ran (e2)
+     R206 took 203 s
+PASS R207 2030 at boot, +182 s in three minutes, +75 s across 30 s off, 2031 after --by; clock first in a definition: pass
+     R207 took 414 s
+PASS R208 pass (port 22 open, 9 refused), fail then not_run, a target that powers itself off: target_exited then not_run; clock out of place and a step without target refused
+     R208 took 315 s
+PASS R209 status without --name lists the names; the self-test's targets stay and are replaced by the next; an agent's client makes the self-test BUSY
+     R209 took 212 s
+PASS R210 after a stop and start of the workspace lan is still registered; up without a definition brings both back; they reach each other and the workspace
+     R210 took 268 s
+PASS R211 fixed cost of a verdict with two targets: 8.8 s (before the first step 7.3 s, after the last 1.4 s; target 45)
+     R211 took 114 s
+SKIP R220 the scenario starts a verifier twice: only with --long
+     R220 took 0 s
+SKIP R221 a matrix starts four verifiers: only with --long
+     R221 took 0 s
+SKIP R222 a bisection starts a verifier for each step: only with --long
+     R222 took 0 s
+SKIP R223 the history check reads everything registered: only with --long
+     R223 took 0 s
+SKIP R224 the M1 and M2 checks with --long: only with --long
+     R224 took 0 s
+PASS R225 R225 runner helper has no --display; guest cmdline has no sysemble.display; no Xorg, /dev/dri, fb0; desktop ConditionResult=no; verdict pass
+     R225 took 100 s
+SKIP R226 two-host cross-image verdict: only with --long
+     R226 took 0 s
+M3 segment took 2175 s
+
+--- M4 segment (contract M4 Q15) ---
+PASS R300 R300 setup, default rules, user tightening, policy file hash equals the gate.set line
+PASS R301 R301 network request waits, survives restart, expires_at stable, job.wait timeout says awaiting_approval
+     R301 took 5 s
+PASS R302 R302 policy changed outside: three shapes, all gates on/changed_outside, user save makes source ok
+     R302 took 0 s
+PASS R303 R303 approval runs the same job; m4net is up with network on and only one job exists
+     R303 took 6 s
+PASS R304 R304 rm waits, denial keeps the workspace and carries the note, approval removes m4net
+     R304 took 0 s
+PASS R305 R305 takeover wins over an approved rm; the job fails USER_IN_CONTROL; handback leaves m4e2e
+     R305 took 7 s
+PASS R306 R306 checkpoint, review request/decision, env tree and summary carry the confirmed note
+     R306 took 0 s
+PASS R310 R310 credentials registered by the user; socket actors refused; params hashes and home files clean
+     R310 took 0 s
+PASS R311 R311 both credentials attach only after separate approvals; tok's sentence names it and its host
+     R311 took 0 s
+PASS R312 R312 HTTPS token clone via 127.0.0.1 succeeds; localhost (different host) fails
+     R312 took 0 s
+PASS R313 R313 the token is masked in synchronous exec, env run and detached job logs; no home file holds it
+     R313 took 0 s
+PASS R314 R314 ssh-add lists m4-e2e-key, sign/verify passes, the test private key is not on the workspace disk (count=0)
+     R314 took 3 s
+PASS R317 R317 after 75 s idle, the token helper and the key agent still answer
+     R317 took 75 s
+PASS R315 R315 detaching disables clone, agent and helper; a stopped/started workspace does not bring them back
+     R315 took 10 s
+PASS R316 R316 credential.rm is user-only, detached_from is m4e2e, tok disappears, final rm archives the reviewed workspace
+     R316 took 1 s
+PASS R320 R320 the target answer and serial are masked, and the sealed evidence name/content/manifest are clean
+     R320 took 158 s
+PASS R321 R321 the workspace SSH agent reaches a target-only sshd; detaching the key makes it fail
+     R321 took 2 s
+SKIP R322 R322: only with --long
+     R322 took 0 s
+M4 segment took 276 s
+
+--- MH segment (H1 handover 0021, H2a/H2b target views, H3a workspace display 0024) ---
+PASS R400 R400 takeover during a running command: owner=user, checkpoint=c1, warnings=0, took 376ms; sleep finished
+     R400 took 21 s
+PASS R401 R401 agent exec is SYSEMBLE_USER_IN_CONTROL; user login wrote /home/dev/mh-user-file
+     R401 took 0 s
+PASS R402 R402 handback: owner=agent, before=c1, after=c2, discarded=false, next names both checkpoints; user file kept
+     R402 took 0 s
+PASS R403 R403 diff between c1 and c2 contains mh-user-file and not mh-agent-file
+     R403 took 7 s
+PASS R404 R404 discard handback: owner=agent, discarded=true, hostname restored, mh-second gone, mh-user-file still present, next empty
+     R404 took 10 s
+PASS R405 R405 checkpoint c4 started a temp workspace with mh-second and no /etc/hostname; removed it
+     R405 took 7 s
+PASS R406 R406 handback outside control: checkpoint empty, count unchanged; second takeover: checkpoint empty, count stayed 5
+     R406 took 0 s
+PASS R410 R410 display target: static digests equal, a typed character changes the digest
+     R410 took 49 s
+PASS R411 R411 user control refused the agent and hid its marker; after handback the agent's line is on screen
+     R411 took 2 s
+PASS R412 R412 no pointer: invalid argument, no pointing device, pointer:true next, launch v2/no pointer, no emulator tablet
+     R412 took 0 s
+PASS R413 R413 pointer target: list pointer=true, launch v3 pointer=true, emulator tablet, guest device event2
+     R413 took 48 s
+PASS R414 R414 720x400: corners/center, click and wheel; OK pairs=[(456, 821), (0, 0), (32767, 0), (0, 32767), (32767, 32767), (16406, 16425), (16406, 16425), (16406, 16425), (16406, 16425), (16406, 16425)] keys=[(272, 1), (272, 0)] rel=[(8, -1), (8, -1)]
+     R414 took 6 s
+PASS R415 R415 out-of-range: invalid argument names 720 and 720x400; no guest event was sent
+     R415 took 4 s
+PASS R420 R420 display.sock marker/socket and -vnc present; launch unchanged; no new 59xx listener
+     R420 took 53 s
+PASS R421 R421 agent=SYSEMBLE_USER_IN_CONTROL (only be called by the user) user=SYSEMBLE_INVALID_ARGUMENT (take); no display socket left
+     R421 took 0 s
+PASS R422 R422 expires=10, token=64 hex, socket=600; no-token connection closed within 3s with 0 bytes and the opening was cancelled
+     R422 took 2 s
+PASS R423 R423 64 zeros and 200 bytes without newline are closed silently and the socket is gone
+     R423 took 2 s
+PASS R424 R424 an unused opening disappears after 11 s
+     R424 took 11 s
+PASS R425 R425 text 720x400: answered=20 connect_ms=94.1 first_picture_ms=173.9 median_ms=80.7 p95_ms=82.0; probe output saved
+     R425 took 17 s
+PASS R426 R426 800x600 static watch={"pieces":46,"pieces_per_second":9.2,"pixels_per_piece":12671,"seconds":5.0,"server_updates":46.0,"server_updates_per_second":9.2} changing watch={"pieces":322,"pieces_per_second":32.2,"pixels_per_piece":22991,"seconds":10.01,"server_updates":322.0,"server_updates_per_second":32.2}
+     R426 took 62 s
+PASS R427 R427 handback closed the probe in under 3 s; no display socket; target.display after handback invalid
+     R427 took 1 s
+PASS R428 R428 the R425 token appears in no file under the host home
+     R428 took 8 s
+PASS R429 R429 env down ended the probe and removed the display socket
+     R429 took 2 s
+PASS R430 R430 deep home (153 bytes) short socket=/tmp/sysemble-1000/display-a19edaca-54d57cbbcdddc6ea.sock len=57, 600, first_picture_ms=175.0, 720x400; cleaned
+     R430 took 56 s
+PASS R440 R440 display ready in 6s, status=1280x800 window_open=false, helper=--display 1280x800, cmdline marker present
+     R440 took 6 s
+PASS R441 R441 frame 1280x800, digest non-empty, PNG 3057 bytes
+     R441 took 0 s
+PASS R442 R442 fixed desktop window regions: A1=a8640e5f9e12 A2 equal; B=8d9ae5f45c3f differs; A3 returns to A1=a8640e5f9e12; K (panel)=247de386f324 differs
+     R442 took 17 s
+PASS R443 R443 320x200, 640x400, and out-of-range invalid
+     R443 took 0 s
+PASS R444 R444 agent refused, user frame has png_base64, agent frame works after handback
+     R444 took 0 s
+PASS R445 R445 down BUSY; record restore; running display:false rejected; off state has no display
+     R445 took 15 s
+PASS R446 R446 no display: ready in 6s, display absent, helper no --display, cmdline clean, rss display=3488 no-display=3444
+     R446 took 7 s
+PASS R447 R447 manifest without dev.display: invalid with has no desktop; no mhx-2f1da5 workspace
+     R447 took 0 s
+PASS R448 R448 1024x768 works; 1001x700 and 4000x3000 invalid with not offered and no workspace
+     R448 took 8 s
+PASS R449 R449 desktop active, tty7, getty active, X/session/WM/panel/terminal running as dev, no 6000; memory=426 MiB; panel=2f76cfa1fb37 centre=013b342a01d2
+     R449 took 11 s
+PASS R450 R450 workspace restarted without --display; desktop back on tty7 and frame works
+     R450 took 12 s
+PASS R451 R451 no display: ready 6s; service inactive/condition no, no X/modules/dri/fb, tty1 getty; module lists NOT compared (no 0.4.1 image at <repo>/target/l3/trial/target/images/0.4.1)
+     R451 took 8 s
+MH segment took 478 s
+
+--- MP segment (peer targets 0025, first and second package P1a, P1b, P2a) ---
+PASS R500 image debian-13-generic-amd64 (cached, raw sha256 0fb6e59ae0bd); mp-de1860 ready; reader copy ready; SSH copy ready; verdict fixture ready
+     R500 took 24 s
+PASS R501 login prompt on the serial console 6.8s after up; status backend=peer, helper running, network ssh, graphics
+     R501 took 6 s
+PASS R502 nothing reads the screen here: its picture changed with [Ab1 XY &()_+ : " > ?], and a check that waits for text on it is refused (R508 has every character)
+     R502 took 4 s
+PASS R503 memory_mb 9256 refused by memory: memory 6144 MiB would become 15400 MiB (limit 9256 MiB); occupied by: mp-de1860 (4096 MiB), mp-de1860/pa (2048 MiB); virtual machines of other programs on this 
+     R503 took 0 s
+PASS R504 corners, middle, click and wheel as the guest saw them: OK range x 0..32767 y 0..32767; positions [(12, 20), (32755, 20), (12, 32747), (32755, 32747), (16396, 16404)]; keys [(272, 1), (272, 0)]; wheel [(8, -1), (11, -120), (8, -1), (11, -120)]
+     R504 took 26 s
+PASS R508 [Ab1 XYZ !@#$%^&*()_+{}|:"<>?~] arrived at the guest's console byte for byte
+     R508 took 7 s
+PASS R505 a third peer target refused by number
+     R505 took 0 s
+PASS R506 pe: down --keep kept the clone and mp-mark-936c205d, up again, down removed it; window never shown
+     R506 took 8 s
+PASS R507 bisect and baseline verdict keep the old refusal; assert text in both entries and a sealed assert exec without a way in answer with the table; no job, no evidence
+     R507 took 0 s
+PASS R509 address 192.168.127.2 4.4s after up; target exec: [Linux x86_64]
+     R509 took 8 s
+PASS R510 32 MiB in 0.4s and out 0.3s, sha256 97b6b8826f4a on both sides
+     R510 took 1 s
+PASS R511 gateway ports, an address elsewhere and a name all closed; dropped_outbound 18->28, dropped_to_gateway 0->8
+     R511 took 16 s
+PASS R512 as mp with the password: a command, 1 MiB each way; the password in no record; a wrong one refused (SYSEMBLE_GUEST_UNREACHABLE)
+     R512 took 27 s
+PASS R513 network none: no card, exec refused for good, no socket file; none left at the end
+     R513 took 0 s
+PASS R514 target.status in a stopped workspace: stopped, no stages, access and last frame empty, with a warning
+     R514 took 7 s
+PASS R515 target up --file on a stopped target: BUSY names target up without file and target down to replace it
+     R515 took 0 s
+PASS R516 self-test: boot, wait serial, assert serial and assert stage passed; the same check with its serial text changed failed at that assert
+     R516 took 10 s
+PASS R517 self-test on network ssh with access.ssh: copy, assert exec and assert file_sha256 all passed
+     R517 took 6 s
+PASS R518 sealed peer verdict: one pass and one fail from the same check, both with evidence; virtualized manifest, complete machine, host version 7.4.0-3-cachyos and NIC line only lo
+     R518 took 15 s
+PASS R519 repeat 2 verdict: gc left the live runner alone, both runs have records in one evidence, the runner directory and helper are gone
+     R519 took 12 s
+PASS R520 with two peer targets running a sealed verdict passed; while a verdict was ready env diff returned SYSEMBLE_BUSY
+     R520 took 22 s
+PASS R521 power cut in the self-test and the sealed verdict: the next boot's SEQ-LAST equals the last SEQ-SYNCED before the cut
+     R521 took 43 s
+PASS R522 fixed cost 0.0 s (before first step excluding input/clone 0.0 s, last step to evidence 0.0 s; target 30); input take 2.7 s, checkpoint 0.0 s, clone 0.6 s (observed; raw before first step 2.8 s)
+     R522 took 7 s
+PASS R523 kill -9 at verdict machine ready: the runner directory and peer helper are gone, the job is interrupted, and the MP workspace is ready for the next check
+     R523 took 10 s
+PASS R524 cancel at verdict machine ready: cancelled, inconclusive/cancelled, evidence written and verified; runner directory and peer helper are gone
+     R524 took 3 s
+
+--- sealed verdicts that go into a peer target (MP2b) ---
+PASS R530 build-checker: OK sysemble-checker:1.1.0, amd64, 44040192 bytes, sha256 6b872ad46b930a13365930066ec8c67f10829bf64d2d1bef56df13c8978b4d19
+     R530 took 0 s
+PASS R531 copy in, assert exec, assert file_sha256 and copy out of 3 MB passed in a sealed verdict (e9)
+     R531 took 10 s
+PASS R532 a wrong exit code, output and digest, a file that is not there and a command over its limit are each a fail
+     R532 took 52 s
+PASS R533 password login before and after a power cut, one host key in each boot; a wrong password is inconclusive/no_access
+     R533 took 37 s
+PASS R534 one checker and one judged machine, in no list, no listening port on the host, nothing in the workspace; the judged machine reaches nothing
+     R534 took 30 s
+PASS R535 manifest, checker/checker.json (image 6b872ad46b93), one record for each step; no key, no password
+     R535 took 0 s
+PASS R536 after a pass, a fail and a cancel: no runner directory, no helper, no socket file
+     R536 took 25 s
+PASS R537 the checker killed at work: inconclusive, tool_error, the reason in the step and in checker.json; nothing left
+     R537 took 14 s
+PASS R538 workspace, peer target, judged machine and checker at once; with 256 MiB left for the checker the verdict is refused
+     R538 took 11 s
+PASS R539 the checker first answered after 5143 4640 5154 ms; steps: put 449,exec 389,sha256 334,get 512,put 470,exec 390,sha256 324,get 506,put 500,exec 389,sha256 334,get 507,
+     R539 took 31 s
+
+--- MV segment (the native window 0027, first package V1) ---
+PASS R600 mv-f80a43 ready with a display; peer image debian-13-generic-amd64 (cached) with the reader
+     R600 took 10 s
+PASS R601 R601 no display: no display in status, helper without --display, env.window refused (no display), no window in the helper's log
+     R601 took 7 s
+PASS R602 R602 env.status and the peer's target.status: known, not open, 1280x800 as the baseline; no window for an emulated target
+     R602 took 6 s
+PASS R603 R603 both methods refused over the socket whoever asks, by the user without control (take over first), and for an emulated target; no window opened
+     R603 took 0 s
+PASS R604 R604 pointer range 1280x800 in status, receipt, frame and refusal; OK range x 0..32767 y 0..32767; positions [(12, 20), (32755, 20), (12, 32747), (32755, 32747), (16396, 16404)]; keys [(272, 1), (272, 0)]; wheel [(8, -1), (11, -120), (8, -1), (11, -120)]
+     R604 took 20 s
+PASS R605 R605 checkpoint c1 of a workspace with a display: one more checkpoint, no window, no window history, frame works
+     R605 took 0 s
+PASS R606 R606 takeover and handback without a window: checkpoint, no warnings, no window history, the agent works on
+     R606 took 0 s
+PASS R607 R607 peer target without a window request: never shown; stopped, its status says known and not open
+     R607 took 0 s
+PASS R608 R608 restore to c4: the file is back, no window, no window history, desktop and frame back
+     R608 took 12 s
+PASS R609 R609 the machine of a sealed verdict was never shown
+     R609 took 3 s
+SKIP R610 opening the windows: needs a graphical session and a person, only with --on-screen
+     R610 took 0 s
+SKIP R611 full screen: needs a graphical session and a person, only with --on-screen
+     R611 took 0 s
+SKIP R612 enlarging a window: needs a graphical session and a person, only with --on-screen
+     R612 took 0 s
+SKIP R613 the close button: needs a graphical session and a person, only with --on-screen
+     R613 took 0 s
+SKIP R614 typing a text with line breaks: needs a graphical session and a person, only with --on-screen
+     R614 took 0 s
+SKIP R615 the two shortcuts: needs a graphical session and a person, only with --on-screen
+     R615 took 0 s
+SKIP R616 600 characters ten times into the workspace: needs a graphical session and a person, only with --on-screen
+     R616 took 0 s
+SKIP R617 600 characters ten times into the peer target: needs a graphical session and a person, only with --on-screen
+     R617 took 0 s
+SKIP R618 a copied file in the clipboard: needs a graphical session and a person, only with --on-screen
+     R618 took 0 s
+SKIP R619 the rate of the picture: needs a graphical session and a person, only with --on-screen
+     R619 took 0 s
+SKIP R620 a checkpoint while a key is held: needs a graphical session and a person, only with --on-screen
+     R620 took 0 s
+SKIP R621 handing back with the windows open: needs a graphical session and a person, only with --on-screen
+     R621 took 0 s
+MV segment took 64 s
+
+--- EV segment (evidence that leaves the app, 0032) ---
+PASS R780 sealed verdict of ev-2c3e35 on a peer target failed as written; evidence e1
+     R780 took 18 s
+PASS R781 bundle of e1: its files are there, sha256sum accepts the manifest, the report stands alone
+     R781 took 0 s
+PASS R782 the standalone verifier accepts a copy of the bundle, without the runtime's environment
+     R782 took 0 s
+PASS R783 a changed, a removed and an added file and a verdict turned round are all found
+     R783 took 0 s
+PASS R784 junit.xml is well-formed: one suite, four cases, one failure, the evidence's id
+     R784 took 0 s
+PASS R785 results.sarif: version 2.1.0, one rule, one result with the machine as its place
+     R785 took 0 s
+PASS R786 no export into the runtime's directory or over files; a report in Spanish
+     R786 took 0 s
+PASS R787 signing waits for the user; an approval without the device owner's verification is refused
+     R787 took 0 s
+PASS R788 approved with the device owner's verification: signed with a throwaway key; the verifier and ssh-keygen accept it
+     R788 took 0 s
+PASS R789 an edit after signing and a key that is not on the reader's list are found; the export and the signature are in the history
+     R789 took 0 s
+EV segment took 20 s
+
+--- BL segment (security baseline checks 0033) ---
+PASS R790 bl-ebde63 ready; image debian-13-generic-amd64 (cached) in the state the baseline asks for
+     R790 took 43 s
+PASS R791 R791 packet-filter-power-cut: passes on the prepared machine, fails with its defect (the packet filter after the power cut is not the one before it)
+     R791 took 37 s
+PASS R792 R792 declared-tcp-ports: passes on the prepared machine, fails with its defect (listening without being declared: 47021)
+     R792 took 27 s
+PASS R793 R793 ssh-keys-only: passes on the prepared machine, fails with its defect (passwordauthentication is 'yes')
+     R793 took 29 s
+PASS R794 R794 privileged-programs: passes on the prepared machine, fails with its defect (/usr/local/bin/sysemble-defect-setuid)
+     R794 took 28 s
+PASS R795 R795 services-after-reboot: passes on the prepared machine, fails with its defect (sysemble-defect-failed.service)
+     R795 took 46 s
+PASS R796 R796 audit-disk-full: passes on the prepared machine, fails with its defect (audit records are not in)
+     R796 took 76 s
+PASS R797 R797 declared-tcp-ports/check.outside.yaml as a sealed verdict passes, evidence e1
+     R797 took 73 s
+PASS R798 R798 ssh-keys-only/check.outside.yaml as a sealed verdict passes, evidence e2
+     R798 took 12 s
+PASS R799 R799 packet-filter-power-cut/check.yaml as a sealed verdict passes, evidence e3
+     R799 took 22 s
+BL segment took 397 s
+
+--- SB segment (software inventory 0036) ---
+PASS R830 sb-f6e3fe ready; two copies of debian-13-generic-amd64 (cached) that differ in three small packages
+     R830 took 9 s
+PASS R831 inventories of both sealed copies, taken from the checker machine: evidence e1 and e2
+     R831 took 24 s
+PASS R832 a second verdict on the same image gives the same file, byte for byte
+     R832 took 11 s
+PASS R833 a package that must not be there and one that must are each named, and the verdict is a fail
+     R833 took 11 s
+PASS R834 a self-test asks from the workspace's own tool, comes to the same inventory and keeps no file
+     R834 took 8 s
+PASS R835 dpkg-query in the machine lists as many (324), and the package database was not written to
+     R835 took 20 s
+PASS R836 sbom-diff e1 e2: one changed, one added, one removed, the rest the same
+     R836 took 0 s
+PASS R837 without a package database there is no conclusion and no inventory, and the check goes on
+     R837 took 8 s
+PASS R838 the bundle of e1 carries the inventory; the verifier accepts it, and finds a changed one
+     R838 took 0 s
+PASS R839 the workspace before and after a package was installed (e5, e6): the comparison and the report name exactly that package
+     R839 took 14 s
+SB segment took 110 s
+
+--- CL segment (claims, verdicts with a control) ---
+PASS R760 R760 cl-0342ae: state c1 kept, then a firewall rule that is loaded at every boot
+PASS R761 R761 the rule is not there before the work and is there after it, also after a power cut: caused
+     R761 took 20 s
+PASS R762 R762 only a person confirms; unconfirmed_check becomes caused; an edit ends it
+     R762 took 0 s
+PASS R763 R763 what was true before the work: already_true
+     R763 took 13 s
+PASS R764 R764 a false claim: refuted, confirmed or not
+     R764 took 13 s
+PASS R765 R765 what the work broke: regressed
+     R765 took 13 s
+PASS R766 R766 the check notices the missing firewall; the workspace still has it
+     R766 took 19 s
+PASS R767 R767 an empty check is exposed: it passes with the defect
+     R767 took 13 s
+PASS R768 R768 the judged machine has no way out and no shared directory
+     R768 took 14 s
+PASS R769 R769 the seal is the host's: it holds with a start-up script that lets everything out
+     R769 took 14 s
+PASS R770 R770 the pair is in the evidence list and in the chain; every piece verifies
+     R770 took 0 s
+PASS R771 R771 no sealed machine and no copy of a disk is left
+     R771 took 0 s
+
+--- BLW segment (security baseline checks on a workspace itself) ---
+PASS R840 R840 blw-632474: state c1 kept, then brought into the state the baseline asks for
+PASS R841 R841 packet-filter-power-cut on the workspace itself: compared, and it notices its defect (the packet filter after the power cut is not the one before it)
+     R841 took 42 s
+PASS R842 R842 declared-tcp-ports on the workspace itself: compared, and it notices its defect (listening without being declared: 47021)
+     R842 took 25 s
+PASS R843 R843 ssh-keys-only on the workspace itself: compared, and it notices its defect (passwordauthentication is 'yes')
+     R843 took 26 s
+PASS R844 R844 privileged-programs on the workspace itself: compared, and it notices its defect (/usr/local/bin/sysemble-defect-setuid)
+     R844 took 27 s
+PASS R845 R845 services-after-reboot on the workspace itself: compared, and it notices its defect (sysemble-defect-failed.service)
+     R845 took 48 s
+PASS R846 R846 audit-disk-full on the workspace itself: compared, and it notices its defect (audit records are not in)
+     R846 took 94 s
+
+--- PRB segment (assert probe, 0035) ---
+PASS R820 prb-b0875a ready; image debian-13-generic-amd64 (cached), keys only, everything but SSH dropped; the checker's image is in place
+PASS R821 open, reset, rejected and dropped ports are told apart (e1)
+     R821 took 23 s
+PASS R822 a wrong expectation fails; no answer is neither open nor closed
+     R822 took 72 s
+PASS R823 the shipped outside file of ssh-keys-only passes: the service offers publickey only (e6)
+     R823 took 10 s
+PASS R824 with password login planted the same file fails
+     R824 took 13 s
+PASS R825 the shipped outside file of declared-tcp-ports passes on a machine that drops the rest (e8)
+     R825 took 73 s
+PASS R826 with the undeclared port planted and let through the same file fails at 47021
+     R826 took 63 s
+PASS R827 a self-test and an emulated target are refused at once, with what to do instead
+     R827 took 0 s
+PASS R828 the evidence names the seven ports, says of each look that the checker made it and what it saw, and holds no key
+     R828 took 0 s
+PASS R829 both looks before and after a power cut; probe_tcp 167 ms,probe_ssh 191 ms,probe_tcp 166 ms,probe_ssh 191 ms, nothing left behind
+     R829 took 20 s
+
+--- NW segment (port forwards, a target that reaches out, sound 0029) ---
+PASS R850 nw-966c0e serves a page of 8 MiB; the peer target's image is ready
+     R850 took 9 s
+PASS R851 waited for the user, then 8 MiB the same on 127.0.0.1:56819; closed from the workspace (closed 192.168.64.1), the host's address on its network refused; servers on 127.0.0.1 and ::1 alone reached too; asked again: unchanged
+     R851 took 5 s
+PASS R852 8 MiB the same on 127.0.0.1:46817; 32 more, eight at once, with 5 commands over SSH beside them in 1247 ms
+     R852 took 9 s
+PASS R853 closed by target down, handback, env down and kill -9 of the runtime; none came back with the next start
+     R853 took 15 s
+PASS R854 127.0.0.1:33239 taken: SYSEMBLE_BUSY; port 80: SYSEMBLE_INVALID_ARGUMENT
+     R854 took 0 s
+PASS R855 three starts, three times asked; two cards, the way out by 02:34:8d:73:f9:15 each time; open 1.1.1.1/443 open deb.debian.org/80  ; SSH and a forward beside it
+     R855 took 40 s
+PASS R856 denied: nothing started; without outbound one card, nothing outside answers, no sound device
+     R856 took 15 s
+PASS R857 no sound on this host: a target that asks for it is refused by name, before anybody is asked and before anything starts
+     R857 took 0 s
+PASS R858 self-test and verdict of a definition with outbound and sound: pass, neither on any helper's command line
+     R858 took 16 s
+PASS R859 18 rows of forwards, with who closed them; the chain holds
+     R859 took 0 s
+NW segment took 115 s
+
+--- IN segment (installing from a disc, local images 0031) ---
+PASS R860 an installer disc of 757 MB, kept from an earlier run
+     R860 took 7 s
+PASS R861 started by the user, refused to an agent; no network card
+     R861 took 0 s
+PASS R862 the installer ran from the disc and powered the machine off after 96 s; the disc is unchanged
+     R862 took 96 s
+PASS R863 the installed system starts without the disc, from the entry the installer left (entry 0005)
+     R863 took 13 s
+PASS R864 off by the power button in 1799 ms; the disk grew from 6 to 8 GB, a 1 GB disk is vdb, both sticks and the disc are there as told
+     R864 took 20 s
+PASS R865 killed while it ran, the runtime finds the installation stopped and starts it again; the workspace, its disk 2 GB larger, uses all of it
+     R865 took 33 s
+PASS R866 powered off and made into local:deb in 5898 ms
+     R866 took 27 s
+PASS R867 an agent's peer target starts from local:deb with a second disk; the image is unchanged
+     R867 took 19 s
+PASS R868 a sealed verdict on local:deb; the evidence names it, its digest and the variable store's
+     R868 took 19 s
+PASS R869 abandoned without a trace; 19 rows of the user's, none with a path
+     R869 took 0 s
+IN segment took 239 s
+SKIP OF, VS not on a Linux host: OF needs a sandbox of macOS, VS a machine whose memory can be kept; --only runs them
+
+SUMMARY 280 passed, 0 failed, 22 skipped
+
+kept: <repo>/target/l3/e2e/t/l5-30

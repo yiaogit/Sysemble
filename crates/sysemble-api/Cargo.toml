@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The declaration of a system, the list of rules and the report of a look at a
+# disk: the types that travel to the disk reader are also this interface's.
+sysemble-audit = { path = "../sysemble-audit", features = ["schema"] }
 schemars = "0.8.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

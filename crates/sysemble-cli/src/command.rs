@@ -13,7 +13,7 @@ use crate::error::CliError;
 use crate::format::{self, StreamCapture};
 use crate::help;
 use crate::local;
-use crate::registry_cli::{self, MethodInvocation, Node, Wait};
+use crate::registry_cli::{self, MethodInvocation, Node, Wait, WriteTo};
 
 /// What one parsed command line asks for.
 #[derive(Debug)]
@@ -195,8 +195,14 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
         } else {
             None
         };
-        let mut params = registry_cli::parse_arguments(spec, &method_tokens)
-            .map_err(|error| ParseFailure::Invalid { error, json })?;
+        let registry_cli::Arguments { mut params, files } =
+            registry_cli::parse_arguments(spec, &method_tokens)
+                .map_err(|error| ParseFailure::Invalid { error, json })?;
+        // Whoever looks at a disk wants what was seen, not the job that sees
+        // it: this command waits without being told to.
+        if spec.name == "audit.run" && wait == Wait::None {
+            wait = Wait::Default;
+        }
         if spec.name == "target.input" {
             if let Some(text) = params.get("text").and_then(Value::as_str) {
                 params["text"] = Value::String(unescape_type(text));
@@ -208,6 +214,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
             json,
             wait,
             out,
+            files,
         }));
     }
 
@@ -367,6 +374,11 @@ pub fn execute(invocation: Invocation) -> u8 {
 
 fn run_method(invocation: MethodInvocation) -> u8 {
     let spec = invocation.spec;
+    for file in &invocation.files {
+        if let Err(error) = crate::kept::may_be_written(file) {
+            return report_error(&error, invocation.json);
+        }
+    }
     let mut client = RuntimeClient::from_env();
     let capture_streams = spec.streaming && invocation.json;
     let mut capture = StreamCapture::default();
@@ -413,7 +425,12 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         }
         let endless_check_wait = (matches!(
             spec.name,
-            "check.run" | "verify.run" | "bisect.run" | "verify.compare" | "verify.probe"
+            "check.run"
+                | "verify.run"
+                | "bisect.run"
+                | "verify.compare"
+                | "verify.probe"
+                | "audit.run"
         ) || crate::format::is_portable_job(spec.name))
             && invocation.wait == Wait::Default;
         if endless_check_wait {
@@ -434,10 +451,17 @@ fn run_method(invocation: MethodInvocation) -> u8 {
                 }
                 Err(error) if error.code() == ErrorCode::SysembleTimeout => {
                     let message = format!("{} (job {job})", error.message());
-                    let augmented = CliError::new(error.code(), message).with_next(format!(
+                    let mut next = format!(
                         "job {job} is still running and was not cancelled; check `sysemble job \
                          status {job}` or wait again with `sysemble job wait {job}`"
-                    ));
+                    );
+                    for file in &invocation.files {
+                        next.push_str(&format!(
+                            "; `{}` will be in its result (`--json`)",
+                            file.field
+                        ));
+                    }
+                    let augmented = CliError::new(error.code(), message).with_next(next);
                     return report_error_with_job(&augmented, invocation.json, Some(&job));
                 }
                 Err(error) => return report_error(&error, invocation.json),
@@ -450,18 +474,27 @@ fn run_method(invocation: MethodInvocation) -> u8 {
     // The same holds for `job wait` on the job of a check: whoever waits for
     // it, by either command, is shown what it came to. What `job.wait`
     // returns does not say what kind of job it was, so there the result is
-    // known by its shape.
+    // known by its shape. A look at a disk is the same in all of this.
     let asked_for_a_check = matches!(spec.name, "check.run" | "verify.run" | "bisect.run")
         && invocation.wait != Wait::None;
     let mut printed_check_result = false;
-    if (asked_for_a_check || spec.name == "job.wait") && !invocation.json {
-        if let Some(result) = data
-            .get("result")
-            .filter(|result| asked_for_a_check || format::is_check_result(result))
-            .filter(|result| !result.is_null())
-        {
-            print_check_result(&mut client, result, invocation.json);
-            printed_check_result = true;
+    if (asked_for_a_check || matches!(spec.name, "job.wait" | "audit.run")) && !invocation.json {
+        if let Some(result) = data.get("result").filter(|result| !result.is_null()) {
+            if format::audit::is_result(result) {
+                for line in format::audit::result_lines(result) {
+                    println!("{line}");
+                }
+                printed_check_result = true;
+            } else if asked_for_a_check || format::is_check_result(result) {
+                print_check_result(&mut client, result, invocation.json);
+                printed_check_result = true;
+            }
+        }
+    }
+    for file in &invocation.files {
+        if let Err(error) = write_kept(file, &data, invocation.json) {
+            let job = data.get("job").and_then(Value::as_str);
+            return report_error_with_record(&error, invocation.json, job, Some(&data));
         }
     }
 
@@ -518,6 +551,20 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         }
     }
     0
+}
+
+/// Put what a look at a disk came back with into a file of the person's. When
+/// there is nothing, there is no file: what kept it from being made is in the
+/// result.
+fn write_kept(file: &WriteTo, data: &Value, json: bool) -> Result<(), CliError> {
+    let result = data.get("result").unwrap_or(&Value::Null);
+    let said = crate::kept::write(file, result)?;
+    if json {
+        eprintln!("{said}");
+    } else {
+        println!("{said}");
+    }
+    Ok(())
 }
 
 /// K16 terminal-job classification.

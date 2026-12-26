@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde_json::json;
 use sysemble_api::{ApiError, CheckDefinition, ErrorCode, InputFile, TargetDefinition};
 
+use super::own_images::TakenOwnImage;
 use super::targets::peer_network_port;
 use super::Supervisor;
 use crate::evidence::Staging;
@@ -17,7 +18,7 @@ use crate::home::HomeLayout;
 use crate::target::peer::checker::image::{self, CheckerImage};
 use crate::target::peer::checker::{self, payload, Checker, Patience};
 use crate::target::peer::net::Config as LinkAddresses;
-use crate::target::peer::{clone, PeerDriver, PEER_DIR};
+use crate::target::peer::{PeerDriver, PEER_DIR};
 
 /// What a test or a development host says about checkers.
 #[derive(Debug, Clone, Default)]
@@ -35,14 +36,6 @@ pub(super) const INTERNAL_LINK: &str = "virtio-net, internal link to the checker
 /// without.
 pub(super) const WITH_A_CHECKER: &str = "这次判定另起了一台检验机，它拿着 SSH 客户端；被测机是平级虚拟机，它唯一的网卡只接到检验机（见 checker/checker.json）";
 
-/// The image a verdict's checker runs, taken into the artifact store.
-pub(super) struct TakenImage {
-    image: CheckerImage,
-    file: std::fs::File,
-    bytes: u64,
-    on_disk: u64,
-}
-
 /// A verdict's checker, and what it was made of.
 pub(super) struct VerdictChecker {
     pub(super) checker: Arc<Checker>,
@@ -59,44 +52,21 @@ impl Supervisor {
 
     /// The same, for one who only looks (`doctor`).
     pub(super) fn checker_image_here(&self) -> Result<CheckerImage, ApiError> {
-        let named = format!("{}-{}", image::IMAGE_NAME, image::IMAGE_VERSION);
-        let mut dirs: Vec<PathBuf> = self.config.checker.image_dir.iter().cloned().collect();
-        dirs.extend(
-            std::env::var_os(image::IMAGE_DIR_ENV)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from),
-        );
-        dirs.push(self.config.home.join("images").join(&named));
-        dirs.extend(
-            self.config
-                .app_resources
-                .clone()
-                .or_else(|| {
-                    std::env::current_exe()
-                        .ok()?
-                        .parent()
-                        .map(|parent| parent.join("../Resources"))
-                })
-                .map(|resources| resources.join("images").join(&named)),
-        );
-        dirs.extend(
-            std::env::current_dir()
-                .ok()
-                .map(|here| here.join("engine/vm/checker/build")),
-        );
-        image::find(&dirs, self.config.arch).map_err(|reasons| {
-            ApiError::new(
-                ErrorCode::SysembleHostUnsupported,
-                format!(
-                    "this check goes into a peer target, and a sealed verdict does that from a checker machine whose image (`{}:{}`) is not on this host: {reasons}",
-                    image::IMAGE_NAME,
-                    image::IMAGE_VERSION
-                ),
-            )
-            .with_next(format!(
-                "build it with engine/vm/checker/build-checker.sh and put it under $SYSEMBLE_HOME/images/{named}/, or self-test the check with `check run`"
-            ))
-        })
+        let settings = &self.config.checker;
+        self.own_image(&image::KIND, settings.image_dir.as_deref())
+            .map_err(|reasons| {
+                ApiError::new(
+                    ErrorCode::SysembleHostUnsupported,
+                    format!(
+                        "this check goes into a peer target, and a sealed verdict does that from a checker machine whose image (`{}`) is not on this host: {reasons}",
+                        image::KIND.reference()
+                    ),
+                )
+                .with_next(format!(
+                    "build it with engine/vm/checker/build-checker.sh and put it under $SYSEMBLE_HOME/images/{}/, or self-test the check with `check run`",
+                    image::KIND.dir_name()
+                ))
+            })
     }
 
     /// Take the image into the artifact store, and see that it is the one
@@ -104,44 +74,8 @@ impl Supervisor {
     pub(super) fn take_checker_image(
         &self,
         keep_going: &dyn Fn() -> bool,
-    ) -> Result<TakenImage, ApiError> {
-        use std::os::unix::fs::MetadataExt;
-        let image = self.checker_image()?;
-        let failed = |why: String| ApiError::internal(format!("the checker's image {why}"));
-        let disk = &image.manifest.disk;
-        let store = self.artifacts();
-        let taken = store
-            .take(&image.dir, &disk.path, Some(image::DISK_MAX), keep_going)
-            .map_err(|error| match error {
-                crate::artifacts::TakeError::Stopped => ApiError::new(
-                    ErrorCode::SysembleCancelled,
-                    "cancelled while the checker's image was being taken; there is no evidence",
-                ),
-                other => failed(format!("could not be taken: {other:?}")),
-            })?;
-        if taken.sha256 != disk.sha256 || taken.size != disk.size_bytes {
-            return Err(failed(format!(
-                "in {} is not the one its manifest names: its sha256 is {}, not {}",
-                image.dir.display(),
-                taken.sha256,
-                disk.sha256
-            )));
-        }
-        let file = std::fs::File::open(store.path_of(&taken.sha256)).map_err(|error| {
-            failed(format!("cannot be opened from the artifact store: {error}"))
-        })?;
-        clone::check_image_file(&file, &disk.path)
-            .map_err(|refusal| failed(format!("is not a disk: {}", refusal.0)))?;
-        let on_disk = file
-            .metadata()
-            .map(|metadata| metadata.blocks().saturating_mul(512))
-            .unwrap_or(0);
-        Ok(TakenImage {
-            image,
-            file,
-            bytes: taken.size,
-            on_disk,
-        })
+    ) -> Result<TakenOwnImage, ApiError> {
+        self.take_own_image(&image::KIND, self.checker_image()?, keep_going)
     }
 
     /// Put the disk of a verdict's checker in place under `runner_dir`, with
@@ -150,7 +84,7 @@ impl Supervisor {
     pub(super) fn provision_checker(
         &self,
         runner_dir: &Path,
-        taken: &TakenImage,
+        taken: &TakenOwnImage,
         check: &CheckDefinition,
         target: &TargetDefinition,
         inputs: &[InputFile],
@@ -195,7 +129,7 @@ impl Supervisor {
         runner_dir: &Path,
         job: &str,
         nonce: &str,
-        taken: TakenImage,
+        taken: TakenOwnImage,
         ports: BTreeSet<u16>,
     ) -> VerdictChecker {
         let driver = PeerDriver::new(

@@ -95,9 +95,11 @@ pub struct MethodInvocation {
     pub params: Value,
     pub json: bool,
     pub wait: Wait,
-    /// `target.frame --out`: a command-line-only destination, never sent to
-    /// the runtime.
+    /// The file this command line writes itself and never tells the runtime
+    /// of: `target frame --out`.
     pub out: Option<String>,
+    /// Those a look at a disk writes: `audit --draft`, `--findings`.
+    pub files: Vec<WriteTo>,
 }
 
 impl std::fmt::Debug for MethodInvocation {
@@ -109,6 +111,7 @@ impl std::fmt::Debug for MethodInvocation {
             .field("json", &self.json)
             .field("wait", &self.wait)
             .field("out", &self.out)
+            .field("files", &self.files)
             .finish()
     }
 }
@@ -172,20 +175,41 @@ fn append_usage_argument(usage: &mut String, arg: &CliArg) {
 pub fn argument_token(arg: &CliArg) -> String {
     let value = sysemble_api::i18n::tr(crate::lang::current(), arg.value_name.unwrap_or("VALUE"));
     match (arg.option, arg.kind) {
-        (Some(option), CliValueKind::Bool) => option.to_string(),
+        (Some(option), CliValueKind::Bool | CliValueKind::Off) => option.to_string(),
+        (Some(option), CliValueKind::Extra) => format!("{option}[=<{value}>]"),
         (Some(option), _) => format!("{option} <{value}>"),
         (None, _) => format!("<{value}>"),
     }
+}
+
+/// What of the result goes into which file of the person's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteTo {
+    /// The field that asked for it, which is also where it is in the result.
+    pub field: &'static str,
+    pub path: String,
+}
+
+/// The arguments of a method, as they are sent, and the files that are written
+/// here when the answer has come ([`CliValueKind::WriteTo`]).
+#[derive(Debug)]
+pub struct Arguments {
+    pub params: Value,
+    pub files: Vec<WriteTo>,
 }
 
 /// Parse the tokens after the command path into the method's params object.
 ///
 /// `tokens` still contains the `--` marker (and everything after it); global
 /// options have already been removed by `command.rs`.
-pub fn parse_arguments(spec: &'static MethodSpec, tokens: &[String]) -> Result<Value, CliError> {
+pub fn parse_arguments(
+    spec: &'static MethodSpec,
+    tokens: &[String],
+) -> Result<Arguments, CliError> {
     let mut values: Map<String, Value> = Map::new();
     let mut positionals: Vec<String> = Vec::new();
     let mut trailing: Vec<String> = Vec::new();
+    let mut files = Vec::new();
     let mut after_double_dash = false;
     let mut seen: Vec<&'static str> = Vec::new();
     let has_trailing = spec.cli_args.iter().any(|arg| arg.trailing);
@@ -220,12 +244,20 @@ pub fn parse_arguments(spec: &'static MethodSpec, tokens: &[String]) -> Result<V
             }
             seen.push(arg.field);
 
-            if arg.kind == CliValueKind::Bool {
+            if matches!(arg.kind, CliValueKind::Bool | CliValueKind::Off) {
                 if inline.is_some() {
                     return Err(CliError::invalid(format!("`{name}` does not take a value"))
                         .with_next(usage(spec)));
                 }
-                values.insert(arg.field.to_string(), Value::Bool(true));
+                let on = arg.kind == CliValueKind::Bool;
+                values.insert(arg.field.to_string(), Value::Bool(on));
+                continue;
+            }
+            if arg.kind == CliValueKind::Extra {
+                // Never the next word: that may be a positional.
+                let extra = extra_value(arg, name, inline.as_deref())
+                    .map_err(|error| error.with_next(usage(spec)))?;
+                values.insert(arg.field.to_string(), extra);
                 continue;
             }
 
@@ -244,6 +276,18 @@ pub fn parse_arguments(spec: &'static MethodSpec, tokens: &[String]) -> Result<V
                     next.clone()
                 }
             };
+            if arg.kind == CliValueKind::WriteTo {
+                if value.is_empty() {
+                    return Err(CliError::invalid(format!("`{name}` requires a file path"))
+                        .with_next(usage(spec)));
+                }
+                values.insert(arg.field.to_string(), Value::Bool(true));
+                files.push(WriteTo {
+                    field: arg.field,
+                    path: value,
+                });
+                continue;
+            }
             insert_value(&mut values, arg, &value).map_err(|error| error.with_next(usage(spec)))?;
             continue;
         }
@@ -338,7 +382,22 @@ pub fn parse_arguments(spec: &'static MethodSpec, tokens: &[String]) -> Result<V
     if !problems.is_empty() {
         return Err(CliError::invalid(problems.join("; ")).with_next(usage(spec)));
     }
-    Ok(params)
+    Ok(Arguments { params, files })
+}
+
+/// `--openscap` is `{}`, and `--openscap=general` is `{"profile": "general"}`.
+fn extra_value(arg: &CliArg, name: &str, inline: Option<&str>) -> Result<Value, CliError> {
+    let mut extra = Map::new();
+    if let Some(value) = inline {
+        if value.is_empty() {
+            return Err(CliError::invalid(format!(
+                "`{name}=` has nothing after the `=`; leave the `=` out or write a value"
+            )));
+        }
+        let key = arg.value_name.unwrap_or("value").to_lowercase();
+        extra.insert(key, Value::String(value.to_string()));
+    }
+    Ok(Value::Object(extra))
 }
 
 fn missing_argument(spec: &MethodSpec, arg: &CliArg) -> CliError {
@@ -357,7 +416,8 @@ fn insert_value(
 ) -> Result<(), CliError> {
     let label = arg.option.unwrap_or(arg.value_name.unwrap_or(arg.field));
     let converted = match arg.kind {
-        CliValueKind::Bool => {
+        // An option of these kinds is taken before; a positional is none.
+        CliValueKind::Bool | CliValueKind::Off | CliValueKind::Extra | CliValueKind::WriteTo => {
             return Err(CliError::invalid(format!(
                 "`{label}` does not take a value"
             )));
@@ -568,7 +628,7 @@ fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
     match arg.kind {
         CliValueKind::Enum => format!("{option}={}", arg.choices[0]),
         CliValueKind::Integer => format!("{option}={}", integer_sample(spec, arg)),
-        CliValueKind::Bool => option.to_string(),
+        CliValueKind::Bool | CliValueKind::Off => option.to_string(),
         CliValueKind::Strings if arg.field == "keys" => format!("{option}=enter"),
         CliValueKind::Strings if arg.field == "pointer" => format!("{option}=click:10,20"),
         _ => format!("{option}={}", text_sample(arg)),
@@ -588,7 +648,7 @@ fn sample_arguments_excluding(
         }
         if let Some(option) = arg.option {
             match arg.kind {
-                CliValueKind::Bool => args.push(option.to_string()),
+                CliValueKind::Bool | CliValueKind::Off => args.push(option.to_string()),
                 CliValueKind::Enum => args.push(format!("{option}={}", arg.choices[0])),
                 CliValueKind::Integer => {
                     args.push(format!("{option}={}", integer_sample(spec, arg)))
@@ -596,9 +656,10 @@ fn sample_arguments_excluding(
                 CliValueKind::Map => args.push(format!("{option}=SAMPLE=value")),
                 CliValueKind::Strings => args.push(format!("{option}=sample")),
                 CliValueKind::FileOrStdin => args.push(format!("{option}={script_path}")),
-                CliValueKind::String | CliValueKind::Path => {
-                    args.push(format!("{option}={}", text_sample(arg)))
-                }
+                CliValueKind::String
+                | CliValueKind::Path
+                | CliValueKind::Extra
+                | CliValueKind::WriteTo => args.push(format!("{option}={}", text_sample(arg))),
             }
         }
     }
@@ -628,7 +689,7 @@ mod tests {
 
     fn parse(spec: &'static MethodSpec, args: &[&str]) -> Result<Value, CliError> {
         let tokens: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        parse_arguments(spec, &tokens)
+        parse_arguments(spec, &tokens).map(|arguments| arguments.params)
     }
 
     fn temp_script(label: &str) -> (std::path::PathBuf, String) {
@@ -667,13 +728,14 @@ mod tests {
 
     fn option_value(arg: &CliArg) -> Option<String> {
         match arg.kind {
-            CliValueKind::Bool => None,
+            CliValueKind::Bool | CliValueKind::Off | CliValueKind::Extra => None,
             CliValueKind::Integer => Some(arg.default.unwrap_or("1").to_string()),
             CliValueKind::Enum => Some(arg.choices.first().copied().unwrap_or("x").to_string()),
             CliValueKind::Map => Some("SAMPLE=value".to_string()),
-            CliValueKind::Strings | CliValueKind::String | CliValueKind::Path => {
-                Some(text_sample(arg).to_string())
-            }
+            CliValueKind::Strings
+            | CliValueKind::String
+            | CliValueKind::Path
+            | CliValueKind::WriteTo => Some(text_sample(arg).to_string()),
             CliValueKind::FileOrStdin => Some("sample".to_string()),
         }
     }
@@ -885,7 +947,18 @@ mod tests {
                         arg.field
                     );
                     match arg.kind {
-                        CliValueKind::Bool => assert_eq!(actual.unwrap(), true, "{}", spec.name),
+                        CliValueKind::Bool | CliValueKind::WriteTo => {
+                            assert_eq!(actual.unwrap(), true, "{}", spec.name)
+                        }
+                        CliValueKind::Off => assert_eq!(actual.unwrap(), false, "{}", spec.name),
+                        CliValueKind::Extra => assert_eq!(
+                            actual.unwrap(),
+                            &serde_json::json!({
+                                arg.value_name.unwrap().to_lowercase(): text_sample(arg),
+                            }),
+                            "{}",
+                            spec.name
+                        ),
                         CliValueKind::Integer => {
                             let expected: u64 = integer_sample(spec, arg).parse().unwrap();
                             assert_eq!(actual.unwrap(), expected, "{}", spec.name);
@@ -991,6 +1064,74 @@ mod tests {
         )
         .unwrap();
         assert_eq!(params["loss_pct"], 2.5);
+    }
+
+    /// `audit`: an extra that stands alone, one that is turned off, and a
+    /// file that is written here.
+    #[test]
+    fn the_options_of_a_look_at_a_disk() {
+        let spec = sysemble_api::find("audit.run").unwrap();
+        let taken = |args: &[&str]| {
+            let tokens: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            parse_arguments(spec, &tokens)
+        };
+        let plain = taken(&["dev", "out/disk.raw"]).unwrap();
+        assert_eq!(
+            plain.params,
+            serde_json::json!({"env": "dev", "image": "out/disk.raw"})
+        );
+        assert_eq!(plain.files, []);
+        // The word after a bare `--openscap` is not its value.
+        let all = taken(&[
+            "--openscap",
+            "out/disk.raw",
+            "--no-exam",
+            "--draft",
+            "new/system.yaml",
+            "--findings=all.jsonl",
+            "--system=system.yaml",
+        ])
+        .unwrap();
+        assert_eq!(
+            all.params,
+            serde_json::json!({
+                "image": "out/disk.raw", "openscap": {}, "exam": false, "draft": true,
+                "findings": true, "system": "system.yaml",
+            })
+        );
+        let files = [("draft", "new/system.yaml"), ("findings", "all.jsonl")];
+        let files = files.map(|(field, path)| WriteTo {
+            field,
+            path: path.to_string(),
+        });
+        assert_eq!(all.files, files);
+        let named = taken(&["out/disk.raw", "--openscap=cis_level1_server"]).unwrap();
+        assert_eq!(
+            named.params["openscap"],
+            serde_json::json!({"profile": "cis_level1_server"})
+        );
+        for (args, word) in [
+            (vec!["d.raw", "--openscap="], "nothing after the `=`"),
+            (vec!["d.raw", "--openscap=a b"], "not a name"),
+            (vec!["d.raw", "--no-exam=true"], "does not take a value"),
+            (vec!["d.raw", "--draft"], "requires a value"),
+            (vec!["d.raw", "--draft="], "requires a file path"),
+            (vec!["d.raw", "--no-openscap"], "unknown option"),
+            (vec!["d.raw", "--profile", "cis"], "unknown option"),
+            (vec!["--no-exam"], "missing required argument"),
+        ] {
+            let error = taken(&args).unwrap_err().to_string();
+            assert!(error.contains(word), "{args:?}: {error}");
+        }
+        let usage = usage(spec);
+        for part in [
+            "[--openscap[=<PROFILE>]]",
+            "[--no-exam]",
+            "[--draft <FILE>]",
+            "[--findings <FILE>]",
+        ] {
+            assert!(usage.contains(part), "{usage}");
+        }
     }
 
     #[test]

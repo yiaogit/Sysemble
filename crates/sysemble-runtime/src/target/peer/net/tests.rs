@@ -1371,3 +1371,5 @@ fn beside_a_way_out_the_guest_gets_an_address_and_no_route() {
 
 #[path = "ports_tests.rs"]
 mod ports_tests;
+#[path = "sweep_tests.rs"]
+mod sweep_tests;

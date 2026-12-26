@@ -6,20 +6,24 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use sysemble_api::{
-    definitions_of_cell, matrix_verdict, About, ApiError, CheckDefinition, CheckResult,
+    definitions_of_cell, matrix_verdict, About, ApiError, AuditStep, CheckDefinition, CheckResult,
     CheckRunParams, CheckRunStarted, ErrorCode, MatrixCellResult, MatrixSetting, Protection,
     Reason, Tally, TargetDefinition, Verdict, COPY_MAX_BYTES,
 };
 
+use super::audit_looks::AtShared;
+use super::audits::LooksAhead;
 use super::peers::{check_v2_peer_refusal, peer_step_refusal, PeerGate};
 use super::probe_gate::no_checker_for_a_probe;
 use super::Supervisor;
 use crate::artifacts;
-use crate::check::bench::{Bench, Rig};
+use crate::audit::Look;
+use crate::check::bench::{not_here, Bench, Rig};
 use crate::check::site::{Site, SiteBench};
 use crate::check::{exit_code_of, Executor, RigExecutor, WallClock};
 use crate::jobs::{HostJobContext, Judged};
@@ -199,6 +203,10 @@ impl Supervisor {
             .with_next(format!("remove it first: sysemble target down {name}")));
         }
 
+        // The disk to be looked at, and room for the machine that does it.
+        let root = PathBuf::from(&record.repo.host);
+        let looks = self.looks_ahead(&definition, &alone, &root, false)?;
+
         // A peer target is in the host's memory budget and counts against
         // the two peer targets a workspace may have (MP2 contract item 5).
         // After the agent's BUSY check above, so that a target the agent
@@ -245,7 +253,15 @@ impl Supervisor {
             .jobs
             .spawn_host_judged(KIND, Some(name), session, move |job| {
                 let _held = (held, room);
-                Ok(supervisor.run_check(&env, &owner, &definition, &target_text, repeat, &job))
+                Ok(supervisor.run_check(
+                    &env,
+                    &owner,
+                    &definition,
+                    (&target_text, &target),
+                    repeat,
+                    (looks.as_ref(), &root),
+                    &job,
+                ))
             })?;
         place.named(&job);
         Ok(CheckRunStarted { job })
@@ -340,21 +356,30 @@ impl Supervisor {
         Ok(())
     }
 
-    /// The job behind `check.run`.
+    /// The job behind `check.run`. `ahead` and `root` are for a check that
+    /// wants the target's disk looked at.
+    #[allow(clippy::too_many_arguments)]
     fn run_check(
         &self,
         name: &str,
         session: &str,
         definition: &CheckDefinition,
-        target_text: &[u8],
+        (target_text, target): (&[u8], &TargetDefinition),
         repeat: u32,
+        (ahead, root): (Option<&LooksAhead>, &Path),
         job: &HostJobContext,
     ) -> Judged {
+        let looks = ahead.map(|ahead| ahead.begin(self, job));
         let site = WorkspaceSite {
             supervisor: self,
             name,
             session,
             target: MAIN.to_string(),
+            audited: looks.as_ref().map(|looks| AtShared {
+                looks,
+                root,
+                image: &target.image,
+            }),
         };
         let bench = SiteBench::new(&site, target_text);
         let clock = WallClock::new();
@@ -395,6 +420,8 @@ struct WorkspaceSite<'a> {
     session: &'a str,
     /// Which of the workspace's targets: `main` for `check/v1`.
     target: String,
+    /// Its disk as it was handed in, for a check that wants it looked at.
+    audited: Option<AtShared<'a>>,
 }
 
 impl Site for WorkspaceSite<'_> {
@@ -459,6 +486,13 @@ impl Site for WorkspaceSite<'_> {
     fn start_again(&self, target: &Target<'_>, hosting_memory_mb: u64) -> Result<(), ApiError> {
         self.supervisor
             .start_again_for_check(self.name, target, hosting_memory_mb)
+    }
+
+    fn look_at_disk(&self, step: &AuditStep, wanted: &dyn Fn() -> bool) -> Result<Look, ApiError> {
+        match self.audited {
+            Some(at) => at.look(step, wanted),
+            None => Err(not_here("have a disk looked at")),
+        }
     }
 }
 
@@ -587,6 +621,9 @@ impl Supervisor {
             }
         }
 
+        let root = PathBuf::from(&record.repo.host);
+        let looks = self.looks_ahead(&definition, &targets, &root, false)?;
+
         let place = self
             .checks
             .take(name.to_string())
@@ -622,6 +659,7 @@ impl Supervisor {
                         },
                         memory_mb,
                         repeat,
+                        (looks.as_ref(), &root),
                         &job,
                     ))
                 })?;
@@ -640,8 +678,10 @@ impl Supervisor {
         targets: &Targets<'_>,
         memory_mb: u64,
         repeat: u32,
+        (ahead, root): (Option<&LooksAhead>, &Path),
         job: &HostJobContext,
     ) -> Judged {
+        let looks = ahead.map(|ahead| ahead.begin(self, job));
         let say = |line: &str| {
             let _ = job.progress(line);
         };
@@ -710,6 +750,11 @@ impl Supervisor {
                             name,
                             session,
                             target: target.clone(),
+                            audited: looks.as_ref().map(|looks| AtShared {
+                                looks,
+                                root,
+                                image: &definitions[target].image,
+                            }),
                         },
                     )
                 })

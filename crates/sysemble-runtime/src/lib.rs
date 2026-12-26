@@ -13,6 +13,7 @@
 pub mod approval;
 pub mod archive;
 pub mod artifacts;
+pub mod audit;
 pub mod baseline;
 pub mod bisect;
 pub mod bundle;

@@ -8,6 +8,8 @@ use sysemble_core::{
     load_spec, resolve_plan, validate_spec, Diagnostic, SpecError, Stage, API_VERSION, VERSION,
 };
 
+use sysemble_runtime::audit::declaration;
+
 use crate::args::{self, Command, HelpTopic};
 use crate::output;
 
@@ -76,15 +78,25 @@ pub fn run(args: &[String]) -> u8 {
 
 /// `sysemble validate <file> [--json]`.
 fn validate_command(file: &str, json: bool) -> u8 {
+    // The declaration of a system says by its `apiVersion` that it is one;
+    // every other file is taken for a build spec.
+    let declaration = std::fs::read_to_string(file)
+        .ok()
+        .filter(|text| declaration::claims_to_be_one(text));
+    if let Some(text) = declaration {
+        return report_diagnostics(&output::declaration_diagnostics(&text), json);
+    }
+
     let spec = match load_spec(Path::new(file)) {
         Ok(spec) => spec,
         Err(error) => return report_spec_error(&error, json),
     };
+    report_diagnostics(&validate_spec(&spec), json)
+}
 
-    let diagnostics = validate_spec(&spec);
-
+fn report_diagnostics(diagnostics: &[Diagnostic], json: bool) -> u8 {
     if json {
-        match output::diagnostics_json(&diagnostics) {
+        match output::diagnostics_json(diagnostics) {
             Ok(encoded) => println!("{encoded}"),
             Err(error) => {
                 eprintln!("error: cannot encode diagnostics as JSON: {error}");
@@ -92,7 +104,7 @@ fn validate_command(file: &str, json: bool) -> u8 {
             }
         }
     } else {
-        for diagnostic in &diagnostics {
+        for diagnostic in diagnostics {
             eprintln!("{}", output::diagnostic_line(diagnostic));
         }
     }
@@ -202,18 +214,18 @@ pub fn help_page(topic: HelpTopic) -> String {
         HelpTopic::Validate => sysemble_api::i18n::tr(
             lang,
             "sysemble validate\n\n\
-             解析一个构建规格并报告校验诊断。\n\n\
+             解析一个构建规格或系统说明书，并报告校验诊断。\n\n\
              用法：sysemble validate <file> [--json]\n\n\
              参数：\n\
-             \x20 <file>      构建规格文件的路径（buildspec.yaml，也接受 JSON）\n\n\
+             \x20 <file>      构建规格（buildspec.yaml，也接受 JSON）或系统说明书（apiVersion 是 sysemble.dev/system/v1）的路径\n\n\
              选项：\n\
              \x20 --json      把诊断作为格式化的 JSON 数组打印到标准输出\n\
              \x20 -h, --help  显示这份帮助\n\n\
              诊断写到标准错误，格式是 `error[code] /path: message`。\n\n\
              退出码：\n\
              \x20 0  没有校验错误（仍可能打印警告）\n\
-             \x20 1  有校验错误，或规格解析不了\n\
-             \x20 2  用法错误或规格文件读不了\n",
+             \x20 1  有校验错误，或文件解析不了\n\
+             \x20 2  用法错误或文件读不了\n",
         )
         .to_string(),
         HelpTopic::Plan => sysemble_api::i18n::tr(

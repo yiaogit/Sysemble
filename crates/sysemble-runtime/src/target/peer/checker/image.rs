@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use sysemble_api::Arch;
 
+use super::super::own_image::{self, Kind};
+pub use super::super::own_image::{Disk, Manifest, OwnImage as CheckerImage};
 use super::PROTOCOL;
-use crate::supervisor::arch::{named, wrong_image};
 
 pub const IMAGE_NAME: &str = "sysemble-checker";
 /// The version this runtime uses; the same as `engine/vm/checker/version`.
@@ -18,82 +18,26 @@ pub const IMAGE_DIR_ENV: &str = "SYSEMBLE_CHECKER_IMAGE_DIR";
 /// A checker's image is a few tens of megabytes; one of this size is not one.
 pub const DISK_MAX: u64 = 1 << 30;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Disk {
-    pub path: String,
-    pub size_bytes: u64,
-    pub sha256: String,
-}
+pub const KIND: Kind = Kind {
+    name: IMAGE_NAME,
+    version: IMAGE_VERSION,
+    protocol: PROTOCOL,
+    manifest_file: MANIFEST_FILE,
+    disk_file: "checker.img",
+    dir_env: IMAGE_DIR_ENV,
+    build_dir: "engine/vm/checker/build",
+    disk_max: DISK_MAX,
+    machine: "checker",
+};
 
-/// The parts of the manifest the runtime goes by.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Manifest {
-    pub schema: u64,
-    pub name: String,
-    pub version: String,
-    pub protocol: u64,
-    pub arch: String,
-    pub disk: Disk,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckerImage {
-    pub dir: PathBuf,
-    pub manifest: Manifest,
-}
-
-/// The image in `dir`, or why there is none to use on a host with the
-/// processor `host` (`None`: not known, and not looked at). Whether the disk
-/// is the one the manifest names is known once it has been taken and hashed.
+/// See [`own_image::load`].
 pub fn load(dir: &Path, host: Option<Arch>) -> Result<CheckerImage, String> {
-    let text = std::fs::read(dir.join(MANIFEST_FILE))
-        .map_err(|error| format!("{MANIFEST_FILE} cannot be read: {error}"))?;
-    let manifest: Manifest = serde_json::from_slice(&text)
-        .map_err(|error| format!("{MANIFEST_FILE} is not a checker's manifest: {error}"))?;
-    if manifest.schema != 1 || manifest.name != IMAGE_NAME || named(&manifest.arch).is_none() {
-        return Err(format!("{MANIFEST_FILE} is not a checker's"));
-    }
-    if let Some(why) = wrong_image(Some(&manifest.arch), host) {
-        return Err(why);
-    }
-    if manifest.version != IMAGE_VERSION || manifest.protocol != PROTOCOL {
-        return Err(format!(
-            "it is version {} (protocol {}), and this runtime uses {IMAGE_VERSION} (protocol {PROTOCOL})",
-            manifest.version, manifest.protocol
-        ));
-    }
-    let disk = &manifest.disk;
-    if disk.path.is_empty() || disk.path.starts_with('.') || disk.path.contains('/') {
-        return Err("the manifest's disk is not a plain file name".to_string());
-    }
-    if disk.sha256.len() != 64 || !disk.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("the manifest's digest is not one".to_string());
-    }
-    let size = std::fs::symlink_metadata(dir.join(&disk.path))
-        .map_err(|error| format!("{} is not there: {error}", disk.path))?
-        .len();
-    if size != disk.size_bytes || size == 0 || size > DISK_MAX || !size.is_multiple_of(512) {
-        return Err(format!(
-            "{} is {size} bytes, the manifest says {}",
-            disk.path, disk.size_bytes
-        ));
-    }
-    Ok(CheckerImage {
-        dir: dir.to_path_buf(),
-        manifest,
-    })
+    own_image::load(&KIND, dir, host)
 }
 
-/// The first of `dirs` with an image to use on `host`, or each with why not.
+/// See [`own_image::find`].
 pub fn find(dirs: &[PathBuf], host: Option<Arch>) -> Result<CheckerImage, String> {
-    let mut reasons = Vec::new();
-    for dir in dirs {
-        match load(dir, host) {
-            Ok(image) => return Ok(image),
-            Err(why) => reasons.push(format!("{}: {why}", dir.display())),
-        }
-    }
-    Err(reasons.join("; "))
+    own_image::find(&KIND, dirs, host)
 }
 
 #[cfg(test)]

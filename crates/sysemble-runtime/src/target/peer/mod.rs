@@ -15,6 +15,9 @@
 //! * [`keymap`] — the emulator's key names as the host's keys.
 //! * [`local_images`](crate::local_images) — the images a person installed.
 //! * [`net`] — the network card's other end: SSH in, nothing out (P1b).
+//! * [`own_image`] — the images of the checker and the reader.
+//! * [`reader`] — the machine that looks at a system's disk from outside
+//!   (AU contract).
 //! * [`room`] — the memory of machines, counted from before their launch.
 //! * [`PeerDriver`] — the driver interface for a peer target.
 
@@ -24,6 +27,8 @@ pub mod devices;
 pub mod fake;
 pub mod keymap;
 pub mod net;
+pub mod own_image;
+pub mod reader;
 pub mod room;
 pub mod suspend;
 
@@ -303,11 +308,22 @@ impl Machine {
 pub struct PeerMachines {
     machines: Mutex<BTreeMap<String, Arc<Mutex<Machine>>>>,
     rooms: Arc<Rooms>,
+    /// How many ports a millisecond a look at all of them asks; `None`: the
+    /// forwarder's own pace.
+    sweep_per_ms: Option<u64>,
 }
 
 impl PeerMachines {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same, asking all ports of a machine at another pace (tests: a
+    /// stand-in has no packet filter to be careful of).
+    pub fn sweeping_at(sweep_per_ms: Option<u64>) -> Self {
+        let mut machines = Self::default();
+        machines.sweep_per_ms = sweep_per_ms;
+        machines
     }
 
     fn get(&self, instance: &Instance) -> Option<Arc<Mutex<Machine>>> {
@@ -1023,12 +1039,16 @@ impl PeerDriver {
         let (forwarder, card) = match state.network_port {
             Some(port) => {
                 let socket = self.socket_of(instance)?;
-                let (forwarder, card) = if outbound {
-                    net::Forwarder::start_beside_a_way_out(&socket, port)
-                } else {
-                    net::Forwarder::start(&socket, port)
-                }
-                .map_err(|error| io_error("the peer target's network cannot be made", error))?;
+                let usual = net::Config::default();
+                let config = net::Config {
+                    port,
+                    // Beside a card that reaches out this one is not the way.
+                    offer_route: !outbound,
+                    sweep_per_ms: self.machines.sweep_per_ms.unwrap_or(usual.sweep_per_ms),
+                    ..usual
+                };
+                let (forwarder, card) = net::Forwarder::start_as(&socket, config)
+                    .map_err(|error| io_error("the peer target's network cannot be made", error))?;
                 spec.network = true;
                 (Some(forwarder), Some(card))
             }
@@ -1838,8 +1858,30 @@ impl TargetDriver for PeerDriver {
         instance: &Instance,
         question: super::outside::Question,
     ) -> Result<sysemble_api::OutsideProbeRecord, DriverError> {
-        self.reached(instance)?
-            .look_from_outside(instance, question)
+        if question != super::outside::Question::EveryPort {
+            return self
+                .reached(instance)?
+                .look_from_outside(instance, question);
+        }
+        // Not held while the ports are asked: that takes a while, and the
+        // machine's status is served meanwhile.
+        let ports = self
+            .running(instance)?
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .net
+            .as_ref()
+            .map(net::Forwarder::ports)
+            .ok_or_else(|| {
+                driver_error(
+                    DriverErrorKind::Invalid,
+                    format!(
+                        "the ports of the peer target `{}` cannot be looked at: it has no network card",
+                        self.name
+                    ),
+                )
+            })?;
+        super::outside::every_port(ports.sweep(question.limit(), &|| true))
     }
 }
 

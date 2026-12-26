@@ -1,0 +1,8 @@
+# The disk the example looks at. `arch` is the processor the system is for.
+apiVersion: sysemble.dev/target/v1
+image: out/fieldbox.raw
+arch: aarch64
+backend: peer
+cpus: 1
+memory_mb: 512
+network: none

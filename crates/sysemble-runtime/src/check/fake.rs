@@ -13,14 +13,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use sysemble_api::{
-    About, AccessChannel, ApiError, DisplayMode, ErrorCode, FrameInfo, InputSink, LinkConditions,
-    Stage, StageReached, TargetCopyResult, TargetExecResult, TargetState, TargetStatusResult,
-    TargetUiResult, TargetWaitResult, TextSource, UiLine,
+    About, AccessChannel, ApiError, AuditStep, DisplayMode, ErrorCode, FrameInfo, InputSink,
+    LinkConditions, Stage, StageReached, TargetCopyResult, TargetExecResult, TargetState,
+    TargetStatusResult, TargetUiResult, TargetWaitResult, TextSource, UiLine,
 };
 
 use super::bench::{
     Bench, Clock, ClockChange, LinkChange, Probe, ProbeOutcome, Refusal, Rig, Stopped,
 };
+use crate::audit::Look;
 use crate::target::wait::{Condition, Sight};
 
 /// One scripted answer.
@@ -41,6 +42,10 @@ pub enum Reply {
     Ran(TargetExecResult),
     /// `sha256` is this.
     Digest(String),
+    /// `look_at_disk` came to this.
+    Looked(Box<Look>),
+    /// `keep_look` put the report here.
+    Kept(String),
 }
 
 type Change = Box<dyn FnOnce(&mut State)>;
@@ -559,6 +564,29 @@ impl Bench for FakeBench {
 
     fn run_ended(&self, run: u32) {
         self.told.borrow_mut().push(format!("run-ended {run}"));
+    }
+
+    fn look_at_disk(
+        &self,
+        _step: &AuditStep,
+        _wanted: &dyn Fn() -> bool,
+    ) -> Result<Look, ApiError> {
+        match self.take("look_at_disk", "look_at_disk".to_string()) {
+            Reply::Looked(look) => Ok(*look),
+            Reply::Error(error) => Err(error),
+            _ => panic!("the script does not say what is on the disk"),
+        }
+    }
+
+    fn keep_look(&self, _look: &Look, report: Option<&[u8]>) -> std::io::Result<Option<String>> {
+        match self.take(
+            "keep_look",
+            format!("keep_look(report: {})", report.is_some()),
+        ) {
+            Reply::Kept(file) => Ok(report.map(|_| file)),
+            Reply::Error(error) => Err(std::io::Error::other(error.message)),
+            _ => Ok(None),
+        }
     }
 }
 

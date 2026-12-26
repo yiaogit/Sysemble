@@ -806,7 +806,7 @@
   // system is to choose the port, `target` when it is the workspace's own.
   // Its names have no spaces.
   function forwardAsked(summary) {
-    const asked = /^open (?:(127\.0\.0\.1:[0-9]+)|a free port of 127\.0\.0\.1) on this Mac to port ([0-9]+) of (?:target (\S+) of )?workspace (\S+)$/.exec(String(summary || ""));
+    const asked = /^open (?:(127\.0\.0\.1:[0-9]+)|a free port of 127\.0\.0\.1) on this (?:Mac|computer) to port ([0-9]+) of (?:target (\S+) of )?workspace (\S+)$/.exec(String(summary || ""));
     return asked ? { address: asked[1] || null, guestPort: Number(asked[2]), target: asked[3] || null, env: asked[4] } : null;
   }
 
@@ -1502,13 +1502,15 @@
   // A key going down or up, for the fast path: the physical key goes to
   // the target as it is. Nothing is sent while a command key is held, nor
   // the command keys themselves: those are this computer's. The answer is
-  // what to send, in order (nothing: an empty list).
-  function fastKeys(event, down) {
+  // what to send, in order (nothing: an empty list). `host` is the system of
+  // this computer.
+  function fastKeys(event, down, host) {
     const code = String(event.code || "");
     if (!code || code.startsWith("Meta") || code.startsWith("OS") || event.metaKey) return [];
-    // This computer reports the lock key as going down when the lock goes
-    // on and up when it goes off; the target wants a whole press each time.
-    if (code === "CapsLock") {
+    // A Mac reports the lock key as going down when the lock goes on and up
+    // when it goes off; the target wants a whole press each time. Linux
+    // reports it like any other key.
+    if (code === "CapsLock" && host !== "linux") {
       return [
         { kind: "key", code, down: true },
         { kind: "key", code, down: false },
@@ -2289,6 +2291,8 @@
       return { is: "pair", kind: "probe", claim: null, base: result.control || null, head, sensitive, mark: sensitive === null ? null : sensitive ? "sensitive" : "insensitive", check: result.check || null, defect: result.defect || null, why: result.why || null };
     }
     if (kind === "verify.replay") return { is: "replay", ...replayView(result) };
+    // A look at a disk by itself: its exit code says only what this does.
+    if (kind === "audit.run") return { is: "audit", image: result.image || null, verdict: result.verdict || "inconclusive", detail: result.detail || null };
     if (kind === "evidence.sign") return { is: "signed", evidence: result.evidence, dir: result.dir, identity: result.identity, key: result.key_fingerprint, signature: result.signature, signers: result.signers, manifest: result.manifest_sha256 };
     if (kind === "image.export" || kind === "checkpoint.export") return { is: "file", file: result.file, bytes: result.bytes, manifest: result.manifest_sha256, state: result.state_sha256 || null, withheld: Array.isArray(result.withheld) ? result.withheld : [] };
     if (kind === "image.import") return { is: "image", image: result.image, disk: result.kind === "disk", dir: result.dir, again: Boolean(result.already_there) };
@@ -2357,11 +2361,86 @@
     };
   }
 
-  // The sentence the runtime puts on every inventory; the page has it in both
-  // languages, and shows any other as it came.
+  // A look at every TCP port of a machine, made by the runtime at the other
+  // end of its network card (design 0038): `extra` are the open ones that the
+  // check does not allow. Null for any other step.
+  function everyPort(step) {
+    const probe = step && step.probe;
+    if (!probe || probe.seen !== "every_port" || !probe.ports) return null;
+    const open = Array.isArray(probe.ports.open) ? probe.ports.open : [];
+    const asked = (step.params && step.params.probe) || {};
+    const allowed = Array.isArray(asked.tcp_only) ? asked.tcp_only : [];
+    return {
+      open,
+      count: probe.ports.open_count || open.length,
+      closed: probe.ports.closed || 0,
+      silent: probe.ports.no_answer || 0,
+      extra: open.filter((port) => !allowed.includes(port)),
+      s: Math.ceil((probe.elapsed_ms || 0) / 1000),
+    };
+  }
+
+  // The sentences the runtime puts on every inventory and on every look at a
+  // disk; the page has them in both languages, and shows any other as it came.
   const SBOM_STATEMENT =
     "This is what the package manager of the running sealed copy reported. Files copied in by hand, the contents of containers and the packages of language package managers (pip, npm, cargo and the like) are not in it.";
   const statementKnown = (text) => text === SBOM_STATEMENT;
+  const AUDIT_STATEMENT =
+    "This is what was on the disk as it was handed in, not what a running system does: kernel parameters, listening ports and files made at boot are not in it. What a finding says can happen follows from the disk alone; whether something else in the running system prevents it, a security module for one, is not known. Finding nothing means nothing was found by the listed rules; it does not mean that the system is secure or meets a standard, and a reference only says that a rule has to do with it. A file system made to attack the machine that reads it could forge the result.";
+  const auditStatementKnown = (text) => text === AUDIT_STATEMENT;
+
+  // A look at a system's disk (design 0038), for the item of its step: how the
+  // rules came out, and which did not hold. `rules` is what `audit.rules`
+  // answered, for their titles; one it does not know keeps its own name. What
+  // was found comes first, then what nobody could say, the worst of each first.
+  const SEVERITIES = ["critical", "high", "medium", "low"];
+  const AUDIT_STATES = ["found", "unanswered", "missed", "accepted"];
+  function auditView(step, rules) {
+    const record = step && step.audit;
+    if (!record || !record.counts) return null;
+    const known = new Map((Array.isArray(rules) ? rules : []).map((rule) => [rule.id, rule]));
+    const lines = (Array.isArray(record.open) ? record.open : []).map((rule) => {
+      const about = known.get(rule.id) || {};
+      const accepted = rule.accepted || 0;
+      const left = Math.max(0, (rule.count || 0) - accepted);
+      const first = Array.isArray(rule.first) ? rule.first : [];
+      return {
+        id: String(rule.id),
+        title: about.title || String(rule.id),
+        why: about.why || null,
+        severity: SEVERITIES.includes(rule.severity) ? rule.severity : "low",
+        state:
+          rule.outcome === "fail" ? (left > 0 ? "found" : "accepted")
+          : rule.outcome === "not_answered" ? "unanswered"
+          : "missed",
+        // It passed over the defect planted for it: what it did not find says
+        // nothing about this system.
+        blind: rule.exam === "missed",
+        planted: rule.planted || 1,
+        noticed: rule.noticed || 0,
+        n: left,
+        accepted,
+        first,
+        more: Math.max(0, left - first.length),
+      };
+    });
+    const rank = (line) => AUDIT_STATES.indexOf(line.state) * SEVERITIES.length + SEVERITIES.indexOf(line.severity);
+    lines.sort((a, b) => rank(a) - rank(b));
+    const counts = record.counts;
+    const scap = record.openscap;
+    return {
+      declared: record.declared || null,
+      pass: counts.pass || 0,
+      fail: counts.fail || 0,
+      unanswered: counts.not_answered || 0,
+      na: counts.not_applicable || 0,
+      lines,
+      scap: scap && scap.counts ? { content: scap.content, profile: scap.profile, pass: scap.counts.pass || 0, fail: scap.counts.fail || 0 } : null,
+      file: record.file || null,
+      sha256: record.sha256 || null,
+      statement: record.statement || "",
+    };
+  }
 
   // The software inventories of a verdict, one for each target that has one.
   // Of several executions the first counts, as for `evidence.sbom_diff`.
@@ -2530,6 +2609,7 @@
   function healthAdvice(check) {
     if (!check || check.ok) return null;
     if (check.kind === "helper" || check.kind === "guest_tool") return "reinstall";
+    if (check.kind === "host") return "host";
     if (check.kind === "base_image" || check.kind === "image") return "image";
     if (check.kind === "cli") return "cli";
     if (check.kind === "skill") return "skill";
@@ -2621,6 +2701,9 @@
     jobOutcome,
     replayView,
     outsideLook,
+    everyPort,
+    auditView,
+    auditStatementKnown,
     statementKnown,
     inventoriesOf,
     inventoryPairs,

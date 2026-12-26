@@ -18,7 +18,7 @@ use super::Supervisor;
 use crate::home::HomeLayout;
 use crate::i18n::tr;
 use crate::target::peer::room::{Occupant, Room, Stage};
-use crate::target::peer::{self, checker, PeerDriver};
+use crate::target::peer::{self, checker, reader, PeerDriver};
 use crate::target::roster::Roster;
 use crate::target::service::parse_definition;
 use crate::target::store::TargetStore;
@@ -432,6 +432,24 @@ impl Supervisor {
         })
     }
 
+    /// Room for the machine that looks at a disk, held for the whole of the
+    /// job that wants it, from before there is one: memory only, not a place
+    /// in the count of machines. `for_verdict` as in
+    /// [`reserve_peer`](Self::reserve_peer).
+    pub(super) fn reader_room(&self, for_verdict: bool) -> Result<Room, ApiError> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        // Several may be asked for at once: each has a number until its job
+        // names it.
+        let label = reader_label(&format!("new-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        self.reserve_peer(&label, reader::MEMORY_MB, for_verdict)
+            .map_err(|error| {
+                error.with_next(format!(
+                    "stop a workspace or a peer target first: the machine that reads the disk takes {} MiB",
+                    reader::MEMORY_MB
+                ))
+            })
+    }
+
     /// Whether a peer target `target` of workspace `name` with `memory_mb`
     /// may start (MP contract item 6), and its room, to be held until it has
     /// started. `new`: it is not there yet, so it must also fit among the
@@ -577,6 +595,17 @@ pub(crate) fn comparison_label(job: &str) -> String {
 /// What a verdict's checker goes by.
 pub(super) fn checker_label(job: &str) -> String {
     format!("checker:{job}")
+}
+
+/// What the machine that looks at a disk for `job` goes by.
+pub(super) fn reader_label(job: &str) -> String {
+    format!("reader:{job}")
+}
+
+/// The job that looks at a disk has begun: the room goes by it from now on,
+/// whether a reader is there at this moment or not.
+pub(super) fn kept_for_reader(room: &Room, job: &str) {
+    room.becomes(&reader_label(job), Stage::Kept);
 }
 
 fn said(takers: Vec<Occupant>) -> Vec<(String, u64)> {

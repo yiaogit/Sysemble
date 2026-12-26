@@ -1,6 +1,6 @@
 //! First-run engine bundle installation (P1-e5c).
 //!
-//! The app ships one frozen bundle (`bundle.json` + five files). On first start
+//! The app ships one frozen bundle (`bundle.json` and the files it lists). On first start
 //! the desktop copies it into
 //! `$SYSEMBLE_HOME/images/<image-name>-<vm_version>/` (K15), expanding
 //! `disk.img.zst` into a sparse `disk.img` and verifying every digest on the
@@ -43,26 +43,36 @@ pub const DISK_FILE: &str = "disk.img";
 /// Compressed disk image shipped in the bundle.
 pub const DISK_ARCHIVE_FILE: &str = "disk.img.zst";
 
-/// OCI archive loaded by the guest's `podman load`.
+/// OCI archive loaded by the guest's `podman load`, for builds in the
+/// machine. That mode is a Mac's; Linux has none (design 0037), and the
+/// bundle for it comes without the archive.
 pub const ENGINE_IMAGE_FILE: &str = "engine-image.tar";
 
 /// Bundle files that must exist and be listed in `bundle.json`.
-pub const REQUIRED_BUNDLE_FILES: [&str; 5] = [
-    VM_MANIFEST_FILE,
-    DISK_ARCHIVE_FILE,
-    "vmlinuz",
-    "initrd.img",
-    ENGINE_IMAGE_FILE,
-];
+pub const REQUIRED_BUNDLE_FILES: &[&str] = if cfg!(target_arch = "x86_64") {
+    &[VM_MANIFEST_FILE, DISK_ARCHIVE_FILE, "vmlinuz", "initrd.img"]
+} else {
+    &[
+        VM_MANIFEST_FILE,
+        DISK_ARCHIVE_FILE,
+        "vmlinuz",
+        "initrd.img",
+        ENGINE_IMAGE_FILE,
+    ]
+};
 
 /// Files that make an installed version a self-contained unit.
-const INSTALLED_FILES: [&str; 5] = [
-    VM_MANIFEST_FILE,
-    DISK_FILE,
-    "vmlinuz",
-    "initrd.img",
-    ENGINE_IMAGE_FILE,
-];
+const INSTALLED_FILES: &[&str] = if cfg!(target_arch = "x86_64") {
+    &[VM_MANIFEST_FILE, DISK_FILE, "vmlinuz", "initrd.img"]
+} else {
+    &[
+        VM_MANIFEST_FILE,
+        DISK_FILE,
+        "vmlinuz",
+        "initrd.img",
+        ENGINE_IMAGE_FILE,
+    ]
+};
 
 /// `bundle.json` / `installed.json` schema accepted by this build.
 pub const INSTALL_SCHEMA: u64 = 1;
@@ -343,10 +353,10 @@ fn install_inner(
     let mut installed_done = 0u64;
 
     for name in [VM_MANIFEST_FILE, "vmlinuz", "initrd.img", ENGINE_IMAGE_FILE] {
-        let spec = manifest
-            .files
-            .get(name)
-            .ok_or_else(|| format!("bundle.json does not list `{name}`"))?;
+        // What has to be listed is; the rest is copied where it comes along.
+        let Some(spec) = manifest.files.get(name) else {
+            continue;
+        };
         copy_bundle_file(bundle_dir, temp.path(), name, spec)?;
         installed_done = installed_done.saturating_add(spec.size_bytes);
         emit(
@@ -718,7 +728,7 @@ fn validate_bundle_manifest(manifest: &BundleManifest, app_version: &str) -> Res
     }
 
     for name in REQUIRED_BUNDLE_FILES {
-        if !manifest.files.contains_key(name) {
+        if !manifest.files.contains_key(*name) {
             return Err(format!(
                 "`{BUNDLE_MANIFEST_FILE}` does not describe `{name}`"
             ));
@@ -1777,6 +1787,26 @@ mod tests {
     fn rejects_a_bundle_missing_a_required_file_entry() {
         let temp = TempDir::new("missing");
         let bundle = write_synthetic_bundle(&temp.path().join("bundle"));
+        let whole = read_bundle_json(&bundle.dir);
+        let root = temp.path().join("engine-vm");
+        for name in REQUIRED_BUNDLE_FILES {
+            let mut manifest = whole.clone();
+            manifest["files"]
+                .as_object_mut()
+                .expect("files object")
+                .remove(*name);
+            write_bundle_json(&bundle.dir, &manifest);
+            let error = install_from(&bundle.dir, &root, &test_options(), &|_, _| {})
+                .expect_err("required files must be listed");
+            assert!(error.contains(name), "unexpected error: {error}");
+        }
+    }
+
+    #[test]
+    fn only_a_host_that_builds_in_the_machine_needs_the_engine_archive() {
+        let temp = TempDir::new("no-engine");
+        let bundle = write_synthetic_bundle(&temp.path().join("bundle"));
+        fs::remove_file(bundle.dir.join(ENGINE_IMAGE_FILE)).expect("no archive");
         let mut manifest = read_bundle_json(&bundle.dir);
         manifest["files"]
             .as_object_mut()
@@ -1784,12 +1814,17 @@ mod tests {
             .remove(ENGINE_IMAGE_FILE);
         write_bundle_json(&bundle.dir, &manifest);
         let root = temp.path().join("engine-vm");
-        let error = install_from(&bundle.dir, &root, &test_options(), &|_, _| {})
-            .expect_err("required files must be listed");
-        assert!(
-            error.contains(ENGINE_IMAGE_FILE),
-            "unexpected error: {error}"
-        );
+        let install = || install_from(&bundle.dir, &root, &test_options(), &|_, _| {});
+        if cfg!(target_arch = "x86_64") {
+            let report = install().expect("whole without the archive");
+            let installed = Path::new(&report.path);
+            assert!(!installed.join(ENGINE_IMAGE_FILE).exists());
+            assert!(installed.join(DISK_FILE).is_file());
+            assert!(install().expect("whole the second time too").reused);
+        } else {
+            let error = install().expect_err("a Mac's bundle has the archive");
+            assert!(error.contains(ENGINE_IMAGE_FILE), "{error}");
+        }
     }
 
     #[test]

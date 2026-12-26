@@ -17,6 +17,20 @@ jobs:
         run: python -m pip install --quiet jsonschema pyyaml
       - name: Validate schemas and examples
         run: python tools/validate.py
+      - name: The ledger between the argument and the software
+        run: |
+          python tools/method/ledger.py check
+          bash tools/tests/method-ledger-test.sh
+          bash tools/tests/generality-summary-test.sh
+          bash tools/tests/generality-compare-test.sh
+          bash tools/tests/generality-judging-test.sh
+          bash tools/tests/generality-lot-test.sh
+          bash tools/tests/generality-outsider-test.sh
+          bash tools/tests/generality-run-test.sh
+          bash tools/tests/generality-ready-made-test.sh
+          bash tools/tests/same-answers-test.sh
+          bash tools/tests/audit-crosscheck-test.sh
+          bash tools/tests/audit-upstream-test.sh
 
   rust:
     name: Rust workspace
@@ -97,6 +111,14 @@ jobs:
           fi
           sudo env SYSEMBLE_REQUIRE_SAVES_ROOT=1 sh tools/e2e/target_saves_root.sh "$PWD/target/debug/sysemble-guest"
         timeout-minutes: 15
+      - name: Test the look at a system's disk with real disks
+        run: |
+          sudo apt-get install -y --no-install-recommends e2fsprogs squashfs-tools fdisk busybox
+          test_binary="$(cargo test -p sysemble-guest --test disk_read --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "disk_read" and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_binary"
+          sudo "$test_binary" --ignored
+        timeout-minutes: 10
       - name: Desktop window logic tests
         run: node --test apps/desktop/ui-tests/logic.test.js
 

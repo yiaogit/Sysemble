@@ -505,7 +505,7 @@ fn check_history(
 }
 
 /// What a step of `verdict.json` repeats from the evidence.
-const STEP_FIELDS: [&str; 10] = [
+const STEP_FIELDS: [&str; 11] = [
     "index",
     "kind",
     "target",
@@ -516,6 +516,7 @@ const STEP_FIELDS: [&str; 10] = [
     "finished_at",
     "exit_code",
     "sbom",
+    "audit",
 ];
 
 fn check_verdict(
@@ -665,12 +666,13 @@ fn check_verdict(
         }
     }
 
-    // A software inventory is the file its step recorded (design 0036),
-    // unless a credential's value was masked in it before it was sealed.
+    // A software inventory (design 0036) and the report on a disk are the
+    // files their steps recorded, unless a credential's value was masked in
+    // one before it was sealed.
     for record in sealed_runs
         .iter()
         .flat_map(|run| run["steps"].as_array().unwrap_or(&empty))
-        .map(|step| &step["sbom"])
+        .flat_map(|step| [&step["sbom"], &step["audit"]])
         .filter(|record| record["file"].is_string())
     {
         let file = record["file"].as_str().unwrap_or("");

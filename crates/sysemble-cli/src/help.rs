@@ -37,7 +37,10 @@ pub fn general() -> String {
     text.push('\n');
     text.push_str(tr(lang, "本机命令（本机部分不需要运行时）：\n"));
     for (name, summary) in [
-        ("validate <file>", "校验 buildspec.yaml 并报告诊断"),
+        (
+            "validate <file>",
+            "校验 buildspec.yaml 或系统说明书并报告诊断",
+        ),
         ("plan <file>", "把 buildspec.yaml 解析成构建计划"),
         ("version", "命令行、协议和运行时的版本"),
         ("skill", "输出与已安装版本匹配的 agent 使用指南"),

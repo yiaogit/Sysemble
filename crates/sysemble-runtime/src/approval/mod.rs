@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sysemble_api::{ApprovalInfo, ApprovalState, Auth, Gate};
+use sysemble_api::{ApprovalInfo, ApprovalState, Auth, Gate, THIS_COMPUTER};
 
 use crate::oplog::{format_timestamp, params_sha256, parse_timestamp};
 
@@ -188,7 +188,7 @@ pub fn summary_of(gate: Gate, env: Option<&str>) -> String {
         Gate::Waiver => format!("waive a deviation from a baseline (workspace {env})"),
         Gate::Release => format!("sign a release statement (workspace {env})"),
         Gate::EvidenceSign => "sign an exported evidence bundle".to_string(),
-        Gate::Forward => format!("open a port of this Mac into workspace {env}"),
+        Gate::Forward => format!("open a port of {THIS_COMPUTER} into workspace {env}"),
     }
 }
 

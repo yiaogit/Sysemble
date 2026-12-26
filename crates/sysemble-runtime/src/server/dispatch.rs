@@ -201,6 +201,8 @@ fn select_handler(name: &'static str) -> Handler {
         "check.confirm" => handle_check_confirm,
         "check.status" => handle_check_status,
         "check.show" => handle_check_show,
+        "audit.run" => handle_audit_run,
+        "audit.rules" => handle_audit_rules,
         _ => handle_unimplemented,
     }
 }
@@ -593,6 +595,17 @@ fn handle_check_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError>
     encode(supervisor(context)?.check_run(&params, &context.client.session)?)
 }
 
+fn handle_audit_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::AuditRunParams = context.parse_params()?;
+    encode(supervisor(context)?.audit_run(&params, &context.client.session)?)
+}
+
+fn handle_audit_rules(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::AuditRulesParams = context.parse_params()?;
+    let lang = context.client.answer_lang();
+    encode(sysemble_api::AuditRulesResult::in_language(lang))
+}
+
 fn handle_verify_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::VerifyRunParams = context.parse_params()?;
     encode(supervisor(context)?.verify_run(&params, &context.client.session)?)
@@ -953,6 +966,10 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             .map(str::to_string),
         "check.run" | "verify.run" => params
             .get("file")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "audit.run" => params
+            .get("image")
             .and_then(Value::as_str)
             .map(str::to_string),
         "env.finish" => params.get("keep").and_then(Value::as_array).map(|keep| {

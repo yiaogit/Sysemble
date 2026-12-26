@@ -20,7 +20,10 @@
 # tools/e2e/lib/vs_segment.sh; docs/design/0028-suspend-resume.md), which
 # needs the Mac's screen unlocked and skips itself otherwise, and the IN
 # segment: a system installed from a disc, local images (R860-R869,
-# tools/e2e/lib/in_segment.sh; docs/design/0031-install-and-disks.md).
+# tools/e2e/lib/in_segment.sh; docs/design/0031-install-and-disks.md), and the
+# AU segment: a system's disk read by a machine of its own, and every TCP port
+# of a running one (R870-R879, tools/e2e/lib/au_segment.sh;
+# docs/design/0038-audit.md).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -39,9 +42,8 @@
 # It never touches ~/Library/Application Support/Sysemble.
 #
 # Or x86_64 Linux with KVM (docs/design/0037-linux-host.md), with the same
-# things built for it. There R01-R69 run and the segments that judge a peer
-# target or the workspace itself (MP, EV, BL, SB, CL, BLW, PRB, NW, IN); the others
-# only when asked for. What differs between the hosts is in
+# things built for it. There the same checks run but for the segments OF and
+# VS, which run only when asked for. What differs between the hosts is in
 # tools/e2e/lib/host.sh.
 
 set -u
@@ -86,6 +88,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/vs_segment.sh"
 # shellcheck source=tools/e2e/lib/in_segment.sh
 . "$ROOT/tools/e2e/lib/in_segment.sh"
+# shellcheck source=tools/e2e/lib/au_segment.sh
+. "$ROOT/tools/e2e/lib/au_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -214,6 +218,8 @@ check() { # id description function
     elif [[ ",$ONLY," == *",BL,"* && "$1" =~ ^R79[0-9]$ ]]; then
       :
     elif [[ ",$ONLY," == *",PRB,"* && "$1" =~ ^R82[0-9]$ ]]; then
+      :
+    elif [[ ",$ONLY," == *",AU,"* && "$1" =~ ^R87[0-9]$ ]]; then
       :
     else
       case "$1" in
@@ -1966,6 +1972,46 @@ r42() {
   fi
 }
 
+# Started again by its name alone, from another directory: what is not asked
+# for stays as it was, and what is asked for and differs is said.
+r71() {
+  require_up || return 0
+  local problems="" as_it_was
+  as_it_was='.data.state == "ready" and .data.repo.host == $path and .data.repo.access == "ro" and .data.cpus == 1'
+  mkdir -p "$TMP/again" && printf 'again\n' >"$TMP/again/which"
+  local path; path=$(cd "$TMP/again" && pwd -P)
+  run_cli_timeout 330 env up --name again --repo "$TMP/again" --repo-mode ro --cpus 1 --memory-mb 2048 --wait=300 --json
+  [ "$RC" -eq 0 ] || problems="$problems up-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
+  run_cli env down again --json
+  run_cli_timeout 330 env up --name again --wait=300 --json
+  [ "$RC" -eq 0 ] || problems="$problems again-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
+  run_cli env status again --json
+  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 2048" "$OUT" >/dev/null 2>&1 \
+    || problems="$problems not-as-it-was:$(jq -c '.data | {state, repo, cpus, memory_mb}' "$OUT" 2>/dev/null)"
+  jqb '[.data.warnings[] | select(startswith("和上次不一样"))] | length == 0' "$OUT" || problems="$problems says-it-changed"
+  run_cli env exec again --json -- cat /work/which
+  [ "$(jqr '.data.stdout' "$OUT")" = again ] || problems="$problems another-directory-in-/work"
+  run_cli env down again --json
+  run_cli_timeout 330 env up --name again --memory-mb 3072 --wait=300 --json
+  [ "$RC" -eq 0 ] || problems="$problems changed-rc:$RC"
+  run_cli env status again --json
+  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 3072" "$OUT" >/dev/null 2>&1 \
+    || problems="$problems not-as-asked:$(jq -c '.data | {state, repo, cpus, memory_mb}' "$OUT" 2>/dev/null)"
+  jqb '[.data.warnings[] | select(startswith("和上次不一样") and contains("3072"))] | length == 1' "$OUT" || problems="$problems says-nothing-of-the-memory"
+  run_cli env down again --json
+  run_cli env rm again --json
+  # All of the user's files are never handed over.
+  run_cli env up --name whole --repo "$HOME" --wait=60 --json
+  [ "$RC" -ne 0 ] && jqb '.error.code == "SYSEMBLE_INVALID_ARGUMENT"' "$OUT" || problems="$problems home-taken-rc:$RC"
+  run_cli env list --json
+  jqb '.data.envs | any(.name == "whole") | not' "$OUT" || problems="$problems a-workspace-of-the-home"
+  if [ -z "$problems" ]; then
+    pass "started by name alone it is as it was (directory, ro, 1 CPU, 2048 MiB); 3072 MiB asked for is taken and said; the home directory is refused"
+  else
+    fail "starting again problems:$problems"
+  fi
+}
+
 r43() {
   require_up || return 0
   local problems="" prev="" addr n
@@ -2885,6 +2931,7 @@ if [ "$PROJECT" -eq 1 ]; then check R52 "real project build" r52; fi
 check R25 "reset" r25
 check R34 "repo-mode ro" r34
 check R42 "repo-mode none" r42
+check R71 "started again by name" r71
 check R43 "address reuse" r43
 check R26 "takeover/hard stop" r26
 check R47 "takeover command matrix" r47
@@ -2937,6 +2984,7 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then nw_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then in_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then au_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
   if [ "$NO_M2" -eq 0 ]; then m2_segment_run; fi
   if [ "$NO_M3" -eq 0 ]; then m3_segment_run; fi
@@ -2952,6 +3000,7 @@ elif [ "$ONLY_SET" -eq 0 ]; then
   prb_segment_run
   nw_segment_run
   in_segment_run
+  au_segment_run
   ID="OF, VS"
   skip "not on a Linux host: OF needs a sandbox of macOS, VS a machine whose memory can be kept; --only runs them"
 fi

@@ -1,5 +1,6 @@
 //! Looking at a target from outside (design 0035): the two questions a
-//! checker machine can be asked, and how its answers are read.
+//! checker machine can be asked, and how its answers are read; and the one
+//! the runtime answers itself, at the target's network card (design 0038).
 //!
 //! What comes back is believed as far as any answer of a checker is: it has
 //! to be one of the few that are possible, or it is none.
@@ -10,11 +11,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 pub use sysemble_api::OutsideSeen;
 use sysemble_api::{
-    AssertStep, CheckDefinition, CheckStep, OutsideProbe, OutsideProbeRecord, ProbeFrom,
-    OUTSIDE_PROBE_TIMEOUT_S,
+    AssertStep, CheckDefinition, CheckStep, EveryPortRecord, OutsideProbe, OutsideProbeRecord,
+    ProbeFrom, EVERY_PORT_TIMEOUT_S, OPEN_PORTS_MAX, OUTSIDE_PROBE_TIMEOUT_S,
 };
 
 use super::driver::{DriverError, DriverErrorKind};
+use super::peer::net::sweep::{SweepAnswer, SweepEnd};
 
 /// The checker's own way to the link and back, on top of a port's time.
 const TCP_LIMIT: Duration = Duration::from_secs(OUTSIDE_PROBE_TIMEOUT_S + 15);
@@ -30,6 +32,8 @@ pub enum Question {
     Tcp(u16),
     /// Which ways to log in does the SSH service offer?
     SshLogins,
+    /// Which of all TCP ports take a connection? No checker is asked.
+    EveryPort,
 }
 
 /// The probe of a step, when it is one.
@@ -52,9 +56,10 @@ pub fn ports_named(check: &CheckDefinition) -> std::collections::BTreeSet<u16> {
 
 impl Question {
     pub fn of(probe: &OutsideProbe) -> Option<Question> {
-        match (probe.tcp, probe.ssh_password) {
-            (Some(port), None) => Some(Question::Tcp(port)),
-            (None, Some(_)) => Some(Question::SshLogins),
+        match (probe.tcp, &probe.tcp_only, probe.ssh_password) {
+            (Some(port), None, None) => Some(Question::Tcp(port)),
+            (None, Some(_), None) => Some(Question::EveryPort),
+            (None, None, Some(_)) => Some(Question::SshLogins),
             _ => None,
         }
     }
@@ -63,14 +68,16 @@ impl Question {
         match self {
             Question::Tcp(_) => TCP_LIMIT,
             Question::SshLogins => SSH_LIMIT,
+            Question::EveryPort => Duration::from_secs(EVERY_PORT_TIMEOUT_S),
         }
     }
 
-    /// The request to the checker.
-    pub fn request(self) -> Value {
+    /// The request to the checker; `None` for what it is not asked.
+    pub fn request(self) -> Option<Value> {
         match self {
-            Question::Tcp(port) => json!({"op": "probe_tcp", "port": port}),
-            Question::SshLogins => json!({"op": "probe_ssh"}),
+            Question::Tcp(port) => Some(json!({"op": "probe_tcp", "port": port})),
+            Question::SshLogins => Some(json!({"op": "probe_ssh"})),
+            Question::EveryPort => None,
         }
     }
 
@@ -93,10 +100,11 @@ impl Question {
             seen,
             tcp: match self {
                 Question::Tcp(port) => Some(port),
-                Question::SshLogins => None,
+                Question::SshLogins | Question::EveryPort => None,
             },
             by: None,
             offered: None,
+            ports: None,
             // A clock of the checker's cannot make this larger than it was.
             elapsed_ms: said.elapsed_ms.min(self.limit().as_millis() as u64),
         };
@@ -136,6 +144,50 @@ impl Question {
             _ => Err(odd()),
         }
     }
+}
+
+/// What a look at every port came to.
+pub fn every_port(answer: SweepAnswer) -> Result<OutsideProbeRecord, DriverError> {
+    let unreachable = |why: String| Err(DriverError::new(DriverErrorKind::Unreachable, why));
+    match answer.end {
+        SweepEnd::Whole => {}
+        SweepEnd::Nobody => {
+            return unreachable(
+                "looking at every port, nothing at the machine's address answered at all, so the silence says nothing about its ports; its network may not be up yet".to_string(),
+            )
+        }
+        SweepEnd::Short => {
+            return unreachable(format!(
+                "not every port could be asked within {EVERY_PORT_TIMEOUT_S} s: {} are open so far, {} refused, {} have not answered",
+                answer.open.len(),
+                answer.refused,
+                answer.silent
+            ))
+        }
+        SweepEnd::Ended => {
+            return Err(DriverError::new(
+                DriverErrorKind::NotRunning,
+                "the machine ended while its ports were being looked at",
+            ))
+        }
+    }
+    let open_count = answer.open.len() as u32;
+    let mut open = answer.open;
+    open.truncate(OPEN_PORTS_MAX);
+    Ok(OutsideProbeRecord {
+        from: ProbeFrom::Runtime,
+        seen: OutsideSeen::EveryPort,
+        tcp: None,
+        by: None,
+        offered: None,
+        ports: Some(EveryPortRecord {
+            open,
+            open_count,
+            closed: answer.refused,
+            no_answer: answer.silent,
+        }),
+        elapsed_ms: answer.elapsed_ms,
+    })
 }
 
 /// Names of SSH authentication methods (RFC 4250 §4.6.1): at least one, each

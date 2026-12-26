@@ -1,0 +1,1785 @@
+[
+ {
+  "n": 1,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib/aarch64-linux-gnu/libgnutls.so.30.40.3",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (dpkg) has the same one, and whoever gets the package has it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "三块盘的 tree.txt 都有这个文件（debian、raspios 都是 2369280 字节，ubuntu 2172784 字节）。 盘的拷贝只有头 4 KB，看不到钥匙本身；GnuTLS 的源码 lib/crypto-selftests-pk.c 第 43 到 240 行把十二把 PEM 私钥写进程序， 只给第 989 行的 gnutls_pk_self_test 用（https://github.com/gnutls/gnutls/blob/3.8.9/lib/crypto-selftests-pk.c）。 句子说“可能用它，也可能只拿它试自己”，和源码相合。"
+ },
+ {
+  "n": 2,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ansible-controller.txt",
+  "says": "A private key (written in base64), an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "fedora",
+   "rocky",
+   "raspios"
+  ],
+  "why": "盘的拷贝里 /usr/share/doc 是空的，所以拿 cloud-init 25.1.4 的原文件对 （https://github.com/canonical/cloud-init/tree/25.1.4/doc/examples）： cloud-config-ansible-controller.txt 7361 字节、ansible_controller.rst 8271 字节，和 debian、rocky 的 tree.txt 一样大（fedora、raspios 各多 2 字节）。 里面的 base64 解开是一把完整的 OPENSSH PRIVATE KEY，2590 字节。文件只是文档，没有程序读它。 （ubuntu 上同一个文件压成了 .gz，所以没有报。）"
+ },
+ {
+  "n": 3,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ssh-keys.txt",
+  "says": "A private key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "judged": "wrong",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "15 处里有 4 处不是钥匙：两个系统的 /usr/share/doc/cloud-init/module-docs/cc_ssh/example1.yaml（765 字节）和 /usr/share/doc/cloud-init/rtd/reference/yaml_examples/ssh.rst（3233 字节）。BEGIN 和 END 之间只有开头一行，后面是“...”， 谁抄了也得不到钥匙（evidence.txt 里 example1.yaml 的头几行就能看到“...”；全文对的是同样大小的 cloud-init 25.1.4 原文件）。 改条件：中间的 base64 解不开，或解开后的长度和它自己写的长度不合，就不报。"
+ },
+ {
+  "n": 3,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ssh-keys.txt",
+  "says": "A private key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky",
+   "raspios"
+  ],
+  "why": "cloud-config-ssh-keys.txt（五个系统，都是 2289 字节）、cloud-config.txt （debian、fedora、rocky、raspios）和 sources/ovf/ovfdemo.pem（fedora、rocky，1679 字节）里是完整的 RSA 私钥： 同样大小的 cloud-init 25.1.4 原文件，解开以后长度和钥匙自己写的长度一致（459 字节、1192 字节）。这 11 处成立。"
+ },
+ {
+  "n": 4,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/netplan/examples/wireguard.yaml",
+  "says": "A private key (WireGuard), an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "三块盘的 wireguard.yaml 都是 951 字节；evidence.txt 里看得到 `key: 4GgaQCy68nzNsUE5aJ9fuLzHhB65tAlwbmA72MWn…`，这是 netplan 里隧道自己的私钥那一栏。文件只是文档，没有程序读它。"
+ },
+ {
+  "n": 5,
+  "rule": "programs-can-start",
+  "what": "/etc/sv/ssh/run",
+  "says": "It is a script for `/lib/runit/invoke-run`, which is not there.",
+  "judged": "on_purpose",
+  "on": [
+   "debian",
+   "raspios"
+  ],
+  "why": "第一行是 `#!/usr/bin/env /lib/runit/invoke-run`，盘上没有 /lib/runit，事实对。 但这个脚本只给用 runit 的系统：它是 openssh-server 包的文件（openssh-server.list、.conffiles），包里还为此要求 runit-helper； 这里用 systemd，没有装 runit，没有谁会去启动它。Debian 有意让每个系统都带上它。 说得不够准：没有说谁会启动它；建议加上“只有 runit 会启动它，这里没有装 runit”。"
+ },
+ {
+  "n": 6,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/python3.13",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "judged": "on_purpose",
+  "on": [
+   "openwrt"
+  ],
+  "why": "31 个程序的类型是 EXEC（/bin/busybox、/sbin/netifd……），事实对。 对外的 dropbear、dnsmasq、uhttpd、pppd 都是 PIE。OpenWrt 有意只给对外的程序开 PIE，省地方：config/Config-build.in 第 273 到 300 行， 默认 PKG_ASLR_PIE_REGULAR，说明是 \"PIE is activated for some binaries, mostly network exposed applications\" （https://github.com/openwrt/openwrt/blob/openwrt-25.12/config/Config-build.in）。"
+ },
+ {
+  "n": 6,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/python3.13",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky",
+   "raspios"
+  ],
+  "why": "按 tree.txt 里能执行的文件，逐个读了拷贝里的程序头：类型都是 EXEC，不是 DYN。 debian 26 个、ubuntu 32 个、fedora 2 个（7z、catatonit）、rocky 1 个（ynltool）、raspios 43 个（硬链接算一个）， 加上 openwrt 的 31 个，正好是报的 135 处。程序自己的那一段总在同一个地址，句子成立。"
+ },
+ {
+  "n": 7,
+  "rule": "programs-hardened",
+  "what": "/usr/lib/klibc/bin/dd",
+  "says": "It is always loaded at the same address (not built as PIE); What the loader fills in stays writable (built without RELRO).",
+  "judged": "wrong",
+  "on": [
+   "debian",
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "前一半对：类型是 EXEC。后一半“装载程序填进去的东西一直可写”不成立： 每个系统 11 个、共 33 个 klibc 程序（dd、sh、ls、kinit……），程序头里都没有 DYNAMIC 这一段，evidence.txt 也写着 statically linked， 没有一个 NEEDED。它们和 klibc-*.so 在编译时就按固定地址连好了，启动时没有谁往里填东西，RELRO 没有可保护的。 改条件：没有 DYNAMIC 段的程序不说 RELRO，这 33 处就并进第 6 种。"
+ },
+ {
+  "n": 8,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Whoever has one of root's keys has everything at once, without an account of his own in between (`PermitRootLogin` is not set, which lets root in with a key).",
+  "judged": "wrong",
+  "on": [
+   "alpine"
+  ],
+  "why": "root 有钥匙也进不来。etc/shadow 里 root 的密码是 `!*`，开头的 `!` 表示锁着；这个 sshd 不带 PAM （lib/apk/db/installed 里 openssh-server 只依赖 musl、libcrypto、libz；sshd_config:89 只有注释 `#UsePAM no`）。 不用 PAM 时 OpenSSH 一见 `!` 开头就拒绝，记一句 \"not allowed because account is locked\" （10.6p2 的 auth.c 第 108 行、platform.c 第 192 行、configure.ac 第 971 行，https://github.com/openssh/openssh-portable/tree/V_10_6_P2）。 造这个系统的人知道这一点：能登录的 alpine 账号特意写成 `*`，没有 `!`。 改条件：不用 PAM、root 的密码又以 `!` 开头时，不报，或改说“root 锁着；有人解开以后才会这样”。"
+ },
+ {
+  "n": 8,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Whoever has one of root's keys has everything at once, without an account of his own in between (`PermitRootLogin` is not set, which lets root in with a key).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "sshd_config 和 sshd_config.d 里都没有设 PermitRootLogin（只有注释 `#PermitRootLogin prohibit-password`： debian 33 行、ubuntu 54 行、fedora 41 行、rocky 40 行），默认就是有钥匙可以进。这四个都是 UsePAM yes，root 的密码锁着也不挡钥匙。 现在盘上 /root/.ssh 是空的，cloud-init 写给 root 的钥匙会带上“请用别的账号”的限制（cloud.cfg 的 disable_root: true）； 所以要等有人另外给 root 放了钥匙才会这样，句子也是这样说的。"
+ },
+ {
+  "n": 8,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Whoever has one of root's keys has everything at once, without an account of his own in between (`PermitRootLogin` is not set, which lets root in with a key).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "etc/ssh/sshd_config:33 只有注释，默认是有钥匙可以进；UsePAM yes（root 的密码锁着也不挡钥匙）。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 9,
+  "rule": "ssh-server-settings",
+  "what": "MACs",
+  "says": "A check with SHA-1, MD5 or only 64 bits is weaker than the rest of the connection (`MACs` is not set, and by itself the server takes `umac-64-etm@openssh.com`, `umac-64@openssh.com`, `hmac-sha1-etm@openssh.com` and `hmac-sha1`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "alpine"
+  ],
+  "why": "sshd_config 和 sshd_config.d 里没有 MACs。版本是 debian 10.0p1、ubuntu 10.2p1、alpine 10.6p2； 10.6p2 的 myproposal.h 第 72 到 82 行默认就有这四种，10.0 到 10.6 的发行说明没有改过这张表。 说得不够准：连接用 aes-gcm 或 chacha20-poly1305 时根本不用 MAC；而且要对方先提出这几种才会用到。"
+ },
+ {
+  "n": 9,
+  "rule": "ssh-server-settings",
+  "what": "MACs",
+  "says": "A check with SHA-1, MD5 or only 64 bits is weaker than the rest of the connection (`MACs` is not set, and by itself the server takes `umac-64-etm@openssh.com`, `umac-64@openssh.com`, `hmac-sha1-etm@openssh.com` and `hmac-sha1`).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "sshd_config 里没有 MACs；版本 10.0p1，默认就有这四种。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 10,
+  "rule": "ssh-server-settings",
+  "what": "LoginGraceTime",
+  "says": "A few machines can take up all connections by never logging in (`LoginGraceTime` is not set, which means 120).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "五个系统都没有设 LoginGraceTime，只有注释 `#LoginGraceTime 2m`。默认值写在各自 sshd_config 的注释里，也写在手册里（https://man.openbsd.org/sshd_config）；10.0 到 10.6 的发行说明没有改过它（https://www.openssh.org/releasenotes.html）。 新版默认还有 PerSourcePenalties：一台机器这样做几次会被挡一阵（最多十分钟），所以要好几台轮着来；句子说的是“几台”，仍成立。"
+ },
+ {
+  "n": 10,
+  "rule": "ssh-server-settings",
+  "what": "LoginGraceTime",
+  "says": "A few machines can take up all connections by never logging in (`LoginGraceTime` is not set, which means 120).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "etc/ssh/sshd_config:32 只有注释 `#LoginGraceTime 2m`，默认 120 秒。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 11,
+  "rule": "ssh-server-settings",
+  "what": "MaxStartups",
+  "says": "Each of them takes memory and a process, and nobody needs an account for that (`MaxStartups` is not set, which means 10:30:100).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "五个系统都没有设 MaxStartups，只有注释 `#MaxStartups 10:30:100` （debian 105 行、ubuntu 126 行、fedora 117 行、alpine 108 行、rocky 114 行）：到 10 个开始随机拒绝，到 100 个全部拒绝，比 60 多。默认值写在各自 sshd_config 的注释里，也写在手册里（https://man.openbsd.org/sshd_config）；10.0 到 10.6 的发行说明没有改过它（https://www.openssh.org/releasenotes.html）。"
+ },
+ {
+  "n": 11,
+  "rule": "ssh-server-settings",
+  "what": "MaxStartups",
+  "says": "Each of them takes memory and a process, and nobody needs an account for that (`MaxStartups` is not set, which means 10:30:100).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "etc/ssh/sshd_config:105 只有注释 `#MaxStartups 10:30:100`。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 12,
+  "rule": "ssh-server-settings",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even without a shell, reaches everything the server can reach (`DisableForwarding` is not set).",
+  "judged": "wrong",
+  "on": [
+   "alpine"
+  ],
+  "why": "etc/ssh/sshd_config 第 93 到 95 行写着 `AllowTcpForwarding no`、`GatewayPorts no`、`X11Forwarding no` （sshd_config.d 是空的，没有别的改它），PermitTunnel 默认就是 no。所以登录的人不能借它去连别的机器，要求的那句话已经做到。 没有关掉的只剩 Unix 套接字和 ssh-agent 的转发，那到不了“服务器能到的一切”。 改条件：有 `AllowTcpForwarding no` 就不报；要报也只能说剩下的那两样。"
+ },
+ {
+  "n": 12,
+  "rule": "ssh-server-settings",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even without a shell, reaches everything the server can reach (`DisableForwarding` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "没有 DisableForwarding，也没有 AllowTcpForwarding（只有注释 `#AllowTcpForwarding yes`），默认可以转发。 不给 shell 的账号只要能登录就能用。"
+ },
+ {
+  "n": 12,
+  "rule": "ssh-server-settings",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even without a shell, reaches everything the server can reach (`DisableForwarding` is not set).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "没有 DisableForwarding，也没有 AllowTcpForwarding，默认可以转发。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 13,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that gets a password or a key later can log in from the network (neither `AllowUsers` nor `AllowGroups` is there for all connections).",
+  "judged": "wrong",
+  "on": [
+   "debian",
+   "ubuntu"
+  ],
+  "why": "事实对：没有 AllowUsers 和 AllowGroups。但“以后有了密码的账号能从网络登录”不成立： debian 的 sshd_config:57 `PasswordAuthentication no`、:64 `KbdInteractiveAuthentication no`； ubuntu 的 sshd_config.d/60-cloudimg-settings.conf:1 `PasswordAuthentication no`、sshd_config:85 `KbdInteractiveAuthentication no`。 只有“有了钥匙的账号”这一半成立。改句子：不收密码的系统上只说钥匙。"
+ },
+ {
+  "n": 13,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that gets a password or a key later can log in from the network (neither `AllowUsers` nor `AllowGroups` is there for all connections).",
+  "judged": "wrong",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "没有 AllowUsers 和 AllowGroups，事实对。“有了密码”这一半在开过一次机以后不成立： etc/cloud/cloud.cfg 里 `ssh_pwauth: false`（fedora 15 行、rocky 16 行），cloud-init 第一次开机把 `PasswordAuthentication no` 写进 /etc/ssh/sshd_config.d/50-cloud-init.conf（cc_set_passwords.py:80-90，ssh_util.py:565）； 50-redhat.conf:3 又关了 KbdInteractive。只有 cloud-init 一次也没跑过的机器上，这一半才成立。改句子同上：只说钥匙。"
+ },
+ {
+  "n": 13,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that gets a password or a key later can log in from the network (neither `AllowUsers` nor `AllowGroups` is there for all connections).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "没有 AllowUsers 和 AllowGroups；sshd_config:62 只有注释 `#PasswordAuthentication yes`，默认收密码。 说得不够准：这个 sshd 不带 PAM，密码以 `!` 开头的账号（adduser -D 建出来就是）只有钥匙还进不来，要先解锁。"
+ },
+ {
+  "n": 13,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that gets a password or a key later can log in from the network (neither `AllowUsers` nor `AllowGroups` is there for all connections).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "没有 AllowUsers 和 AllowGroups；sshd_config:57 只有注释，默认收密码；cloud.cfg 里没有 ssh_pwauth。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 14,
+  "rule": "kernel-settings",
+  "what": "CONFIG_INIT_ON_FREE_DEFAULT_ON",
+  "says": "Keys and passwords can stay in memory that is free until something else is written over them (`CONFIG_INIT_ON_FREE_DEFAULT_ON` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:4729 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`；ubuntu boot/config-7.0.0-48-generic:14800 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:13018 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`；alpine boot/config-7.3.9-0-virt:5488 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8415 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`。启动参数里没有别的东西改它（看过 grub.cfg、boot/loader/entries、boot/limine/limine.conf、boot/firmware/cmdline.txt）。 Kconfig 的说明也是这个意思：打开以后，还回去的内存马上清空。别处没有代它做这件事的：INIT_ON_ALLOC 只在下次发出去时才清。"
+ },
+ {
+  "n": 15,
+  "rule": "kernel-settings",
+  "what": "CONFIG_KSTACK_ERASE",
+  "says": "What a call left there waits for the next one that can read it (`CONFIG_GCC_PLUGIN_STACKLEAK` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "五份配置都没有开（debian、rocky 的旧名是 CONFIG_GCC_PLUGIN_STACKLEAK）：ubuntu boot/config-7.0.0-48-generic 里没有 CONFIG_KSTACK_ERASE 这一行，等于没有开；fedora boot/config-7.2.11-300.fc45.aarch64 里没有 CONFIG_KSTACK_ERASE 这一行，等于没有开；alpine boot/config-7.3.9-0-virt:5486 `# CONFIG_KSTACK_ERASE is not set`；debian boot/config-6.12.122+deb13-cloud-arm64 里没有 CONFIG_GCC_PLUGIN_STACKLEAK 这一行，等于没有开；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64 里没有 CONFIG_GCC_PLUGIN_STACKLEAK 这一行，等于没有开。 说得不够准：五份配置里都有 CONFIG_INIT_STACK_ALL_ZERO=y（debian 4727 行、ubuntu 14798 行、fedora 13016 行、alpine 5485 行、rocky 8413 行）， 每个函数一进来就把自己的变量清零，“忘了填就把旧东西带出去”这条路已经堵上。剩下的只有越界去读的那种错。"
+ },
+ {
+  "n": 16,
+  "rule": "kernel-settings",
+  "what": "CONFIG_ZERO_CALL_USED_REGS",
+  "says": "What is left in them helps to put an attack together (`CONFIG_ZERO_CALL_USED_REGS` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:4731 `# CONFIG_ZERO_CALL_USED_REGS is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:13020 `# CONFIG_ZERO_CALL_USED_REGS is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8417 `# CONFIG_ZERO_CALL_USED_REGS is not set`。Kconfig 的说明：清掉以后能拼成攻击的碎片少约两成，寄存器里的旧值也不外泄。句子对。"
+ },
+ {
+  "n": 17,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDSTRUCT",
+  "says": "An attack that knows the source knows where each thing lies in the kernel's data (`CONFIG_RANDSTRUCT` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:4741 `CONFIG_RANDSTRUCT_NONE=y`；ubuntu boot/config-7.0.0-48-generic:14821 `CONFIG_RANDSTRUCT_NONE=y`；fedora boot/config-7.2.11-300.fc45.aarch64:13039 `CONFIG_RANDSTRUCT_NONE=y`；alpine boot/config-7.3.9-0-virt:5508 `CONFIG_RANDSTRUCT_NONE=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8435 `CONFIG_RANDSTRUCT_NONE=y`。没有打乱，看源码就知道每样东西在哪里，句子对。"
+ },
+ {
+  "n": 18,
+  "rule": "kernel-settings",
+  "what": "CONFIG_GCC_PLUGIN_LATENT_ENTROPY",
+  "says": "Small systems can have little of it at their first start, when they make their keys (`CONFIG_GCC_PLUGIN_LATENT_ENTROPY` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64 里没有 CONFIG_GCC_PLUGIN_LATENT_ENTROPY 这一行，等于没有开；ubuntu boot/config-7.0.0-48-generic 里没有 CONFIG_GCC_PLUGIN_LATENT_ENTROPY 这一行，等于没有开；fedora boot/config-7.2.11-300.fc45.aarch64 里没有 CONFIG_GCC_PLUGIN_LATENT_ENTROPY 这一行，等于没有开；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64 里没有 CONFIG_GCC_PLUGIN_LATENT_ENTROPY 这一行，等于没有开。 说得不够准：现在的内核在攒够以前不给（drivers/char/random.c 的 wait_for_random_bytes 会等，并自己用计时的抖动去攒）， getrandom 拿到的钥匙材料不会是“少的”，只会晚一点；而且这个选项攒的东西不计数，Kconfig 里说它 \"not cryptographically secure\"。 这四个又都是给虚拟机用的，不是小机器。"
+ },
+ {
+  "n": 19,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SLAB_MERGE_DEFAULT",
+  "says": "A mistake with one kind can reach the others (`CONFIG_SLAB_MERGE_DEFAULT=y`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "alpine"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:1039 `CONFIG_SLAB_MERGE_DEFAULT=y`；ubuntu boot/config-7.0.0-48-generic:1151 `CONFIG_SLAB_MERGE_DEFAULT=y`；alpine boot/config-7.3.9-0-virt:1087 `CONFIG_SLAB_MERGE_DEFAULT=y`。启动参数里没有别的东西改它（看过 grub.cfg、boot/loader/entries、boot/limine/limine.conf、boot/firmware/cmdline.txt）。没有 slab_nomerge。句子对。"
+ },
+ {
+  "n": 20,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOM_KMALLOC_CACHES",
+  "says": "An attack can put its own data where it knows other data will be (`CONFIG_RANDOM_KMALLOC_CACHES` is not set).",
+  "judged": "wrong",
+  "on": [
+   "fedora"
+  ],
+  "why": "已经做到了。boot/config-7.2.11-300.fc45.aarch64:1189 `CONFIG_KMALLOC_PARTITION_CACHES=y`、:1190 `CONFIG_KMALLOC_PARTITION_RANDOM=y`。 这就是同一件事的新名字：mm/Kconfig 第 237 到 304 行，RANDOM_KMALLOC_CACHES 只剩下过渡用的空名（\"Transitional config for migration to KMALLOC_PARTITION_CACHES\"），内容是 \"Randomly pick a slab cache based on code address and a per-boot random seed\"。 改条件：新旧两个名字有一个是 y 就算做到。"
+ },
+ {
+  "n": 20,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOM_KMALLOC_CACHES",
+  "says": "An attack can put its own data where it knows other data will be (`CONFIG_RANDOM_KMALLOC_CACHES` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:1045 `# CONFIG_RANDOM_KMALLOC_CACHES is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:1093 `# CONFIG_RANDOM_KMALLOC_CACHES is not set`。句子对。"
+ },
+ {
+  "n": 20,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOM_KMALLOC_CACHES",
+  "says": "An attack can put its own data where it knows other data will be (`CONFIG_RANDOM_KMALLOC_CACHES` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "boot/config-7.3.9-0-virt:1092 `# CONFIG_KMALLOC_PARTITION_CACHES is not set`，要求的事确实没有做到，后果对。 说得不够准：括号里写的 CONFIG_RANDOM_KMALLOC_CACHES 在这个版本里已经改名，配置里没有这一行；应写新名字。"
+ },
+ {
+  "n": 21,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEFAULT_MMAP_MIN_ADDR",
+  "says": "Where the kernel takes an empty pointer for something large, it finds what a program put there, unless the processor forbids it (`CONFIG_DEFAULT_MMAP_MIN_ADDR=4096`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "alpine"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:1086 `CONFIG_DEFAULT_MMAP_MIN_ADDR=4096`；alpine boot/config-7.3.9-0-virt:1132 `CONFIG_DEFAULT_MMAP_MIN_ADDR=4096`。sysctl.d、sysctl.conf 里也没有改它。 特别看了 debian:4625 `CONFIG_LSM_MMAP_MIN_ADDR=32768`：它不算数，只有 SELinux 会按它拦（security/selinux/hooks.c 的 selinux_mmap_addr）， debian 用的是 AppArmor（CONFIG_LSM 里排在 selinux 前面，两个只能用一个），一般程序指定地址时只看 4096（security/commoncap.c 的 cap_mmap_addr）。 句子说的是“当成很大的东西”和“除非处理器不许”，第一页已经挡住、新处理器会拦，这两点都照顾到了。"
+ },
+ {
+  "n": 22,
+  "rule": "kernel-settings",
+  "what": "CONFIG_ARM64_SW_TTBR0_PAN",
+  "says": "Processors before ARMv8.1 cannot forbid that themselves: an address that leads there makes the kernel work with what a program wrote (`CONFIG_ARM64_SW_TTBR0_PAN` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:494 `# CONFIG_ARM64_SW_TTBR0_PAN is not set`；alpine boot/config-7.3.9-0-virt:509 `# CONFIG_ARM64_SW_TTBR0_PAN is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:504 `# CONFIG_ARM64_SW_TTBR0_PAN is not set`。ARMv8.0 的处理器没有这个本事，内核也没有代它做，句子对。"
+ },
+ {
+  "n": 23,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_NOTIFIERS",
+  "says": "A list that was written over can make it call something else (`CONFIG_DEBUG_NOTIFIERS` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:5382 `# CONFIG_DEBUG_NOTIFIERS is not set`；ubuntu boot/config-7.0.0-48-generic:15594 `# CONFIG_DEBUG_NOTIFIERS is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:13776 `# CONFIG_DEBUG_NOTIFIERS is not set`；alpine boot/config-7.3.9-0-virt:6122 `# CONFIG_DEBUG_NOTIFIERS is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:9155 `# CONFIG_DEBUG_NOTIFIERS is not set`。 kernel/notifier.c 第 78 到 84 行：开了才会先看那个地址是不是内核自己的代码。五份配置也都没有 CFI（CONFIG_CFI）代它做。句子对。"
+ },
+ {
+  "n": 24,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_SG",
+  "says": "A list that was written over can make a device write anywhere (`CONFIG_DEBUG_SG` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:5381 `# CONFIG_DEBUG_SG is not set`；ubuntu boot/config-7.0.0-48-generic:15593 `# CONFIG_DEBUG_SG is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:13775 `# CONFIG_DEBUG_SG is not set`；alpine boot/config-7.3.9-0-virt:6121 `# CONFIG_DEBUG_SG is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:9154 `# CONFIG_DEBUG_SG is not set`。 说得过头：开了也只查两样（include/linux/scatterlist.h 第 138、193、209 行：这一格是不是“接到下一张表”，地址是不是内核的）， 改写过的表多半照样通过。应说“少了一道很粗的检查”。"
+ },
+ {
+  "n": 25,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PANIC_ON_OOPS",
+  "says": "It goes on in a state nobody has thought of, and an attack gets to try again (`CONFIG_PANIC_ON_OOPS` is not set).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:5323 `# CONFIG_PANIC_ON_OOPS is not set`；ubuntu boot/config-7.0.0-48-generic:15532 `# CONFIG_PANIC_ON_OOPS is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:13716 `# CONFIG_PANIC_ON_OOPS is not set`；alpine boot/config-7.3.9-0-virt:6066 `# CONFIG_PANIC_ON_OOPS is not set`。sysctl.d、sysctl.conf 里也没有改它。句子对。"
+ },
+ {
+  "n": 26,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PANIC_TIMEOUT",
+  "says": "The system stands still until somebody comes, unless the machine has a watchdog that is in use (`CONFIG_PANIC_TIMEOUT=0`).",
+  "judged": "wrong",
+  "on": [
+   "rocky"
+  ],
+  "why": "rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:9094 `CONFIG_PANIC_TIMEOUT=0`，事实对，但它不会“停在那里等人来”：kdump 开着 （etc/systemd/system/multi-user.target.wants/kdump.service），启动参数里有 `crashkernel=1G-4G:192M,4G-64G:256M,64G-:512M` （boot/loader/entries/…el10_3.aarch64.conf:5），内核停下时先跳进备用内核（kernel/panic.c 的 __crash_kexec），存盘以后自己重启： etc/kdump.conf 没有改 final_action、failure_action，第 136、146 行写着默认都是 reboot。 只有内存不到 1 GB、或 kdump 还没起来时，这句话才成立。改条件：crashkernel= 和 kdump.service 都在就算做到；或在“除非”后面加上“或有备用内核”。"
+ },
+ {
+  "n": 26,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PANIC_TIMEOUT",
+  "says": "The system stands still until somebody comes, unless the machine has a watchdog that is in use (`CONFIG_PANIC_TIMEOUT=0`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:5325 `CONFIG_PANIC_TIMEOUT=0`；ubuntu boot/config-7.0.0-48-generic:15533 `CONFIG_PANIC_TIMEOUT=0`；fedora boot/config-7.2.11-300.fc45.aarch64:13717 `CONFIG_PANIC_TIMEOUT=0`。启动参数里没有 panic=，sysctl.d、sysctl.conf 里也没有改它。 没有 kdump，systemd 也没有设 RuntimeWatchdogSec=。句子对。"
+ },
+ {
+  "n": 27,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BPF_JIT_ALWAYS_ON",
+  "says": "The interpreter can be made to read any memory by way of faults of the processor (`CONFIG_BPF_JIT_ALWAYS_ON` is not set).",
+  "judged": "true",
+  "on": [
+   "debian"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:107 `# CONFIG_BPF_JIT_ALWAYS_ON is not set`。CONFIG_BPF_JIT_DEFAULT_ON=y 只是默认先翻译，解释的那段代码还在内核里； kernel/bpf/Kconfig 说开了才会去掉它，\"to avoid speculative execution of BPF instructions by the interpreter\"。句子对。"
+ },
+ {
+  "n": 28,
+  "rule": "kernel-settings",
+  "what": "CONFIG_LDISC_AUTOLOAD",
+  "says": "Every program reaches old code that hardly anybody uses and that had many holes (`CONFIG_LDISC_AUTOLOAD=y`).",
+  "judged": "wrong",
+  "on": [
+   "debian",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:2972 `CONFIG_LDISC_AUTOLOAD=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:3913 `CONFIG_LDISC_AUTOLOAD=y`，事实对，后果不成立：那些“老的、漏洞多的”驱动不在盘上。 modules.alias 里能这样装的，debian 只有 `tty-ldisc-18 pps_ldisc`（1387 行），rocky 只有它和 `tty-ldisc-2 serport`（3140、3790 行）； serport 又不让普通程序用（drivers/input/serio/serport.c:78 要 CAP_SYS_ADMIN）。n_gsm、n_hdlc、slip、ppp、hci_uart 在 tree.txt 里都没有。 普通程序能碰到的只剩 pps_ldisc 一个。改条件：看盘上有哪些 tty-ldisc-* 模块，有才报，并写出名字。"
+ },
+ {
+  "n": 29,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BINFMT_MISC",
+  "says": "Whoever may write there decides which program starts for a file (`CONFIG_BINFMT_MISC=m`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:1021 `CONFIG_BINFMT_MISC=m`；ubuntu boot/config-7.0.0-48-generic:1114 `CONFIG_BINFMT_MISC=m`；fedora boot/config-7.2.11-300.fc45.aarch64:1147 `CONFIG_BINFMT_MISC=m`；alpine boot/config-7.3.9-0-virt:1050 `CONFIG_BINFMT_MISC=m`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:1056 `CONFIG_BINFMT_MISC=m`。五块盘上都有 kernel/fs/binfmt_misc.ko。能往那里写的是 root；句子说“谁能写”，对。"
+ },
+ {
+  "n": 30,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PROC_KCORE",
+  "says": "Whoever becomes root can read the kernel's memory in `/proc/kcore` (`CONFIG_PROC_KCORE=y`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:4386 `CONFIG_PROC_KCORE=y`；ubuntu boot/config-7.0.0-48-generic:14392 `CONFIG_PROC_KCORE=y`；fedora boot/config-7.2.11-300.fc45.aarch64:12637 `CONFIG_PROC_KCORE=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8090 `CONFIG_PROC_KCORE=y`。 和第 32、33、35 种不同，这里没有写“有 Secure Boot 就不行”，写得对：那时只到 integrity 一级，/proc/kcore 要到更高一级才禁（include/linux/security.h 里 LOCKDOWN_KCORE 排在 LOCKDOWN_INTEGRITY_MAX 后面）。"
+ },
+ {
+  "n": 31,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_FS",
+  "says": "Drivers show and take there what nobody has checked for safety (`CONFIG_DEBUG_FS=y`).",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:5246 `CONFIG_DEBUG_FS=y`；ubuntu boot/config-7.0.0-48-generic:15436 `CONFIG_DEBUG_FS=y`；fedora boot/config-7.2.11-300.fc45.aarch64:13622 `CONFIG_DEBUG_FS=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:9007 `CONFIG_DEBUG_FS=y`，CONFIG_DEBUG_FS_ALLOW_ALL=y。句子对，只有 root 进得去。 说得不够准：该像第 32 种那样补一句“有 Secure Boot 的机器上，这个内核也禁止其中能改东西的文件” （LOCKDOWN_DEBUGFS 在 LOCKDOWN_INTEGRITY_MAX 前面）。"
+ },
+ {
+  "n": 31,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_FS",
+  "says": "Drivers show and take there what nobody has checked for safety (`CONFIG_DEBUG_FS=y`).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:5991 `CONFIG_DEBUG_FS=y`，CONFIG_DEBUG_FS_ALLOW_ALL=y。句子对，只有 root 进得去。"
+ },
+ {
+  "n": 32,
+  "rule": "kernel-settings",
+  "what": "CONFIG_KEXEC",
+  "says": "Whoever becomes root can start a kernel of his own, past every signature (`CONFIG_KEXEC=y`). A machine with Secure Boot makes this kernel forbid it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:289 `CONFIG_KEXEC=y`；ubuntu boot/config-7.0.0-48-generic:327 `CONFIG_KEXEC=y`；fedora boot/config-7.2.11-300.fc45.aarch64:344 `CONFIG_KEXEC=y`；debian boot/config-6.12.122+deb13-cloud-arm64:4659 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`；fedora boot/config-7.2.11-300.fc45.aarch64:12940 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`；ubuntu boot/config-7.0.0-48-generic:14720 `CONFIG_LOCK_DOWN_IN_SECURE_BOOT=y`。kexec_load 不看签名；sysctl 里没有 kernel.kexec_load_disabled。两句都对。"
+ },
+ {
+  "n": 33,
+  "rule": "kernel-settings",
+  "what": "CONFIG_HIBERNATION",
+  "says": "Keys and passwords can be written to the disk, and what is read back can be changed there (`CONFIG_HIBERNATION=y`). A machine with Secure Boot makes this kernel forbid it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:598 `CONFIG_HIBERNATION=y`；fedora boot/config-7.2.11-300.fc45.aarch64:682 `CONFIG_HIBERNATION=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:614 `CONFIG_HIBERNATION=y`；debian boot/config-6.12.122+deb13-cloud-arm64:4659 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`；fedora boot/config-7.2.11-300.fc45.aarch64:12940 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8351 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`。两句都对。 说得不够准：写到盘上要有交换区，这三块盘都没有（fstab 里没有 swap，也没有交换文件；fedora 的在内存里），所以现在写不了，要等有人加上。"
+ },
+ {
+  "n": 34,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG_ALL",
+  "says": "The build itself signs none: whether all have a signature goes by who puts them together (`CONFIG_MODULE_SIG_ALL` is not set).",
+  "judged": "on_purpose",
+  "on": [
+   "debian"
+  ],
+  "why": "boot/config 第 877 行起有 `CONFIG_MODULE_SIG=y`，没有 CONFIG_MODULE_SIG_ALL 这一行，事实对。 Debian 有意分两步：先编译，再由另一个源码包签名。盘上装的就是签过名的那个：var/lib/dpkg/status 里 linux-image-6.12.122+deb13-cloud-arm64 的 Source 是 linux-signed-arm64。句子说“要看把它们放在一起的人”，正是这样；可以补上“这里是 linux-signed-arm64 签的”。"
+ },
+ {
+  "n": 35,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG_FORCE",
+  "says": "A module without one is loaded all the same (`CONFIG_MODULE_SIG_FORCE` is not set). A machine with Secure Boot makes this kernel forbid it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "debian boot/config-6.12.122+deb13-cloud-arm64:878 `# CONFIG_MODULE_SIG_FORCE is not set`；ubuntu boot/config-7.0.0-48-generic:1003 `# CONFIG_MODULE_SIG_FORCE is not set`；fedora boot/config-7.2.11-300.fc45.aarch64:1035 `# CONFIG_MODULE_SIG_FORCE is not set`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:947 `# CONFIG_MODULE_SIG_FORCE is not set`。启动参数里没有 module.sig_enforce。四份都有“Secure Boot 时上锁”的选项（debian 4659 行、ubuntu 14720 行、fedora 12940 行、rocky 8351 行）。两句都对。"
+ },
+ {
+  "n": 36,
+  "rule": "kernel-runtime-settings",
+  "what": "net.ipv4.conf.all.accept_redirects",
+  "says": "Nothing on the disk sets it, and by itself the kernel takes `1`. Whoever is in the same network can have the system send its packets by way of him.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "fedora",
+   "rocky",
+   "raspios"
+  ],
+  "why": "四块盘的 sysctl.d、sysctl.conf 里都没有 accept_redirects，net/ipv4/devinet.c 第 73、85 行默认就是 1，ip-sysctl.rst 也说不转发的机器默认接受。shared_media 默认打开，盖过 secure_redirects，所以后者挡不住。句子对。说得不够准：每个系统报的四个名字里，net.ipv6.conf.all.accept_redirects 那一个不起作用——IPv6 只看网卡自己的值（net/ipv6/route.c:4312），网卡的值从 default 来，所以真正要设的是 default。"
+ },
+ {
+  "n": 36,
+  "rule": "kernel-runtime-settings",
+  "what": "net.ipv4.conf.all.accept_redirects",
+  "says": "Nothing on the disk sets it, and by itself the kernel takes `1`. Whoever is in the same network can have the system send its packets by way of him.",
+  "judged": "true",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "开机时没有什么设它，内核用 1，后果对。说得不够准：盘上其实有一处写着 0——etc/ufw/sysctl.conf 第 17 到 20 行， 只是 etc/ufw/ufw.conf:6 `ENABLED=no`，所以不起作用。应说“盘上没有起作用的设置”。另外 net.ipv6.conf.all 那一个本来就不起作用，IPv6 只看网卡自己的值。"
+ },
+ {
+  "n": 36,
+  "rule": "kernel-runtime-settings",
+  "what": "net.ipv4.conf.all.accept_redirects",
+  "says": "Nothing on the disk sets it, and by itself the kernel takes `1`. Whoever is in the same network can have the system send its packets by way of him.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "usr/lib/sysctl.d/00-alpine.conf 第 13、15 行只把 all 设成 0，没有设 default，报的正是 default，报得对： 不转发的机器上，IPv4 只要 all 和网卡自己有一个是 1 就接受（ip-sysctl.rst 第 1970 到 1980 行）；IPv6 只看网卡自己的（net/ipv6/route.c:4312），网卡的值从 default 来。"
+ },
+ {
+  "n": 37,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "sctp",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-2-proto-132`; nothing in `modprobe.d` keeps it out. Any program can use it; hardly anything but telephone networks needs it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "三块盘上都有 kernel/net/sctp/sctp.ko；debian 的 modules.alias:2613 `net-pf-2-proto-132 sctp`；modprobe.d 里没有挡它的。普通程序开一个 SCTP 的 socket 就会装入。句子对。"
+ },
+ {
+  "n": 38,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "udf",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-udf`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what the driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky",
+   "raspios"
+  ],
+  "why": "六块盘上都有 udf.ko；modules.alias 里有 `fs-udf udf`（debian 146 行、rocky 69 行、alpine 92 行；另外三块的这个文件在拷贝里是空的）；modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 39,
+  "rule": "mounts-restricted",
+  "what": "/tmp",
+  "says": "`/usr/lib/systemd/system/tmp.mount` mounts it without `noexec`. Everybody can write there, so that is where somebody puts what he wants to start.",
+  "judged": "true",
+  "on": [
+   "debian",
+   "ubuntu",
+   "fedora",
+   "raspios"
+  ],
+  "why": "四块盘的 usr/lib/systemd/system/tmp.mount:25 都是 `nosuid,nodev`，没有 noexec；local-fs.target.wants 里有它，所以真会挂上；/etc/fstab 和 /etc/systemd/system 里没有另外的 /tmp。句子对。"
+ },
+ {
+  "n": 40,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib/python3/dist-packages/twisted/conch/test/__pycache__/keydata.cpython-314.pyc",
+  "says": "A private key: whoever has a copy of the image has it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "自己在盘上找到 9 处：ubuntu 的 twisted/conch/test/__pycache__ 里 keydata、test_keys 两个 .pyc； raspios 的 Cryptodome/SelfTest 里 7 个 .pyc，都含完整的 PEM 私钥。事实对。 说得不够准：这 9 个文件是从旁边同名的 .py 做出来的，那些 .py 是软件包里的（正是第 41 种），所以每个装了这个包的系统都有同样的钥匙， 不只是“有这份镜像的人”。"
+ },
+ {
+  "n": 41,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib/python3/dist-packages/twisted/conch/test/keydata.py",
+  "says": "A private key: every system with this package (dpkg) has the same one, and whoever gets the package has it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "自己在盘上找到 11 处，和报的数目一样：ubuntu 的 twisted 4 处（conch/test/keydata.py、conch/test/test_keys.py、 test/server.pem、test/key.pem.no_trailing_newline），raspios 的 Cryptodome/SelfTest 7 处，都是完整的 PEM 私钥。 var/lib/dpkg/info/python3-twisted.list 和 python3-pycryptodome.list 里有这些文件。都是试验用的钥匙。"
+ },
+ {
+  "n": 42,
+  "rule": "every-file-has-an-origin",
+  "what": "/etc/console-setup/",
+  "says": "Nobody accounts for any of the 3 files below it: `cached_setup_font.sh`, `cached_setup_keyboard.sh` and `cached_setup_terminal.sh`.",
+  "judged": "wrong",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "三个文件有出处：是 console-setup 包的 /usr/bin/setupcon 写的（ubuntu 第 994 到 1033 行，raspios 第 958 到 997 行，全文都在脚本里）， 由包的 postinst 第 133 行 `setupcon --save-only` 运行，内容来自 /etc/default/console-setup 和 /etc/default/keyboard。 这正是要求里的第三种情况：用这些文件做出来的。改条件：把 setupcon 和它写的三个文件记进“工具做出来的”那张表。"
+ },
+ {
+  "n": 43,
+  "rule": "every-file-has-an-origin",
+  "what": "/etc/grub.d/01_track_initrdless_boot_fallback",
+  "says": "No component of the declaration and no package accounts for it.",
+  "judged": "wrong",
+  "on": [
+   "ubuntu",
+   "alpine",
+   "rocky"
+  ],
+  "why": "17 处里有 4 处有出处，是包自己的脚本从包里的文件做出来的： ubuntu /usr/share/plymouth/themes/ubuntu-text/ubuntu-text.plymouth（plymouth-theme-ubuntu-text.postinst 第 28 到 32 行，从旁边的 .plymouth.in 做的）； alpine /lib/modules/7.3.9-0-virt/initramfs-suffix（mkinitfs 的 trigger 写的，内容和包里的 kernel-suffix 一样）； rocky /boot/vmlinuz-0-rescue-…（和 /usr/lib/modules/…/vmlinuz 一样大，都是 14871384 字节，两份 .hmac 里的校验和也相同）和它的 .hmac， 都由 usr/lib/kernel/install.d/51-dracut-rescue.install 复制。 改条件：和包里某个文件内容相同的算有出处；再把这几个脚本记进表里。"
+ },
+ {
+  "n": 43,
+  "rule": "every-file-has-an-origin",
+  "what": "/etc/grub.d/01_track_initrdless_boot_fallback",
+  "says": "No component of the declaration and no package accounts for it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky",
+   "raspios"
+  ],
+  "why": "17 处里 13 处成立，都是造镜像的人放的，没有包登记： ubuntu /etc/grub.d/01_track_initrdless_boot_fallback（文件里写着是 Cloud Image build process 做的）； fedora 和 rocky 的 /config.partids、/boot/mbrid（内容是 kiwi_BootPart 之类）； alpine /boot/limine/limine.conf、/etc/init.d/cloud-getty、/usr/libexec/alpine-cloud-images/cloud-getty； rocky /grub2/fonts/unicode.pf2（和 /usr/share/grub/unicode.pf2 一样大，是多出来的一份）； raspios /boot/cmdline.txt、/boot/config.txt，按数目算还有 /boot/firmware 里同名的两个（那里共 440 个文件，第 62 种报的是 438 个）。 dpkg、apk 的清单都核对过；fedora、rocky 的 rpm 库在拷贝里是空的，只能按内容判断。"
+ },
+ {
+  "n": 44,
+  "rule": "programs-can-start",
+  "what": "/usr/share/apport/package-hooks/source_shadow.py",
+  "says": "Its interpreter `/usr/bin/python` is not there.",
+  "judged": "not_meant",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "/usr/share/apport/package-hooks/source_shadow.py 第一行是 `#!/usr/bin/python`，盘上只有 python3，事实对。 但没有谁靠第一行启动它：它是 apport 的一段代码，由 apport 自己读进来执行 （usr/lib/python3/dist-packages/apport/report.py:352 `exec(compile(fd.read(), hook, \"exec\"), symb)`），照常能用。 旁边多数同类文件连这样的第一行都没有。要求说的是“程序找得到解释器”，这里没有程序起不来。 改条件：usr/share/apport/package-hooks 下的文件不算程序。"
+ },
+ {
+  "n": 44,
+  "rule": "programs-can-start",
+  "what": "/usr/share/apport/package-hooks/source_shadow.py",
+  "says": "Its interpreter `/usr/bin/python` is not there.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "/usr/sbin/e2scrub 和 /usr/sbin/e2scrub_all 的第一行都是 `#!/bin/bash`，权限 755；盘上没有 /bin/bash，也没有 /usr/bin/bash。 这两个是给人直接运行的程序，一运行就失败。"
+ },
+ {
+  "n": 45,
+  "rule": "ssh-server-settings",
+  "what": "ClientAliveInterval",
+  "says": "A connection whose other end is gone stays open for hours (`ClientAliveInterval` is not set, which means 0).",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "fedora",
+   "alpine",
+   "rocky"
+  ],
+  "why": "没有设 ClientAliveInterval，只有注释 `#ClientAliveInterval 0`。另有 TCPKeepAlive（默认 yes）： 两小时没有动静才开始问，再过约 11 分钟才断；盘上没有改 tcp_keepalive_time。所以“几小时”是对的。"
+ },
+ {
+  "n": 45,
+  "rule": "ssh-server-settings",
+  "what": "ClientAliveInterval",
+  "says": "A connection whose other end is gone stays open for hours (`ClientAliveInterval` is not set, which means 0).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "etc/ssh/sshd_config:101 只有注释 `#ClientAliveInterval 0`，要约两小时十一分才断。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 46,
+  "rule": "ssh-server-settings",
+  "what": "X11Forwarding",
+  "says": "Whoever has the server can see and type on the screen of those who have windows passed on (`X11Forwarding yes`).",
+  "judged": "on_purpose",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "etc/ssh/sshd_config:113 `X11Forwarding yes`，/usr/bin/xauth 也在，所以真能用；事实和后果都对。 OpenSSH 自己的默认是 no（https://man.openbsd.org/sshd_config），这一行是发行版特意写上去的。"
+ },
+ {
+  "n": 46,
+  "rule": "ssh-server-settings",
+  "what": "X11Forwarding",
+  "says": "Whoever has the server can see and type on the screen of those who have windows passed on (`X11Forwarding yes`).",
+  "judged": "on_purpose",
+  "on": [
+   "raspios"
+  ],
+  "why": "etc/ssh/sshd_config:92 `X11Forwarding yes`，/usr/bin/xauth 也在。OpenSSH 自己的默认是 no，这一行是 Debian 特意写上去的。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 47,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BUG_ON_DATA_CORRUPTION",
+  "says": "It writes a line about it and goes on (`CONFIG_BUG_ON_DATA_CORRUPTION` is not set).",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "alpine"
+  ],
+  "why": "ubuntu boot/config-7.0.0-48-generic:14818 `# CONFIG_BUG_ON_DATA_CORRUPTION is not set`；alpine boot/config-7.3.9-0-virt:5505 `# CONFIG_BUG_ON_DATA_CORRUPTION is not set`。两份都有 CONFIG_LIST_HARDENED=y（ubuntu 14816 行、alpine 5504 行）， 所以真会去查、查到了写一行、不停下，句子对。"
+ },
+ {
+  "n": 48,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "atm",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-8`; nothing in `modprobe.d` keeps it out. Any program can use it, and few people look for mistakes in it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 kernel/net/atm/atm.ko，modprobe.d 里没有挡它的：ubuntu 的 blacklist-rare-network.conf 关了 3、6、9、11、12、19、21、36 号，没有 8 号。句子对。"
+ },
+ {
+  "n": 49,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "can",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-29`; nothing in `modprobe.d` keeps it out. Any program can use it; only machines and vehicles speak to each other this way.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 can.ko，也有 can-raw、can-bcm，普通程序真能用；modprobe.d 里没有挡它的（ubuntu 的 blacklist-rare-network.conf 里没有 29 号）。句子对。"
+ },
+ {
+  "n": 50,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "bluetooth",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-31`; nothing in `modprobe.d` keeps it out. Where the machine has an adapter for it, whoever is near enough reaches it by radio.",
+  "judged": "wrong",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "事实对：bluetooth.ko 在，没有被挡。“离得够近的人能用无线电碰到它”在这块盘上不会发生：没有东西把蓝牙打开。 没有装 bluez（tree.txt 里没有 bluetoothd、btmgmt、hciconfig），而内核找到蓝牙以后只开一会儿，没有人用就自己关掉 （net/bluetooth/hci_core.c:2800 设 HCI_AUTO_OFF，hci_sync.c:6437 到点关闭）。 改句子：加上“有程序把它打开以后”；盘上没有这样的程序时，只说普通程序能碰到这些代码。"
+ },
+ {
+  "n": 50,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "bluetooth",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-31`; nothing in `modprobe.d` keeps it out. Where the machine has an adapter for it, whoever is near enough reaches it by radio.",
+  "judged": "on_purpose",
+  "on": [
+   "raspios"
+  ],
+  "why": "bluetooth.ko、hci_uart.ko 在盘上，没有被挡，事实和后果都对。系统有意支持它：装了 bluez，bluetooth.service 开着 （etc/systemd/system/bluetooth.target.wants），var/lib/systemd/rfkill/*:bluetooth 五个文件都预先写成 0（不禁用），main.conf 的 AutoEnable 用默认的 true。"
+ },
+ {
+  "n": 51,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "cramfs",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-cramfs`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "alpine"
+  ],
+  "why": "两块盘上都有 cramfs.ko；alpine 的 modules.alias:56 `fs-cramfs cramfs`；modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 52,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "freevxfs",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-vxfs`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "盘上有 kernel/fs/freevxfs/freevxfs.ko，modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 53,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "hfs",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-hfs`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 kernel/fs/hfs/hfs.ko，modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 54,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "hfsplus",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-hfsplus`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 kernel/fs/hfsplus/hfsplus.ko，modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 55,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "jffs2",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-jffs2`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 kernel/fs/jffs2/jffs2.ko，modprobe.d 里没有挡它的。句子对。说得不够准：它只能挂在闪存芯片一类的设备上，一般的 U 盘挂不了，除非 root 先用 block2mtd 之类转一下。"
+ },
+ {
+  "n": 56,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "firewire-core",
+  "says": "It is on the disk, and loaded for a device that is called `pci:v*d*sv*sd*bc0Csc00i10*`, by way of `firewire_ohci`, which needs it; nothing in `modprobe.d` keeps it out. What is plugged in there can read and write the memory past the processor, unless the machine keeps devices out of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu"
+  ],
+  "why": "盘上有 firewire-core.ko、firewire-ohci.ko、firewire-sbp2.ko；etc/modprobe.d/blacklist-firewire.conf 第 9、10 行挡 firewire-ohci 和 firewire-sbp2 的两行是注释，不起作用。 说得不够准：默认不许外面的设备直接读写内存（drivers/firewire/ohci.c:409 remote_dma 默认关），设备说自己是磁盘、firewire-sbp2 装入以后才给它开（sbp2.c:1158）； 这个模块也会自动装入，所以仍然成立。"
+ },
+ {
+  "n": 57,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "usb-storage",
+  "says": "It is on the disk, and loaded for a device that is called `usb:v*p*d*dc*dsc*dp*ic08isc06ip50in*`; nothing in `modprobe.d` keeps it out. Whoever gets to the machine can carry files in and out on a stick.",
+  "judged": "on_purpose",
+  "on": [
+   "alpine"
+  ],
+  "why": "事实对。有意的：boot/limine/limine.conf:7 的启动参数写着 `modules=sd-mod,usb-storage,ext4,…`，每次开机都装入它，好让系统能从 USB 盘启动。 所以“有 USB 盘才装入”说得不够准，modprobe.d 里挡它的话也会妨碍启动。这块盘上只有 root 能挂载。"
+ },
+ {
+  "n": 57,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "usb-storage",
+  "says": "It is on the disk, and loaded for a device that is called `usb:v*p*d*dc*dsc*dp*ic08isc06ip50in*`; nothing in `modprobe.d` keeps it out. Whoever gets to the machine can carry files in and out on a stick.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "三块盘上都有 usb-storage.ko，名字对得上（rocky 的 modules.alias:2409），modprobe.d 里没有挡它的。 说得不够准：驱动装入以后还要有人能挂载。fedora 上只有 root 能；ubuntu、rocky 装了 udisks2，坐在屏幕前登录了的人也能。没有登录的人插上去什么也拿不走。"
+ },
+ {
+  "n": 58,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "uvcvideo",
+  "says": "It is on the disk, and loaded for a device that is called `usb:v*p*d*dc*dsc*dp*ic0Eisc01ip01in*`; nothing in `modprobe.d` keeps it out. Where there is a camera, a program that gets hold of it sees whoever sits in front of it.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "raspios"
+  ],
+  "why": "两块盘上都有 uvcvideo.ko，modprobe.d 里没有挡它的。句子对。"
+ },
+ {
+  "n": 59,
+  "rule": "mounts-restricted",
+  "what": "/boot",
+  "says": "`/etc/fstab` mounts it without `nodev` and `nosuid` and `noexec`. Only the boot loader reads what is there; anything to be started from it is somebody else's.",
+  "judged": "true",
+  "on": [
+   "ubuntu",
+   "fedora",
+   "rocky"
+  ],
+  "why": "ubuntu 的 fstab:2 `/boot ext4 defaults`，fedora 的 fstab:2 `/boot btrfs compress=zstd:1,subvol=boot`，rocky 的 fstab:2 `/boot xfs defaults`； 这三种文件系统都存得下设备文件和 setuid，三个选项都有意义；btrfs 的每个子卷可以各设各的。事实和后果都对。 说得不够准：不只启动器读它，装内核的工具、rocky 的 kdump 也读；应说“那里没有什么要启动”。"
+ },
+ {
+  "n": 60,
+  "rule": "sensitive-files-protected",
+  "what": "/boot/System.map-7.2.11-300.fc45.aarch64",
+  "says": "Everybody can read it (mode 0644). An attack reads there how far apart the parts of the kernel lie, and where each one is when the kernel lies at the same place at every start; this one lies at another one each time.",
+  "judged": "true",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "四个文件都是 0644，目录人人可进：/boot/System.map-* 和 /usr/lib/modules/*/System.map（tree.txt）；fedora boot/config-7.2.11-300.fc45.aarch64:657 `CONFIG_RANDOMIZE_BASE=y`；rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:587 `CONFIG_RANDOMIZE_BASE=y`。句子对。 说得不够准：一，这两个内核的包是公开的，知道版本就能下载到同一个文件，关上权限也挡不了多少； 二，“每次在不同的地方”要机器给一个随机的数才成立，没有就不动（arch/arm64/kernel/kaslr.c:28 \"KASLR disabled due to lack of seed\"）。"
+ },
+ {
+  "n": 61,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib64/libgnutls.so.30.42.0",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (rpm) has the same one, and whoever gets the package has it.",
+  "judged": "true",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "两块盘都有 libgnutls.so.30（fedora 30.42.0，rocky 30.40.4）。理由同第 1 种：GnuTLS 的源码把试验用的私钥写进程序。"
+ },
+ {
+  "n": 62,
+  "rule": "every-file-has-an-origin",
+  "what": "/usr/lib/fontconfig/cache/",
+  "says": "Nobody accounts for any of the 6 files below it: `18f520a508f13854f77176faf7889ae9-le64.cache-12`, `3830d5c3ddfd5cd38a049b759396e72e-le64.cache-12`, `6cdba951d5a16891afaaf2fee13e80e7-le64.cache-12` and 3 more.",
+  "judged": "wrong",
+  "on": [
+   "fedora"
+  ],
+  "why": "两处都有出处。/usr/lib/fontconfig/cache/ 的 6 个文件是 fc-cache 从字体做的：五个文件名正好是五个字体目录名的 md5 （/usr/share/fonts、…/abattis-cantarell-vf-fonts、…/adwaita-mono-fonts、…/adwaita-sans-fonts、…/google-noto-vf，自己算过），另一个是 CACHEDIR.TAG。 /usr/lib/sysimage/libdnf5/comps_groups/ 的 5 个文件是 dnf5 自己的记录，和旁边 groups.toml 里的组一一对应；同一个目录里别的记录没有报。 改条件：把 fc-cache 和 dnf5 记进“工具做出来的”那张表。"
+ },
+ {
+  "n": 62,
+  "rule": "every-file-has-an-origin",
+  "what": "/usr/lib/fontconfig/cache/",
+  "says": "Nobody accounts for any of the 6 files below it: `18f520a508f13854f77176faf7889ae9-le64.cache-12`, `3830d5c3ddfd5cd38a049b759396e72e-le64.cache-12`, `6cdba951d5a16891afaaf2fee13e80e7-le64.cache-12` and 3 more.",
+  "judged": "wrong",
+  "on": [
+   "raspios"
+  ],
+  "why": "/boot/firmware/ 的 440 个文件里，434 个有出处：18 个和 /usr/lib/raspi-firmware 里的同名同大小，412 个和 /usr/lib/modules/6.18.65+rpt-rpi-v8/dtb 里的同名同大小（能读的 818 对逐字节比过，全相同），4 个是 /boot 里的内核和 initrd。 复制它们的是 etc/kernel/postinst.d/z50-raspi-firmware 和 raspi-firmware.postinst（`cp -r /usr/lib/raspi-firmware/* /boot/firmware/`）。 真正没有出处的只有 6 个：cmdline.txt、config.txt、issue.txt、meta-data、network-config、user-data。 改条件：和包里某个文件内容相同的算有出处；剩下的逐个写出来。"
+ },
+ {
+  "n": 63,
+  "rule": "ssh-server-settings",
+  "what": "GSSAPIAuthentication",
+  "says": "Where the server was built with it, everybody on the network reaches code that is only of use together with a Kerberos server (`GSSAPIAuthentication yes`).",
+  "judged": "on_purpose",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "etc/ssh/sshd_config.d/50-redhat.conf:5 `GSSAPIAuthentication yes`，默认是 no（自己的 sshd_config 里也只有注释）， 是 Red Hat 特意打开的。后果成立：OpenSSH 10.4 的发行说明里就修了一处“打开它时登录以前就能让服务停下”的错 （https://www.openssh.org/releasenotes.html）。"
+ },
+ {
+  "n": 64,
+  "rule": "ssh-server-settings",
+  "what": "MACs",
+  "says": "A check with SHA-1, MD5 or only 64 bits is weaker than the rest of the connection (`hmac-sha1-etm@openssh.com` and `hmac-sha1`).",
+  "judged": "on_purpose",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "etc/crypto-policies/back-ends/opensshserver.config 第 2 行的 MACs 里有 hmac-sha1-etm@openssh.com 和 hmac-sha1， 40-redhat-crypto-policies.conf 把它带进 sshd。这是写明的选择：usr/share/crypto-policies/policies/DEFAULT.pol 开头说 \"SHA1 is allowed in HMAC where collision attacks do not matter\"（rocky 是 \"collision resistance does not matter\"）， \"MACs: all HMAC with SHA1 or better\"。造的人认为 HMAC 里的 SHA-1 不算弱。 说得不够准：用 aes-gcm、chacha20-poly1305 时不用 MAC。"
+ },
+ {
+  "n": 65,
+  "rule": "ssh-server-settings",
+  "what": "MaxAuthTries",
+  "says": "More guesses for each connection, and fewer lines about them (`MaxAuthTries` is not set, which means 6).",
+  "judged": "wrong",
+  "on": [
+   "fedora",
+   "rocky"
+  ],
+  "why": "事实对：没有设，默认 6。“每次连接能多猜几次”不成立：开过一次机以后不收密码—— etc/cloud/cloud.cfg 里 `ssh_pwauth: false`（fedora 15 行、rocky 16 行），cloud-init 会写 `PasswordAuthentication no`； 50-redhat.conf:3 关了 KbdInteractive；剩下的钥匙和 Kerberos 都猜不出来。debian、ubuntu 也不收密码，那里就没有报这一条；这里是同一回事。 改条件：把 cloud.cfg 的 `ssh_pwauth: false` 当作不收密码。"
+ },
+ {
+  "n": 65,
+  "rule": "ssh-server-settings",
+  "what": "MaxAuthTries",
+  "says": "More guesses for each connection, and fewer lines about them (`MaxAuthTries` is not set, which means 6).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "sshd_config:39 只有注释 `#MaxAuthTries 6`；默认收密码。手册说失败到一半次数以后才逐条记下来，所以 6 比 4 少记，句子对。"
+ },
+ {
+  "n": 65,
+  "rule": "ssh-server-settings",
+  "what": "MaxAuthTries",
+  "says": "More guesses for each connection, and fewer lines about them (`MaxAuthTries` is not set, which means 6).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "sshd_config:35 只有注释 `#MaxAuthTries 6`；默认收密码。说得不够准：这块盘上 SSH 没有开：etc/systemd/system/multi-user.target.wants 里没有 ssh.service，只有 sshswitch.service，要等 /boot/firmware/ssh 这个文件出现才打开它（usr/lib/raspberrypi-sys-mods/sshswitch）；盘上没有这个文件。 所以这句话要等有人打开 SSH 以后才成立，句子里没有说。"
+ },
+ {
+  "n": 66,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "can",
+  "says": "It is a part of the kernel itself (`CONFIG_CAN=y`), so nothing can keep it out. Any program can use it; only machines and vehicles speak to each other this way.",
+  "judged": "wrong",
+  "on": [
+   "fedora"
+  ],
+  "why": "fedora boot/config-7.2.11-300.fc45.aarch64:2066 `CONFIG_CAN=y`；modules.builtin:644 有 kernel/net/can/can.ko，事实对。“任何程序都能用”不成立：编进去的只是空架子， 真正收发的几种（can-raw、can-bcm、can-isotp、can-j1939）在配置里是 =m（2067 到 2071 行），而盘上一个也没有（tree.txt 里没有 kernel/net/can，drivers/net/can 下只有空目录）。 程序开 CAN 的 socket 会得到“不支持”（net/can/af_can.c 第 131 到 149 行）。 改条件：编进内核时，再看那几种在不在；不在就说“还没有程序能用它”。"
+ },
+ {
+  "n": 67,
+  "rule": "mounts-restricted",
+  "what": "/home",
+  "says": "`/etc/fstab` mounts it without `nodev` and `nosuid`. People write there what they like: a program with more rights is none they need.",
+  "judged": "true",
+  "on": [
+   "fedora"
+  ],
+  "why": "etc/fstab:3 `/home btrfs compress=zstd:1,subvol=home`，没有 nodev、nosuid。句子对。"
+ },
+ {
+  "n": 68,
+  "rule": "mounts-restricted",
+  "what": "/var",
+  "says": "`/etc/fstab` mounts it without `nodev` and `nosuid`. Services write there, and what they write is not to give anybody more rights.",
+  "judged": "true",
+  "on": [
+   "fedora"
+  ],
+  "why": "etc/fstab:4 `/var btrfs compress=zstd:1,subvol=var`，没有 nodev、nosuid。句子对。"
+ },
+ {
+  "n": 69,
+  "rule": "sensitive-files-protected",
+  "what": "/boot/System.map-7.3.9-0-virt",
+  "says": "Everybody can read it (mode 0755). An attack reads there how far apart the parts of the kernel lie, and where each one is when the kernel lies at the same place at every start; this one does.",
+  "judged": "wrong",
+  "on": [
+   "alpine"
+  ],
+  "why": "“人人能读（0755）”不成立。/boot 是 vfat，存不下权限；0755 只是离线看盘时的样子。etc/fstab:3 用 `uid=0,gid=0,umask=077` 挂它， 开机以后里面每个文件都是 root 的 0700，别人连目录也进不去。后半句（内核每次在同一个地方）是对的，见第 74 种。 改条件：vfat 上的文件，按 fstab 的 uid、gid、umask、fmask 算权限，不看盘上的。"
+ },
+ {
+  "n": 70,
+  "rule": "sensitive-files-protected",
+  "what": "/home/alpine",
+  "says": "Everybody gets into it (mode 2755). Keys, passwords and what somebody typed are kept there.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "tree.txt：`drwxr-sr-x 1000:1000 /home/alpine`，就是 2755，人人可进。句子对。"
+ },
+ {
+  "n": 71,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_WX",
+  "says": "A mistake that leaves such memory open goes unseen (`CONFIG_DEBUG_WX` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:6025 `# CONFIG_DEBUG_WX is not set`。句子对。"
+ },
+ {
+  "n": 72,
+  "rule": "kernel-settings",
+  "what": "CONFIG_FORTIFY_SOURCE",
+  "says": "A copy that is too long goes through (`CONFIG_FORTIFY_SOURCE` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:5496 `# CONFIG_FORTIFY_SOURCE is not set`。也没有 CONFIG_UBSAN 代它查。句子对。"
+ },
+ {
+  "n": 73,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SLAB_FREELIST_HARDENED",
+  "says": "One wrong write can make the kernel hand out memory that is in use (`CONFIG_SLAB_FREELIST_HARDENED` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:1089 `# CONFIG_SLAB_FREELIST_HARDENED is not set`。句子对。"
+ },
+ {
+  "n": 74,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOMIZE_BASE",
+  "says": "An attack that knows the kernel knows where everything in it lies (`CONFIG_RANDOMIZE_BASE` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:596 `# CONFIG_RANDOMIZE_BASE is not set`。句子对。"
+ },
+ {
+  "n": 75,
+  "rule": "kernel-settings",
+  "what": "CONFIG_KEXEC",
+  "says": "Whoever becomes root can start a kernel of his own, past every signature (`CONFIG_KEXEC=y`).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:308 `CONFIG_KEXEC=y`。配置里没有“Secure Boot 时上锁”的选项，所以没有写那一句，写得对。"
+ },
+ {
+  "n": 76,
+  "rule": "kernel-settings",
+  "what": "CONFIG_HIBERNATION",
+  "says": "Keys and passwords can be written to the disk, and what is read back can be changed there (`CONFIG_HIBERNATION=y`).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:620 `CONFIG_HIBERNATION=y`。配置里没有“Secure Boot 时上锁”的选项。说得不够准：这块盘没有交换区（etc/fstab 只有两行），现在写不了，要等有人加上。"
+ },
+ {
+  "n": 77,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG_FORCE",
+  "says": "A module without one is loaded all the same (`CONFIG_MODULE_SIG_FORCE` is not set).",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:941 `# CONFIG_MODULE_SIG_FORCE is not set`。启动参数里没有 module.sig_enforce 和 lockdown=。句子对。"
+ },
+ {
+  "n": 78,
+  "rule": "kernel-runtime-settings",
+  "what": "kernel.sysrq",
+  "says": "Nothing on the disk sets it, and by itself the kernel takes `0x1`, as it was built. Whoever is at the keyboard can end what guards the machine, or bring its kernel down.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "alpine boot/config-7.3.9-0-virt:5988 `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`；etc/sysctl.conf 和 00-alpine.conf 都没有设 kernel.sysrq。句子对。（在串口上也行：启动参数里有 ttyS0、ttyAMA0，CONFIG_MAGIC_SYSRQ_SERIAL=y。）"
+ },
+ {
+  "n": 79,
+  "rule": "kernel-runtime-settings",
+  "what": "fs.protected_regular",
+  "says": "Nothing on the disk sets it, and by itself the kernel takes `0`. Whoever put it there first reads what a program with more rights writes.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "00-alpine.conf 只设了 fs.protected_hardlinks 和 fs.protected_symlinks（34、35 行），没有设 protected_regular 和 protected_fifos；fs/namei.c 第 1218、1219 行默认是 0；/tmp 和 /var/tmp 人人可写。句子对。"
+ },
+ {
+  "n": 80,
+  "rule": "mounts-restricted",
+  "what": "/boot",
+  "says": "`/etc/fstab` mounts it without `noexec`. Only the boot loader reads what is there; anything to be started from it is somebody else's.",
+  "judged": "true",
+  "on": [
+   "alpine"
+  ],
+  "why": "etc/fstab:3 `/boot vfat defaults,noatime,uid=0,gid=0,umask=077`，没有 noexec。只说 noexec、不说 nodev 和 nosuid，写得对：vfat 存不下那两样。 说得不够准：umask=077 使得只有 root 进得去、写得了，别人本来就放不进东西；真正多挡住的很少。"
+ },
+ {
+  "n": 81,
+  "rule": "no-empty-password",
+  "what": "root",
+  "says": "Its password in `/etc/shadow` is empty: where a login takes empty ones, whoever types its name is in.",
+  "judged": "on_purpose",
+  "on": [
+   "openwrt"
+  ],
+  "why": "etc/shadow 第一行 `root:::0:99999:7:::`，密码是空的，事实和后果都对。造的人有意这样，让人第一次能进去设置： etc/profile.d/00-passwordless-root.sh 每次登录都提醒 \"There is no root password defined on this device!\"。 说得不够准：在控制台连名字也不用打，usr/libexec/login.sh:15 直接 `exec /bin/login -f root`。"
+ },
+ {
+  "n": 82,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Whoever guesses root's password has everything, and nobody can tell who it was (`/etc/config/dropbear` starts Dropbear without `-w`).",
+  "judged": "on_purpose",
+  "on": [
+   "openwrt"
+  ],
+  "why": "etc/init.d/dropbear 只在 RootLogin 为 0 时才加 `-w`，etc/config/dropbear 没有写 RootLogin（默认 1）， 第 5 行还写着 `option RootPasswordAuth 'on'`，事实对。系统里除了 root 没有能登录的账号（etc/passwd 其余都是 /bin/false），这是有意的。 说得不够准，太轻了：root 的密码是空的（第 81 种），OpenWrt 又让 dropbear 放空密码的 root 进来 （https://github.com/openwrt/openwrt/blob/openwrt-25.12/package/network/services/dropbear/patches/600-allow-blank-root-password.patch）， 所以现在不用猜，连上 22 口就进去了。"
+ },
+ {
+  "n": 83,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "jffs2",
+  "says": "It is a part of the kernel itself (`CONFIG_JFFS2_FS=y`), so nothing can keep it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "judged": "on_purpose",
+  "on": [
+   "openwrt"
+  ],
+  "why": "lib/modules/6.12.122/modules.builtin:24 `jffs2.ko`，事实对；target/linux/generic/config-6.12:2999 是 CONFIG_JFFS2_FS=y。 有意的：OpenWrt 自己在闪存上就用它存改动（etc/preinit:26 pi_jffs2_mount_success，/sbin/jffs2reset）。"
+ },
+ {
+  "n": 84,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "usb-storage",
+  "says": "It is a part of the kernel itself (`CONFIG_USB_STORAGE=y`), so nothing can keep it out. Whoever gets to the machine can carry files in and out on a stick.",
+  "judged": "on_purpose",
+  "on": [
+   "openwrt"
+  ],
+  "why": "modules.builtin:349 `usb-storage.ko`，事实对；target/linux/armsr/config-6.12:332 特意写了 CONFIG_USB_STORAGE=y （https://github.com/openwrt/openwrt/blob/openwrt-25.12/target/linux/armsr/config-6.12）。说得不够准：插上以后要 root 去挂载；这里在控制台按一下回车就是 root。"
+ },
+ {
+  "n": 84,
+  "rule": "unneeded-drivers-kept-out",
+  "what": "usb-storage",
+  "says": "It is a part of the kernel itself (`CONFIG_USB_STORAGE=y`), so nothing can keep it out. Whoever gets to the machine can carry files in and out on a stick.",
+  "judged": "on_purpose",
+  "on": [
+   "raspios"
+  ],
+  "why": "两个内核的 modules.builtin:229 都有 usb-storage.ko，事实对；树莓派的 bcm2711_defconfig 第 1315 行特意写了 CONFIG_USB_STORAGE=y，好从 USB 盘启动。 说得不够准：插上以后还要有人能挂载（root，或经 udisks2 的登录用户）。"
+ },
+ {
+  "n": 85,
+  "rule": "kernel-settings",
+  "what": "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+  "says": "What was in it before can get to whoever asked for it (`CONFIG_INIT_ON_ALLOC_DEFAULT_ON` is not set).",
+  "judged": "true",
+  "on": [
+   "rocky"
+  ],
+  "why": "rocky boot/config-6.12.0-264.16.1.el10_3.aarch64:8414 `# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`。启动参数里没有别的东西改它（看过 grub.cfg、boot/loader/entries、boot/limine/limine.conf、boot/firmware/cmdline.txt）。 说得不够准：发给程序的内存页一向是清空的；会漏出去的是内核自己拿了内存、忘了填、又交给程序的那一种。"
+ },
+ {
+  "n": 86,
+  "rule": "kernel-runtime-settings",
+  "what": "kernel.yama.ptrace_scope",
+  "says": "`/usr/lib/sysctl.d/10-default-yama-scope.conf` sets it to `0`. A program that was taken over can read the memory of others of the same account, with the passwords in it.",
+  "judged": "on_purpose",
+  "on": [
+   "rocky"
+  ],
+  "why": "usr/lib/sysctl.d/10-default-yama-scope.conf 最后一行 `kernel.yama.ptrace_scope = 0`，后面的文件没有改它，内核里有 Yama；事实和后果都对。 是有意的：同一个文件的注释写着 \"setting this to anything except zero will break programs\"。"
+ },
+ {
+  "n": 87,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_WX",
+  "says": "A mistake that leaves such memory open goes unseen (`CONFIG_DEBUG_WX` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_DEBUG_WX` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9658 `# CONFIG_DEBUG_WX is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9659 `# CONFIG_DEBUG_WX is not set`。句子对。"
+ },
+ {
+  "n": 88,
+  "rule": "kernel-settings",
+  "what": "CONFIG_FORTIFY_SOURCE",
+  "says": "A copy that is too long goes through (`CONFIG_FORTIFY_SOURCE` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_FORTIFY_SOURCE` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9154 `# CONFIG_FORTIFY_SOURCE is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9155 `# CONFIG_FORTIFY_SOURCE is not set`。也没有 CONFIG_UBSAN 代它查。句子对。"
+ },
+ {
+  "n": 89,
+  "rule": "kernel-settings",
+  "what": "CONFIG_HARDENED_USERCOPY",
+  "says": "A wrong length can give a program parts of the kernel's memory, or let it write there (`CONFIG_HARDENED_USERCOPY` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_HARDENED_USERCOPY` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9155 `# CONFIG_HARDENED_USERCOPY is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9156 `# CONFIG_HARDENED_USERCOPY is not set`。句子对。"
+ },
+ {
+  "n": 90,
+  "rule": "kernel-settings",
+  "what": "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+  "says": "What was in it before can get to whoever asked for it (`CONFIG_INIT_ON_ALLOC_DEFAULT_ON` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9145 `# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9146 `# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`。boot/firmware/cmdline.txt 里没有 init_on_alloc=1。说得不够准：同第 85 种，发给程序的内存页一向是清空的，会漏的是内核自己忘了填的那一种。"
+ },
+ {
+  "n": 91,
+  "rule": "kernel-settings",
+  "what": "CONFIG_INIT_ON_FREE_DEFAULT_ON",
+  "says": "Keys and passwords can stay in memory that is free until something else is written over them (`CONFIG_INIT_ON_FREE_DEFAULT_ON` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_INIT_ON_FREE_DEFAULT_ON` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9146 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9147 `# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`。boot/firmware/cmdline.txt 里没有 init_on_free=1。句子对。"
+ },
+ {
+  "n": 92,
+  "rule": "kernel-settings",
+  "what": "CONFIG_KSTACK_ERASE",
+  "says": "What a call left there waits for the next one that can read it (`CONFIG_KSTACK_ERASE` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_KSTACK_ERASE` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712 里没有 CONFIG_KSTACK_ERASE 这一行，等于没有开；raspios boot/config-6.18.65+rpt-rpi-v8 里没有 CONFIG_KSTACK_ERASE 这一行，等于没有开。说得不够准：两份都有 CONFIG_INIT_STACK_ALL_ZERO=y（9144、9145 行），同第 15 种，只剩越界去读的那种错。"
+ },
+ {
+  "n": 93,
+  "rule": "kernel-settings",
+  "what": "CONFIG_ZERO_CALL_USED_REGS",
+  "says": "What is left in them helps to put an attack together (`CONFIG_ZERO_CALL_USED_REGS` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_ZERO_CALL_USED_REGS` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9148 `# CONFIG_ZERO_CALL_USED_REGS is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9149 `# CONFIG_ZERO_CALL_USED_REGS is not set`。句子对。"
+ },
+ {
+  "n": 94,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDSTRUCT",
+  "says": "An attack that knows the source knows where each thing lies in the kernel's data (`CONFIG_RANDSTRUCT` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_RANDSTRUCT` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9165 `CONFIG_RANDSTRUCT_NONE=y`；raspios boot/config-6.18.65+rpt-rpi-v8:9166 `CONFIG_RANDSTRUCT_NONE=y`。句子对。"
+ },
+ {
+  "n": 95,
+  "rule": "kernel-settings",
+  "what": "CONFIG_GCC_PLUGIN_LATENT_ENTROPY",
+  "says": "Small systems can have little of it at their first start, when they make their keys (`CONFIG_GCC_PLUGIN_LATENT_ENTROPY` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_GCC_PLUGIN_LATENT_ENTROPY` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "wrong",
+  "on": [
+   "raspios"
+  ],
+  "why": "选项确实没有开（两份配置里都没有 GCC_PLUGINS），但“第一次开机时可能很少”在树莓派上不会发生：每块板子都有产生随机数的硬件，驱动又在内核里—— raspios boot/config-6.18.65+rpt-rpi-2712:3792 `CONFIG_HW_RANDOM_BCM2835=y`；raspios boot/config-6.18.65+rpt-rpi-v8:3792 `CONFIG_HW_RANDOM_BCM2835=y`；raspios boot/config-6.18.65+rpt-rpi-2712:3794 `CONFIG_HW_RANDOM_IPROC_RNG200=y`；raspios boot/config-6.18.65+rpt-rpi-v8:3794 `CONFIG_HW_RANDOM_IPROC_RNG200=y`； 两个内核各 28 份设备树，每一份都有 brcm,bcm2835-rng 或 brcm,bcm2711-rng200。内核还会等攒够了才给（random.c 的 wait_for_random_bytes）。 改条件：这类驱动在内核里（=y）就不报。"
+ },
+ {
+  "n": 96,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SLAB_FREELIST_RANDOM",
+  "says": "An attack can tell what will lie next to what (`CONFIG_SLAB_FREELIST_RANDOM` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SLAB_FREELIST_RANDOM` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:978 `# CONFIG_SLAB_FREELIST_RANDOM is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:977 `# CONFIG_SLAB_FREELIST_RANDOM is not set`。句子对。"
+ },
+ {
+  "n": 97,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SLAB_FREELIST_HARDENED",
+  "says": "One wrong write can make the kernel hand out memory that is in use (`CONFIG_SLAB_FREELIST_HARDENED` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SLAB_FREELIST_HARDENED` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:979 `# CONFIG_SLAB_FREELIST_HARDENED is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:978 `# CONFIG_SLAB_FREELIST_HARDENED is not set`。句子对。"
+ },
+ {
+  "n": 98,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SLAB_MERGE_DEFAULT",
+  "says": "A mistake with one kind can reach the others (`CONFIG_SLAB_MERGE_DEFAULT=y` in 6.18.65+rpt-rpi-2712, `CONFIG_SLAB_MERGE_DEFAULT=y` in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:977 `CONFIG_SLAB_MERGE_DEFAULT=y`；raspios boot/config-6.18.65+rpt-rpi-v8:976 `CONFIG_SLAB_MERGE_DEFAULT=y`。cmdline.txt 里没有 slab_nomerge。句子对。"
+ },
+ {
+  "n": 99,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOM_KMALLOC_CACHES",
+  "says": "An attack can put its own data where it knows other data will be (`CONFIG_RANDOM_KMALLOC_CACHES` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_RANDOM_KMALLOC_CACHES` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:983 `# CONFIG_RANDOM_KMALLOC_CACHES is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:982 `# CONFIG_RANDOM_KMALLOC_CACHES is not set`。这个版本还用旧名字。句子对。"
+ },
+ {
+  "n": 100,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SHUFFLE_PAGE_ALLOCATOR",
+  "says": "An attack can tell what will lie next to what (`CONFIG_SHUFFLE_PAGE_ALLOCATOR` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SHUFFLE_PAGE_ALLOCATOR` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:986 `# CONFIG_SHUFFLE_PAGE_ALLOCATOR is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:985 `# CONFIG_SHUFFLE_PAGE_ALLOCATOR is not set`。要求说的是“能够”，写得对：开了也还要启动参数 page_alloc.shuffle 才真的打乱（mm/Kconfig）。"
+ },
+ {
+  "n": 101,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEFAULT_MMAP_MIN_ADDR",
+  "says": "Where the kernel takes an empty pointer for something large, it finds what a program put there, unless the processor forbids it (`CONFIG_DEFAULT_MMAP_MIN_ADDR=4096` in 6.18.65+rpt-rpi-2712, `CONFIG_DEFAULT_MMAP_MIN_ADDR=4096` in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:1011 `CONFIG_DEFAULT_MMAP_MIN_ADDR=4096`；raspios boot/config-6.18.65+rpt-rpi-v8:1010 `CONFIG_DEFAULT_MMAP_MIN_ADDR=4096`。sysctl.d、sysctl.conf 里也没有改它。没有 SELinux，也就没有第二道界线。说得不够准：只对 rpi-v8 有意义；rpi-2712 只在 Pi 5 一类上用，那种处理器（Cortex-A76）会拦。"
+ },
+ {
+  "n": 102,
+  "rule": "kernel-settings",
+  "what": "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT",
+  "says": "What a call leaves on the stack can be found again by the next one (`CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:791 `# CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:790 `# CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT is not set`。cmdline.txt 里没有 randomize_kstack_offset=on。句子对。"
+ },
+ {
+  "n": 103,
+  "rule": "kernel-settings",
+  "what": "CONFIG_ARM64_SW_TTBR0_PAN",
+  "says": "Processors before ARMv8.1 cannot forbid that themselves: an address that leads there makes the kernel work with what a program wrote (`CONFIG_ARM64_SW_TTBR0_PAN` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_ARM64_SW_TTBR0_PAN` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:488 `# CONFIG_ARM64_SW_TTBR0_PAN is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:487 `# CONFIG_ARM64_SW_TTBR0_PAN is not set`。对 rpi-v8 成立：Pi 3、Pi 4、Zero 2 W 的处理器是 ARMv8.0。 说得不够准：rpi-2712 这个内核只在 Pi 5、500、CM5 上用（https://www.raspberrypi.com/documentation/computers/linux_kernel.html）， 那种处理器是 Cortex-A76（ARMv8.2），自己会拦（CONFIG_ARM64_PAN=y），不该一起列。"
+ },
+ {
+  "n": 104,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BUG_ON_DATA_CORRUPTION",
+  "says": "It writes a line about it and goes on (`CONFIG_BUG_ON_DATA_CORRUPTION` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_BUG_ON_DATA_CORRUPTION` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "wrong",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9162 `# CONFIG_BUG_ON_DATA_CORRUPTION is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9163 `# CONFIG_BUG_ON_DATA_CORRUPTION is not set`，事实对。“写一行然后继续”不成立：它根本不去查，也就不会写。 查的那些代码在 lib/list_debug.c，要 CONFIG_LIST_HARDENED 才编进去，而这两份配置里它没有开（9161、9162 行，正是第 105 种）； CONFIG_DEBUG_LIST 也没有开。别处我只看到 fs/open.c:1597 关文件时还有一处。 改条件：LIST_HARDENED 没有开时不报这一条（第 105 种已经说了），或改成“它不查，所以也不知道”。"
+ },
+ {
+  "n": 105,
+  "rule": "kernel-settings",
+  "what": "CONFIG_LIST_HARDENED",
+  "says": "One wrong write can let an attack write anywhere else (`CONFIG_LIST_HARDENED` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_LIST_HARDENED` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9161 `# CONFIG_LIST_HARDENED is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9162 `# CONFIG_LIST_HARDENED is not set`。句子对。"
+ },
+ {
+  "n": 106,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_NOTIFIERS",
+  "says": "A list that was written over can make it call something else (`CONFIG_DEBUG_NOTIFIERS` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_DEBUG_NOTIFIERS` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9747 `# CONFIG_DEBUG_NOTIFIERS is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9748 `# CONFIG_DEBUG_NOTIFIERS is not set`。句子对。"
+ },
+ {
+  "n": 107,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_SG",
+  "says": "A list that was written over can make a device write anywhere (`CONFIG_DEBUG_SG` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_DEBUG_SG` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9746 `# CONFIG_DEBUG_SG is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9747 `# CONFIG_DEBUG_SG is not set`。说得过头：同第 24 种，开了也只查很粗的两样。"
+ },
+ {
+  "n": 108,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PANIC_ON_OOPS",
+  "says": "It goes on in a state nobody has thought of, and an attack gets to try again (`CONFIG_PANIC_ON_OOPS` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_PANIC_ON_OOPS` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9694 `# CONFIG_PANIC_ON_OOPS is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9695 `# CONFIG_PANIC_ON_OOPS is not set`。sysctl.d、sysctl.conf 里也没有改它。句子对。"
+ },
+ {
+  "n": 109,
+  "rule": "kernel-settings",
+  "what": "CONFIG_PANIC_TIMEOUT",
+  "says": "The system stands still until somebody comes, unless the machine has a watchdog that is in use (`CONFIG_PANIC_TIMEOUT=0` in 6.18.65+rpt-rpi-2712, `CONFIG_PANIC_TIMEOUT=0` in 6.18.65+rpt-rpi-v8).",
+  "judged": "wrong",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9695 `CONFIG_PANIC_TIMEOUT=0`；raspios boot/config-6.18.65+rpt-rpi-v8:9696 `CONFIG_PANIC_TIMEOUT=0`，事实对，但句子自己写的“除非”在这里成立：看门狗开着。 usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf:2 `RuntimeWatchdogSec=1m`（raspberrypi-sys-mods 包的文件）， 驱动在内核里（4486 行 `CONFIG_BCM2835_WDT=y`），28 份设备树都有这个硬件。内核停下以后没有谁再去喂它，一分钟内就重启，要求的“十分钟内”已经做到。 改条件：systemd 设了 RuntimeWatchdogSec= 而看门狗的驱动也在，就算做到。"
+ },
+ {
+  "n": 110,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SECURITY_YAMA",
+  "says": "A program can read the memory of others of the same account, with the passwords in it (`CONFIG_SECURITY_YAMA` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SECURITY_YAMA` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9117 `# CONFIG_SECURITY_YAMA is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9118 `# CONFIG_SECURITY_YAMA is not set`；CONFIG_LSM 是空的，也没有别的代它管。句子对。"
+ },
+ {
+  "n": 111,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SECURITY_LANDLOCK",
+  "says": "A program that wants to give up rights to files cannot (`CONFIG_SECURITY_LANDLOCK` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SECURITY_LANDLOCK` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "wrong",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9120 `# CONFIG_SECURITY_LANDLOCK is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9121 `# CONFIG_SECURITY_LANDLOCK is not set`，事实对。“程序想放弃读写文件的权利，做不到”不成立： 两份配置的 218 行 `CONFIG_USER_NS=y`，另有 `CONFIG_SECCOMP_FILTER=y`，盘上没有关掉它们（sysctl.d 里没有 user.max_user_namespaces 或 unprivileged_userns_clone）。 不靠 root，程序可以自己进一个新的 user namespace 和 mount namespace，只留下要用的文件；也可以用 seccomp 禁止自己再打开文件。要求的“不靠 root 把自己关起来”已经做得到。 改句子：“程序不能一个目录一个目录地放弃权利，只能用麻烦得多的办法（user namespace）”。"
+ },
+ {
+  "n": 112,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SECURITY_LOCKDOWN_LSM",
+  "says": "Whoever becomes root also gets the kernel (`CONFIG_SECURITY_LOCKDOWN_LSM` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SECURITY_LOCKDOWN_LSM` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9119 `# CONFIG_SECURITY_LOCKDOWN_LSM is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9120 `# CONFIG_SECURITY_LOCKDOWN_LSM is not set`。模块不验签名，/dev/mem 也开着，句子对。"
+ },
+ {
+  "n": 113,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SECURITY_DMESG_RESTRICT",
+  "says": "They tell which faults the machine has, and some give away where something lies in the kernel (`CONFIG_SECURITY_DMESG_RESTRICT` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_SECURITY_DMESG_RESTRICT` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9095 `# CONFIG_SECURITY_DMESG_RESTRICT is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9096 `# CONFIG_SECURITY_DMESG_RESTRICT is not set`。sysctl.d 里没有 kernel.dmesg_restrict。句子对。"
+ },
+ {
+  "n": 114,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BPF_JIT_ALWAYS_ON",
+  "says": "The interpreter can be made to read any memory by way of faults of the processor (`CONFIG_BPF_JIT_ALWAYS_ON` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_BPF_JIT_ALWAYS_ON` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:107 `# CONFIG_BPF_JIT_ALWAYS_ON is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:107 `# CONFIG_BPF_JIT_ALWAYS_ON is not set`。同第 27 种，句子对。"
+ },
+ {
+  "n": 115,
+  "rule": "kernel-settings",
+  "what": "CONFIG_BINFMT_MISC",
+  "says": "Whoever may write there decides which program starts for a file (`CONFIG_BINFMT_MISC=m` in 6.18.65+rpt-rpi-2712, `CONFIG_BINFMT_MISC=m` in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:940 `CONFIG_BINFMT_MISC=m`；raspios boot/config-6.18.65+rpt-rpi-v8:939 `CONFIG_BINFMT_MISC=m`。两个内核都有 binfmt_misc.ko。句子对。"
+ },
+ {
+  "n": 116,
+  "rule": "kernel-settings",
+  "what": "CONFIG_STRICT_DEVMEM",
+  "says": "Whoever becomes root can read and change the memory of the kernel and of all programs (`CONFIG_STRICT_DEVMEM` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_STRICT_DEVMEM` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "on_purpose",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9846 `# CONFIG_STRICT_DEVMEM is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:9847 `# CONFIG_STRICT_DEVMEM is not set`；raspios boot/config-6.18.65+rpt-rpi-2712:3800 `CONFIG_DEVMEM=y`；raspios boot/config-6.18.65+rpt-rpi-v8:3800 `CONFIG_DEVMEM=y`。/dev/mem 在，又不限制，也没有 lockdown，事实和后果都对。 arm64 上这个选项默认是开的；树莓派自己的 bcm2711_defconfig 第 1818 行特意写了 `# CONFIG_STRICT_DEVMEM is not set` （https://github.com/raspberrypi/linux/blob/rpi-6.18.y/arch/arm64/configs/bcm2711_defconfig）。"
+ },
+ {
+  "n": 117,
+  "rule": "kernel-settings",
+  "what": "CONFIG_DEBUG_FS",
+  "says": "Drivers show and take there what nobody has checked for safety (`CONFIG_DEBUG_FS=y` in 6.18.65+rpt-rpi-2712, `CONFIG_DEBUG_FS=y` in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:9617 `CONFIG_DEBUG_FS=y`；raspios boot/config-6.18.65+rpt-rpi-v8:9618 `CONFIG_DEBUG_FS=y`，CONFIG_DEBUG_FS_ALLOW_ALL=y。句子对，只有 root 进得去。"
+ },
+ {
+  "n": 118,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG",
+  "says": "Any module fits, also one that hides itself (`CONFIG_MODULE_SIG` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_MODULE_SIG` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:843 `# CONFIG_MODULE_SIG is not set`；raspios boot/config-6.18.65+rpt-rpi-v8:842 `# CONFIG_MODULE_SIG is not set`。句子对。"
+ },
+ {
+  "n": 119,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG_ALL",
+  "says": "The build itself signs none: whether all have a signature goes by who puts them together (`CONFIG_MODULE_SIG_ALL` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_MODULE_SIG_ALL` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "两份配置里都没有 CONFIG_MODULE_SIG_ALL 这一行，编译时不签名，事实对。 说得不够准：CONFIG_MODULE_SIG 就没有开（843、842 行），这个选项根本不存在；就算有人签了，这个内核也不看，“要看把它们放在一起的人”没有意义。 第 118、119、120 种说的是同一个原因，留第 118 种就够。"
+ },
+ {
+  "n": 120,
+  "rule": "kernel-settings",
+  "what": "CONFIG_MODULE_SIG_FORCE",
+  "says": "A module without one is loaded all the same (`CONFIG_MODULE_SIG_FORCE` is not set in 6.18.65+rpt-rpi-2712, `CONFIG_MODULE_SIG_FORCE` is not set in 6.18.65+rpt-rpi-v8).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "两份配置里都没有 CONFIG_MODULE_SIG_FORCE 这一行，没有签名的模块照样装入，句子对。 说得不够准：CONFIG_MODULE_SIG 没有开，签名对不对它都不看；和第 118 种是同一个原因。"
+ },
+ {
+  "n": 121,
+  "rule": "kernel-settings",
+  "what": "CONFIG_LDISC_AUTOLOAD",
+  "says": "Every program reaches old code that hardly anybody uses and that had many holes (`CONFIG_LDISC_AUTOLOAD=y`).",
+  "judged": "wrong",
+  "on": [
+   "fedora"
+  ],
+  "why": "fedora boot/config-7.2.11-300.fc45.aarch64:4742 `CONFIG_LDISC_AUTOLOAD=y`，事实对，后果同第 28 种不成立：盘上有关的只有 pps-ldisc、serport、mctp-serial （tree.txt）；serport 要 CAP_SYS_ADMIN，mctp-serial 没有可供自动装入的名字，还要 CAP_NET_ADMIN（drivers/net/mctp/mctp-serial.c:447）。 配置里写成 =m 的 slip、ppp_async、hci_uart、slcan 都不在盘上。"
+ },
+ {
+  "n": 121,
+  "rule": "kernel-settings",
+  "what": "CONFIG_LDISC_AUTOLOAD",
+  "says": "Every program reaches old code that hardly anybody uses and that had many holes (`CONFIG_LDISC_AUTOLOAD=y`).",
+  "judged": "true",
+  "on": [
+   "raspios"
+  ],
+  "why": "raspios boot/config-6.18.65+rpt-rpi-2712:3714 `CONFIG_LDISC_AUTOLOAD=y`；raspios boot/config-6.18.65+rpt-rpi-v8:3714 `CONFIG_LDISC_AUTOLOAD=y`。这里成立：盘上有 6pack、mkiss、slip、ppp_async、ppp_synctty、slcan、hci_uart （usr/lib/modules/*/kernel/drivers/…），modprobe.d 里没有挡住它们，sysctl 里也没有 dev.tty.ldisc_autoload=0。"
+ }
+]

@@ -56,16 +56,32 @@ struct About<'a> {
 }
 
 /// `definition` with the defect made after its first boot: before the first
-/// step that is neither `boot` nor `wait`.
+/// step that is neither `boot` nor `wait`. An `audit` is passed over as well:
+/// it is about the disk as it was handed in, which no defect made in a
+/// running copy is on, and it may stand before the first boot.
 fn with_defect(
     definition: &CheckDefinition,
     info: DefectInfo,
     script: &str,
 ) -> Result<Defect, ApiError> {
+    let boots = |step: &CheckStep| matches!(step, CheckStep::Boot(_));
+    if !definition.steps.iter().any(boots) {
+        return Err(ApiError::invalid(
+            "the check starts no machine, so there is none to make a defect in",
+        )
+        .with_next(
+            "a look at a disk is examined with defects of its own: see `exam` of each rule in its report",
+        ));
+    }
     let step = definition
         .steps
         .iter()
-        .position(|step| !matches!(step, CheckStep::Boot(_) | CheckStep::Wait(_)))
+        .position(|step| {
+            !matches!(
+                step,
+                CheckStep::Boot(_) | CheckStep::Wait(_) | CheckStep::Audit(_)
+            )
+        })
         .unwrap_or(definition.steps.len());
     // Said in the step itself, for whoever reads the evidence.
     let command = format!(

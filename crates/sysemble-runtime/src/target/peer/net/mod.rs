@@ -20,6 +20,7 @@
 pub mod dhcp;
 pub mod dial;
 pub mod ports;
+pub mod sweep;
 
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
@@ -68,6 +69,8 @@ pub struct Config {
     /// another card that reaches out: this one leads nowhere, and a guest
     /// with two ways out may take the wrong one (design 0029 §7).
     pub offer_route: bool,
+    /// How many ports a millisecond a look at all of them asks ([`sweep`]).
+    pub sweep_per_ms: u64,
 }
 
 impl Default for Config {
@@ -79,6 +82,7 @@ impl Default for Config {
             port: 22,
             mtu: 1500,
             offer_route: true,
+            sweep_per_ms: 5,
         }
     }
 }
@@ -453,8 +457,12 @@ pub struct Stack {
     trace: Option<Box<dyn Write + Send>>,
     /// Looks at single ports ([`ports`]): asked for, and under way.
     ports: ports::Ports,
-    asks: std::sync::mpsc::Receiver<ports::Ask>,
+    asks: std::sync::mpsc::Receiver<ports::Asked>,
     looks: Vec<ports::Look>,
+    /// The look at all of them that is under way ([`sweep`]), and those that
+    /// wait for it to end.
+    sweep: Option<sweep::Sweep>,
+    sweeps_waiting: std::collections::VecDeque<sweep::SweepAsk>,
     /// Frames that came from the guest's own address.
     heard: u64,
 }
@@ -482,6 +490,8 @@ impl Stack {
             ports,
             asks,
             looks: Vec::new(),
+            sweep: None,
+            sweeps_waiting: std::collections::VecDeque::new(),
             heard: 0,
         }
     }
@@ -1169,7 +1179,7 @@ impl Stack {
             self.count(|stats| stats.drop_short += 1);
             return;
         }
-        if self.answers_a_look(tcp) {
+        if self.answers_a_look(tcp) || self.answers_the_sweep(tcp) {
             return;
         }
         let payload = &tcp[header_len..];
@@ -1458,6 +1468,7 @@ impl Stack {
             self.maybe_done(index);
         }
         self.look_at_ports();
+        self.sweep_ports();
         self.timers();
     }
 
@@ -1700,30 +1711,6 @@ impl Forwarder {
     ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
         let (ours, theirs) = frame_pair()?;
         let out = Box::new(ours.try_clone()?);
-        let forwarder = Self::spawn_as(
-            socket,
-            config,
-            std::os::fd::OwnedFd::from(ours),
-            out,
-            (0, 0),
-            None,
-        )?;
-        Ok((forwarder, std::os::fd::OwnedFd::from(theirs)))
-    }
-
-    /// [`start`](Self::start) for a guest that has another card, one that
-    /// reaches out: this one does not call itself the way out.
-    pub fn start_beside_a_way_out(
-        socket: &std::path::Path,
-        port: u16,
-    ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
-        let (ours, theirs) = frame_pair()?;
-        let out = Box::new(ours.try_clone()?);
-        let config = Config {
-            port,
-            offer_route: false,
-            ..Config::default()
-        };
         let forwarder = Self::spawn_as(
             socket,
             config,

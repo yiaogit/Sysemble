@@ -19,6 +19,9 @@ pub const FREEZE_FAILED: u8 = 4;
 pub const THAW_FAILED: u8 = 5;
 /// `diff`: mounting or comparing the two filesystems failed.
 pub const DIFF_FAILED: u8 = 6;
+/// `disk read`: there is no report; the answer says why.
+#[cfg(target_os = "linux")]
+pub const DISK_NOT_READ: u8 = 7;
 
 // `target` codes from the target-driver design (0008 section 4.1).
 /// Unexpected target-driver failure.

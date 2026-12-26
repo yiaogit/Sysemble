@@ -30,18 +30,19 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    definitions_of_cell, matrix_verdict, About, ApiError, Arch, CheckDefinition, CheckResult,
-    CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
+    definitions_of_cell, matrix_verdict, About, ApiError, Arch, AuditStep, CheckDefinition,
+    CheckResult, CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
     EvidenceManifest, EvidenceOrigin, InputFile, InputRole, MachineDevices, MachineDisplay,
     MachineHelper, MachineHost, MachineRecord, MatrixCellResult, Outcome, PeerNetworkMode,
     Protection, Reason, Sealed, TargetDefinition, Verdict, VerifyRunParams, COPY_MAX_BYTES,
 };
 
+use super::audit_looks::{AtInput, Looks};
 use super::beside;
 use super::checks::parse_check;
 use super::peers::{
-    check_v2_peer_refusal, checker_label, kept_for_verdict, peer_step_refusal, verdict_label,
-    PeerGate,
+    check_v2_peer_refusal, checker_label, kept_for_reader, kept_for_verdict, peer_step_refusal,
+    verdict_label, PeerGate,
 };
 use super::probe_gate::no_checker_for_a_probe;
 use super::targets::{about_of, peer_network_port};
@@ -49,7 +50,8 @@ use super::verdict_checker::{VerdictChecker, INTERNAL_LINK, WITH_A_CHECKER};
 use super::verdict_inventory::{transcript_name, KeptAt};
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
-use crate::check::bench::{Bench, Lone, Rig};
+use crate::audit::{declaration, Look};
+use crate::check::bench::{not_here, Bench, Lone, Rig};
 use crate::check::site::{Site, SiteBench};
 use crate::check::{exit_code_of, RigExecutor, WallClock};
 use crate::evidence::Staging;
@@ -114,13 +116,14 @@ fn role_name(role: InputRole) -> &'static str {
         InputRole::Disk => "a disk",
         InputRole::Key => "the private key",
         InputRole::CopySrc => "a file to copy in",
+        InputRole::System => "the declaration of a system",
     }
 }
 
 /// Every file the definitions name, once each, in a fixed order: for each
-/// target (by name) its image, disks and key; then the files to copy in;
-/// then the images a matrix names (contract N9, N10). For `check/v1` that
-/// is M2's order.
+/// target (by name) its image, disks and key; then the declarations and the
+/// files to copy in; then the images a matrix names (contract N9, N10). For
+/// `check/v1` that is M2's order.
 pub(super) fn wanted<'t>(
     targets: impl IntoIterator<Item = &'t TargetDefinition>,
     check: &CheckDefinition,
@@ -155,6 +158,16 @@ pub(super) fn wanted<'t>(
                 });
             }
         }
+    }
+    for system in check
+        .audits()
+        .filter_map(|(_, audit)| audit.system.as_ref())
+    {
+        all.push(Wanted {
+            role: InputRole::System,
+            path: system.clone(),
+            limit: declaration::MAX_BYTES,
+        });
     }
     for source in check.referenced_files() {
         all.push(Wanted {
@@ -523,6 +536,10 @@ impl Supervisor {
             }
         }
 
+        // The disks to be looked at, and room for the machine that does it:
+        // before the others', so that theirs is what is left beside it.
+        let looks = self.looks_ahead(&definition, &parsed, &shared_root, true)?;
+
         // Room for the verifier. With a matrix each cell is a verifier of
         // its own, and one that does not fit is recorded as such (N10).
         let targets_memory_mb: u64 = parsed.values().map(TargetDefinition::memory_mb).sum();
@@ -597,6 +614,7 @@ impl Supervisor {
             .spawn_host_judged(kind, Some(name), session, move |job| {
                 let _held = held;
                 let _verdict_slot = verdict_slot;
+                let _reader = looks.inspect(|looks| kept_for_reader(&looks.room, &job.job));
                 let _room = room.map(|room| room.of_job(&job.job, &supervisor));
                 let _verifier = verifier.inspect(|room| kept_for_verdict(room, &job.job));
                 work(&supervisor, &plan, after.as_ref(), &job)
@@ -924,6 +942,8 @@ impl Supervisor {
             return Err(cancelled());
         }
 
+        let looks = self.looks_on(&plan.definition, &inputs, job)?;
+
         // Where the verdict came from. A workspace that runs gets a save
         // point first; one that cannot be made is noted and nothing more.
         let mut origin = EvidenceOrigin {
@@ -1049,6 +1069,7 @@ impl Supervisor {
                 job,
                 &layout,
                 &inputs,
+                looks.as_ref(),
                 &origin,
                 &limitations,
                 &definitions,
@@ -1140,6 +1161,7 @@ impl Supervisor {
         job: &HostJobContext,
         layout: &std::path::Path,
         inputs: &[InputFile],
+        looks: Option<&Looks<'_>>,
         origin: &EvidenceOrigin,
         limitations_before: &[String],
         definitions: &BTreeMap<String, TargetDefinition>,
@@ -1167,6 +1189,7 @@ impl Supervisor {
                 plan,
                 job,
                 inputs,
+                looks,
                 origin,
                 limitations_before,
                 definitions,
@@ -1285,6 +1308,11 @@ impl Supervisor {
                     networks: &book,
                     shared: &shared,
                     kept: RefCell::new(Kept::default()),
+                    audited: looks.and_then(|looks| {
+                        let image = &definitions[name].image;
+                        let image = inputs.iter().find(|input| input.path == *image)?;
+                        Some(AtInput { looks, image })
+                    }),
                 },
             );
         }
@@ -1497,6 +1525,7 @@ impl Supervisor {
         plan: &Plan,
         job: &HostJobContext,
         inputs: &[InputFile],
+        looks: Option<&Looks<'_>>,
         origin: &EvidenceOrigin,
         limitations_before: &[String],
         definitions: &BTreeMap<String, TargetDefinition>,
@@ -1681,6 +1710,7 @@ impl Supervisor {
             efi: efi.as_deref(),
             keep_going: &keep_going,
             checker: verdict_checker.as_ref(),
+            audited: looks.map(|looks| AtInput { looks, image }),
         };
         let target_text = texts
             .values()
@@ -2156,7 +2186,7 @@ pub(super) const RUNNER_STAGING_PREFIX: &str = ".runner-staging-";
 /// visible its state names this runtime's pid as its owner (MP2 contract
 /// item 8); no directory that `gc` or `doctor` could take for an abandoned
 /// runner is ever seen.
-fn install_runner_dir(
+pub(super) fn install_runner_dir(
     runner_dir: &std::path::Path,
     state: &super::HelperStateRecord,
 ) -> Result<(), ApiError> {
@@ -2380,6 +2410,8 @@ struct VerifierSite<'a> {
     networks: &'a NetworkBook,
     shared: &'a RefCell<SharedKept>,
     kept: RefCell<Kept>,
+    /// Its disk as it was handed in, for a check that wants it looked at.
+    audited: Option<AtInput<'a>>,
 }
 
 impl VerifierSite<'_> {
@@ -2895,6 +2927,33 @@ impl Site for VerifierSite<'_> {
         .keep(document, raw)
         .map(Some)
     }
+
+    fn look_at_disk(&self, step: &AuditStep, wanted: &dyn Fn() -> bool) -> Result<Look, ApiError> {
+        look_at(self.audited, step, wanted)
+    }
+
+    fn keep_look(&self, look: &Look, report: Option<&[u8]>) -> std::io::Result<Option<String>> {
+        let shared = self.shared.borrow();
+        KeptAt {
+            staging: self.staging,
+            run: self.repeated.then_some(shared.run),
+            index: shared.index,
+            target: shared.several.then(|| self.store.target_name()),
+        }
+        .keep_look(look, report)
+    }
+}
+
+/// The look an `audit` step asks for at the disk of one target of a verdict.
+fn look_at(
+    audited: Option<AtInput<'_>>,
+    step: &AuditStep,
+    wanted: &dyn Fn() -> bool,
+) -> Result<Look, ApiError> {
+    match audited {
+        Some(at) => at.look(step, wanted),
+        None => Err(not_here("have a disk looked at")),
+    }
 }
 
 /// Where a target of a virtualized verdict is: a peer target of the
@@ -2924,6 +2983,8 @@ struct PeerVerdictSite<'a> {
     keep_going: &'a dyn Fn() -> bool,
     /// The machine that goes into the target, for a check that does.
     checker: Option<&'a VerdictChecker>,
+    /// Its disk as it was handed in, for a check that wants it looked at.
+    audited: Option<AtInput<'a>>,
 }
 
 impl PeerVerdictSite<'_> {
@@ -3472,6 +3533,21 @@ impl Site for PeerVerdictSite<'_> {
         }
         .keep(document, raw)
         .map(Some)
+    }
+
+    fn look_at_disk(&self, step: &AuditStep, wanted: &dyn Fn() -> bool) -> Result<Look, ApiError> {
+        look_at(self.audited, step, wanted)
+    }
+
+    fn keep_look(&self, look: &Look, report: Option<&[u8]>) -> std::io::Result<Option<String>> {
+        let shared = self.shared.borrow();
+        KeptAt {
+            staging: self.staging,
+            run: self.repeated.then_some(shared.run),
+            index: shared.index,
+            target: None,
+        }
+        .keep_look(look, report)
     }
 }
 

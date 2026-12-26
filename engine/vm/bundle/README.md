@@ -24,7 +24,7 @@ engine/vm/bundle/
     disk.img.zst              # 12 GiB sparse disk, zstd -19
     vmlinuz
     initrd.img
-    engine-image.tar          # amd64 OCI archive (~114 MiB)
+    engine-image.tar          # amd64 OCI archive (~114 MiB); not with an amd64 image
     bundle.json               # frozen size/sha256/version manifest
   dist/                       # generated; ignored (the packager now defaults to
                               # apps/desktop/dist)
@@ -66,6 +66,10 @@ bash engine/vm/bundle/build-bundle.sh --verify engine/vm/bundle/build
 Defaults: `--image-dir engine/vm/image/build`,
 `--engine-image engine/image/build/engine-image.tar`,
 `--out engine/vm/bundle/build`, `--app-min-version 0.0.1`.
+
+The engine archive is for builds in the machine, which is a mode of macOS. An
+image for amd64 is for Linux, so its payload is made without the archive and is
+refused with it; one for arm64 is refused without it.
 
 Measured on macOS 26.6.2 arm64 (zstd 1.5.7, single worker):
 

@@ -21,6 +21,8 @@ pub mod notify_linux;
 pub mod notify_mac;
 pub mod offline;
 pub mod options;
+#[cfg(target_os = "linux")]
+pub mod owner_linux;
 #[cfg(target_os = "macos")]
 pub mod owner_mac;
 pub mod provision;
@@ -336,18 +338,21 @@ impl DesktopApp {
 
         if let Some(supervisor) = supervisor {
             let settings = supervisor.settings();
-            let mut helper = path_status(
+            let helper = path_status(
                 ComponentKind::Helper,
                 &settings.helper_program,
                 "runtime settings",
                 "sysemble-vm helper not found; build it or install the app bundle",
             );
-            if helper.found {
-                if let Some(problem) = self.host_check.problem(&settings.helper_program) {
-                    // The helper is of no use here, and says why.
-                    helper.found = false;
-                    helper.detail = problem;
-                }
+            if cfg!(target_os = "linux") && helper.found {
+                let problem = self.host_check.problem(&settings.helper_program);
+                statuses.push(ComponentStatus {
+                    kind: ComponentKind::Host,
+                    path: String::new(),
+                    found: problem.is_none(),
+                    source: "helper probe".to_string(),
+                    detail: problem.unwrap_or_else(|| "machines can start here".to_string()),
+                });
             }
             statuses.push(helper);
         } else {
@@ -585,15 +590,14 @@ impl DesktopApp {
         self.action("env.down", json!({ "env": env }))
     }
 
-    /// Start a stopped or failed workspace again as it was: the same
-    /// repository, size and network. `env.up` fills what is left out with
-    /// its own defaults (network on, 4096 MiB), so all of it is stated.
+    /// Start a stopped or failed workspace again as it was: `env.up` takes
+    /// what is not said from how it last ran. One that is not there is not
+    /// made by this.
     pub fn start_again(&self, env: &str) -> ActionResult {
-        let status = match self.call("env.status", json!({ "env": env })) {
-            Ok(status) => status,
-            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
-        };
-        self.action("env.up", start_params(env, &status))
+        if let Err(error) = self.call("env.status", json!({ "env": env })) {
+            return ActionResult::err(UiError::from_api("env.status", error));
+        }
+        self.action("env.up", json!({ "name": env }))
     }
 
     /// Put a workspace back to one of its checkpoints.
@@ -1077,7 +1081,21 @@ impl DesktopApp {
         draft: self::decisions::CredentialDraft,
     ) -> self::decisions::Decided {
         let name = draft.name.clone();
-        let decided = self::decisions::add_credential(self, self.owner.as_ref(), draft);
+        // Said before the user is asked for a password: there is nowhere to
+        // keep it (see `vault`).
+        let decided = if cfg!(target_os = "linux") {
+            self::decisions::Decided::Refused {
+                error: UiError::from_api(
+                    "credential.add",
+                    ApiError::new(
+                        sysemble_api::ErrorCode::SysembleHostUnsupported,
+                        "credentials are not kept on Linux yet: what the desktop's keyring holds, every program of the user can read",
+                    ),
+                ),
+            }
+        } else {
+            self::decisions::add_credential(self, self.owner.as_ref(), draft)
+        };
         self.trace(&format!(
             "credential.add {name} -> {}",
             decided_word(&decided)
@@ -1363,6 +1381,10 @@ fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
             return Arc::new(check);
         }
     }
+    #[cfg(target_os = "linux")]
+    if system {
+        return Arc::new(self::owner_linux::SystemOwnerCheck);
+    }
     let _ = system;
     Arc::new(self::decisions::NoOwnerCheck)
 }
@@ -1371,6 +1393,10 @@ fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
 /// when the app runs for a person (the device-owner check is on), and
 /// nowhere otherwise, so that tests and automated runs never touch it —
 /// without the check, registering is refused anyway.
+///
+/// Nowhere on Linux either (design 0037 §6.4): once the session is unlocked,
+/// the Secret Service hands a value to any program of the user, an agent on
+/// this machine among them, and asks nobody.
 fn vault(system: bool) -> Arc<dyn sysemble_runtime::credential::store::Vault> {
     #[cfg(target_os = "macos")]
     if system {
@@ -1395,21 +1421,6 @@ fn forward_params(mut params: Value, guest_port: Option<u16>, host_port: Option<
     }
     if let Some(port) = host_port {
         params["host_port"] = json!(port);
-    }
-    params
-}
-
-/// `env.up` for a workspace that is there already, from its `env.status`.
-fn start_params(env: &str, status: &Value) -> Value {
-    let mut params = json!({
-        "name": env,
-        "cpus": status["cpus"],
-        "memory_mb": status["memory_mb"],
-        "repo_mode": status["repo"]["access"],
-        "network": status["channels"]["network"],
-    });
-    if status["repo"]["access"] != "none" {
-        params["repo"] = status["repo"]["host"].clone();
     }
     params
 }

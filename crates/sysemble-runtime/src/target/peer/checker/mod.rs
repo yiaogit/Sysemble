@@ -567,7 +567,13 @@ impl Checker {
 
     /// Look at the machine being judged from the checker (design 0035).
     fn look(&self, question: Question) -> Result<OutsideProbeRecord, DriverError> {
-        let (head, _) = self.ask(question.request(), question.limit(), 0)?;
+        let request = question.request().ok_or_else(|| {
+            DriverError::new(
+                DriverErrorKind::Unsupported,
+                "the checker machine is not asked this",
+            )
+        })?;
+        let (head, _) = self.ask(request, question.limit(), 0)?;
         question.read(head.read()?)
     }
 
@@ -883,7 +889,9 @@ pub fn payload_of(
 }
 
 /// Whether a check has a step a checker does: one that goes into the
-/// target, or one that looks at it from outside.
+/// target, or one that looks at it from outside. A look at every port is the
+/// runtime's own, and has the checker all the same: a judged machine gets its
+/// network card with one, and never without.
 pub fn needed_by(check: &sysemble_api::CheckDefinition) -> bool {
     logs_in(check) || check.steps.iter().any(|step| probe_of(step).is_some())
 }

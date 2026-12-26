@@ -966,6 +966,10 @@ test("the fast path: what the host's answer holds, which keys go, how the pointe
   ];
   assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true), lock);
   assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, false), lock);
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true, "macos"), lock);
+  // On Linux it goes down and up like any other key.
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true, "linux"), lock.slice(0, 1));
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, false, "linux"), lock.slice(1));
 
   // The page counts the right button second, the host the middle one.
   assert.deepEqual([0, 1, 2, 4, 7].map(logic.fastButtons), [0, 1, 4, 2, 7]);
@@ -1303,6 +1307,35 @@ function interfaceText(lang) {
   return window.I18N;
 }
 
+test("host: on Linux no sentence speaks of a Mac, and on a Mac nothing changes", () => {
+  const words = dictionaries();
+  for (const lang of ["zh", "en"]) {
+    const page = interfaceText(lang);
+    assert.equal(page.host(), "macos");
+    for (const key of Object.keys(words[lang])) assert.equal(page.t(key), words[lang][key], `${lang} ${key}`);
+    assert.equal(page.setHost("macos"), false);
+    assert.equal(page.setHost(undefined), false);
+    assert.equal(page.setHost("linux"), true);
+    assert.equal(page.setHost("linux"), false);
+    for (const key of Object.keys(words[lang])) {
+      const said = page.t(key);
+      assert.doesNotMatch(said, /\bMac\b|macOS|Touch ID|触控|钥匙串|keychain|⌘|Apple|应用程序/, `${lang} ${key}`);
+      // The same blanks to fill, and no gap where a word was.
+      const blanks = (text) => (text.match(/\{\w+\}/g) || []).sort();
+      assert.deepEqual(blanks(said), blanks(words[lang][key]), `${lang} ${key}`);
+      if (lang === "zh") assert.doesNotMatch(said, /电脑 | 电脑/, key);
+    }
+  }
+  const zh = interfaceText("zh");
+  const en = interfaceText("en");
+  zh.setHost("linux");
+  en.setHost("linux");
+  assert.equal(zh.t("nav.palette.key"), "Ctrl+K");
+  assert.equal(zh.t("decide.gate.forward", { env: "dev" }), "把 dev 的一个端口开到这台电脑上");
+  assert.equal(en.t("decide.gate.forward", { env: "dev" }), "Open a port of dev on this computer");
+  assert.equal(en.t("effect.memory_to_disk", { size: "2 GB" }), "Its memory is written to this computer's disk: at most about 2 GB, usually far less.");
+});
+
 /* ------------------------------------------ the redesigned window (0030) */
 
 const L = require("../ui/logic.js");
@@ -1590,7 +1623,7 @@ test("to do: groups come in the order of urgency, empty ones not at all", () => 
 
 test("health: everything that can be wrong has a next step with words in both languages", () => {
   assert.equal(L.healthAdvice({ kind: "helper", ok: true }), null);
-  for (const kind of ["helper", "guest_tool", "base_image", "image", "cli", "skill", "error", "runtime"]) {
+  for (const kind of ["host", "helper", "guest_tool", "base_image", "image", "cli", "skill", "error", "runtime"]) {
     const advice = L.healthAdvice({ kind, ok: false });
     for (const lang of ["zh", "en"]) assert.ok(interfaceText(lang).has(`advice.${advice}`), `${lang} ${kind}`);
   }
@@ -1783,6 +1816,8 @@ test("jobs: what the evidence chain's jobs left, never better than it is", () =>
   assert.equal(of("image.import", { image: "a:1.0.0", kind: "disk", dir: "/d", already_there: true }).again, true);
   assert.equal(of("checkpoint.import", { state: { id: "rs-1" }, already_there: false }).state.id, "rs-1");
   assert.equal(of("verify.run", { evidence: "e1" }), null);
+  assert.deepEqual(of("audit.run", { image: "out/disk.raw", verdict: "fail", detail: "does not hold: one-root-account (high): toor", report: {} }), { is: "audit", image: "out/disk.raw", verdict: "fail", detail: "does not hold: one-root-account (high): toor" });
+  assert.equal(of("audit.run", {}).verdict, "inconclusive");
   assert.equal(L.jobOutcome({ kind: "verify.compare", result: null }), null);
   assert.equal(L.jobOutcome(null), null);
 });
@@ -1838,6 +1873,57 @@ test("outside: what the checker saw, and only what it saw", () => {
   // The port assertion of check/v2 looks from within a network, not from outside.
   assert.equal(L.outsideLook({ probe: { net: "lan", address: "10.0.0.2", port: 80, outcome: "open", elapsed_ms: 3 } }), null);
   assert.equal(L.outsideLook({}), null);
+});
+
+test("every port: what is open, and what of it the check does not allow", () => {
+  const step = (open, tcp_only, more) => ({ params: { probe: { tcp_only } }, probe: { from: "runtime", seen: "every_port", elapsed_ms: 13400, ports: { open, open_count: open.length, closed: 65535 - open.length, no_answer: 0, ...more } } });
+  assert.deepEqual(L.everyPort(step([22, 8080], [22])), { open: [22, 8080], count: 2, closed: 65533, silent: 0, extra: [8080], s: 14 });
+  assert.deepEqual(L.everyPort(step([], [])).extra, []);
+  assert.deepEqual(L.everyPort(step([22], undefined)).extra, [22]);
+  assert.equal(L.everyPort(step([1], [1], { open_count: 5000 })).count, 5000);
+  assert.equal(L.everyPort({ probe: { from: "checker", seen: "open", tcp: 1 } }), null);
+  assert.equal(L.everyPort({}), null);
+  assert.equal(L.outsideLook(step([22], [22])), null);
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    assert.deepEqual(["from", "open", "none", "extra", "rest", "more"].filter((key) => !words.has(`ports.${key}`)), [], lang);
+  }
+});
+
+test("a look at a disk: what does not hold, the worst first, and what says nothing", () => {
+  const rule = (id, severity, outcome, exam, count, accepted, first) => ({ id, severity, outcome, exam, planted: 59, noticed: exam === "missed" ? 58 : 59, count, accepted, first });
+  const record = {
+    file: "audit.json",
+    sha256: "ab",
+    declared: "Fieldbox 0.3",
+    counts: { pass: 20, fail: 3, not_applicable: 2, not_answered: 2, unexamined: 0 },
+    openscap: null,
+    statement: "s",
+    open: [
+      rule("all-accepted", "critical", "fail", "noticed", 2, 2, []),
+      rule("says-there-is-none", "high", "not_applicable", "missed", 0, 0, []),
+      rule("found-nothing-and-missed", "high", "not_answered", "missed", 0, 0, []),
+      rule("no-answer", "medium", "not_answered", "not_examined", 0, 0, []),
+      rule("medium-one", "medium", "fail", "noticed", 1, 0, ["a"]),
+      rule("worst", "critical", "fail", "missed", 9, 1, ["x", "y", "z"]),
+    ],
+  };
+  const view = L.auditView({ audit: record }, [{ id: "worst", title: "T", why: "W" }]);
+  assert.deepEqual(view.lines.map((line) => [line.id, line.state]), [["worst", "found"], ["medium-one", "found"], ["found-nothing-and-missed", "unanswered"], ["no-answer", "unanswered"], ["says-there-is-none", "missed"], ["all-accepted", "accepted"]]);
+  // What it missed is said of each, whatever else is said.
+  assert.deepEqual(view.lines.map((line) => line.blind), [true, false, true, false, true, false]);
+  assert.deepEqual({ ...view.lines[0] }, { id: "worst", title: "T", why: "W", severity: "critical", state: "found", blind: true, planted: 59, noticed: 58, n: 8, accepted: 1, first: ["x", "y", "z"], more: 5 });
+  // Without the runtime's titles a rule keeps its own name.
+  assert.equal(view.lines[1].title, "medium-one");
+  assert.deepEqual([view.pass, view.fail, view.unanswered, view.na, view.declared, view.scap], [20, 3, 2, 2, "Fieldbox 0.3", null]);
+  assert.deepEqual(L.auditView({ audit: { ...record, openscap: { content: "ssg-debian13-ds.xml", profile: "cis_level1_server", counts: { pass: 200, fail: 80, not_applicable: 9 } } } }, null).scap, { content: "ssg-debian13-ds.xml", profile: "cis_level1_server", pass: 200, fail: 80 });
+  assert.equal(L.auditView({ sbom: {} }, []), null);
+  assert.equal(L.auditView({ audit: { file: null } }, []), null);
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    const keys = ["of", "of.none", "counts", "table", "severity.critical", "severity.high", "severity.medium", "severity.low", "where.more", "unanswered", "blind", "accepted", "accepted.some", "scap", "file", "statement"];
+    assert.deepEqual(keys.filter((key) => !words.has(`audit.${key}`)), [], lang);
+  }
 });
 
 test("software: the inventories of a verdict, and which of a pair can be compared", () => {
@@ -1940,6 +2026,7 @@ test("forwards: the ports as typed, each wrong one named", () => {
 test("approvals: a forward and a target that reaches out are read from the runtime's own sentence", () => {
   assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this Mac to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
   assert.deepEqual(L.forwardAsked("open a free port of 127.0.0.1 on this Mac to port 80 of target main of workspace dev"), { address: null, guestPort: 80, target: "main", env: "dev" });
+  assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this computer to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
   assert.deepEqual(L.outboundAsked("start target main of workspace dev with a network card that reaches out"), { target: "main", env: "dev" });
   // Anything else is not taken apart; the page then shows the sentence whole.
   for (const other of ["", null, "open 0.0.0.0:18000 on this Mac to port 8000 of workspace dev", "start workspace dev with its network on"]) {
@@ -1952,7 +2039,7 @@ test("approvals: a forward and a target that reaches out are read from the runti
   }
   // These are the sentences the runtime writes.
   const runtime = (file) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "crates", "sysemble-runtime", "src", file), "utf8");
-  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on this Mac to port {guest_port} of {machine}"'));
+  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on {THIS_COMPUTER} to port {guest_port} of {machine}"'));
   assert.ok(runtime("server/approvals.rs").includes('"start target {target} of workspace {env} with a network card that reaches out"'));
 });
 

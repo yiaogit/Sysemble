@@ -609,6 +609,7 @@ impl Supervisor {
                 checkpoint: checkpoint.clone(),
                 evidence: one.id.clone(),
                 result: manifest.verdict,
+                judged_at: None,
             };
             let on_the_line = checkpoint
                 .as_ref()
@@ -792,6 +793,7 @@ pub(super) fn side(
         checkpoint: checkpoint.map(str::to_string),
         evidence: evidence.cloned().unwrap_or_default(),
         result,
+        judged_at: None,
     }
 }
 

@@ -5,7 +5,8 @@
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
 // Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
-// starting, peer, unconfirmed, network, suspended, installs, installs-quit.
+// starting, peer, unconfirmed, network, suspended, installs, installs-quit,
+// unfit. `&host=linux` shows any of them as on a Linux host.
 (() => {
   "use strict";
 
@@ -62,6 +63,8 @@
 
   function base() {
     return {
+      // `?host=linux`: the words of a Linux host.
+      host_os: new URLSearchParams(location.search).get("host") || "macos",
       runtime: {
         ready: true,
         socket: "/Users/demo/Library/Application Support/Sysemble/run/api.sock",
@@ -474,6 +477,13 @@
       snap.jobs = [{ job: "jstart00001", kind: "env.up", state: "failed", env: "dev", created_at: ago(5) }];
       return snap;
     },
+    unfit() {
+      const snap = base();
+      const host = { kind: "host", path: "", found: false, source: "helper probe", detail: "cannot open /dev/kvm: No such file or directory (os error 2); virtualization may be off in the firmware, or the kvm module not loaded." };
+      snap.runtime.components.unshift(host);
+      snap.runtime.missing = [host];
+      return snap;
+    },
     many() {
       const snap = scenarios.calm();
       // Listed by id, as the runtime does; the ages are deliberately not in
@@ -720,6 +730,7 @@
   const booted = step(1, "boot", "pass", "reached login after 21 s");
   const look = (index, verdict, probe, detail, reason) => step(index, "assert", verdict, detail || "from the checker", { reason: reason || null, params: { probe: probe.tcp ? { tcp: probe.tcp, expect: probe.seen === "open" ? "open" : "closed", ...(probe.tcp === 80 ? { or_silent: true } : {}) } : { ssh_password: "refused" } }, probe: { from: "checker", elapsed_ms: 3, ...probe } });
   const STATEMENT = "This is what the package manager of the running sealed copy reported. Files copied in by hand, the contents of containers and the packages of language package managers (pip, npm, cargo and the like) are not in it.";
+  const AUDIT_STATEMENT = "This is what was on the disk as it was handed in, not what a running system does: kernel parameters, listening ports and files made at boot are not in it. What a finding says can happen follows from the disk alone; whether something else in the running system prevents it, a security module for one, is not known. Finding nothing means nothing was found by the listed rules; it does not mean that the system is secure or meets a standard, and a reference only says that a rule has to do with it. A file system made to attack the machine that reads it could forge the result.";
   const inventory = (index, components, via, sha256) => step(index, "sbom", "pass", `${components} packages`, { sbom: { file: "sbom.cdx.json", sha256, components, os: "Debian GNU/Linux 12 (bookworm)", sources: [{ name: "dpkg", packages: components, left_out: 4, query: "dpkg-query -W", output_sha256: SHA("f") }], via, statement: STATEMENT } });
   const DEMO_STEPS = {
     e20: [booted, step(2, "assert", "fail", "exit code 1, expected 0"), inventory(3, 412, "guest", SHA("1"))],
@@ -728,7 +739,23 @@
     e39: [
       booted,
       look(2, "pass", { seen: "open", tcp: 443, by: "syn_ack" }),
+      step(8, "assert", "fail", "from outside", { params: { probe: { tcp_only: [22, 443] } }, probe: { from: "runtime", seen: "every_port", elapsed_ms: 13920, ports: { open: [22, 443, 8080], open_count: 3, closed: 65532, no_answer: 0 } } }),
       look(3, "pass", { seen: "closed", tcp: 23, by: "reset" }),
+      step(10, "audit", "fail", "5 rules do not hold", {
+        params: { audit: { system: "checks/examples/new-system/system.yaml" } },
+        audit: {
+          file: "audit.json", sha256: SHA("4"), declared: "Fieldbox 0.3", root: 1, openscap: null, statement: AUDIT_STATEMENT,
+          counts: { pass: 16, fail: 5, not_applicable: 4, not_answered: 2, unexamined: 0 },
+          open: [
+            { id: "one-root-account", severity: "high", outcome: "fail", exam: "noticed", count: 1, accepted: 0, first: ["svc"] },
+            { id: "no-empty-password", severity: "critical", outcome: "fail", exam: "noticed", count: 1, accepted: 0, first: ["root"] },
+            { id: "no-file-anyone-can-change", severity: "high", outcome: "fail", exam: "noticed", count: 14, accepted: 1, first: ["/etc/inittab", "/srv/www/index.html", "/usr/share/fieldbox/a/rather/long/path/that/has/to/be/broken/somewhere/settings.conf"] },
+            { id: "programs-hardened", severity: "medium", outcome: "fail", exam: "noticed", count: 2, accepted: 2, first: [] },
+            { id: "kernel-settings", severity: "medium", outcome: "not_answered", exam: "not_examined", count: 0, accepted: 0, first: [] },
+            { id: "library-paths-safe", severity: "high", outcome: "not_answered", exam: "missed", planted: 64, noticed: 63, count: 0, accepted: 0, first: [] },
+          ],
+        },
+      }),
       look(4, "pass", { seen: "closed", tcp: 111, by: "icmp_3_13" }),
       look(5, "pass", { seen: "no_answer", tcp: 80, elapsed_ms: 10004 }),
       look(6, "inconclusive", { seen: "no_answer", tcp: 8080, elapsed_ms: 10002 }, "from the checker: port 8080 gave no answer within 10 s, while the machine was there; that is neither open nor refused", "no_access"),
@@ -1265,6 +1292,22 @@
         const rows = between(allRows(), "ts", p).filter((row) => (!p.env || row.target === p.env) && (!p.method || row.method === p.method) && (!p.result || (row.result === "ok") === (p.result === "ok")));
         const records = rows.slice(-(p.limit || 100));
         return { ok: true, data: { records, matched: rows.length, returned: records.length, truncated: records.length < rows.length }, error: null };
+      }
+      if (command === "read_method" && args.method === "audit.rules") {
+        const rule = (id, title, why) => ({ id, group: "accounts", severity: "high", needs: "nothing", title, why, references: ["NIST SP 800-53: AC-6(5)"] });
+        return {
+          ok: true,
+          data: {
+            rules: [
+              rule("one-root-account", said("账户文件里，除了 root，没有账户的编号是 0", "No account in the account files but root has the number 0"), said("编号是 0 的第二个账户就是换了名字的 root。", "A second account with number 0 is root under another name.")),
+              rule("no-empty-password", said("账户文件里没有口令为空的账户", "No account in the account files has an empty password"), said("登录界面只要收空口令，碰得到它的人就进得去。", "Anyone who reaches a login that takes empty passwords is in.")),
+              rule("no-file-anyone-can-change", said("人人都够得着的文件里，没有一个是人人都能改的", "No file that everybody gets to can be changed by everybody"), said("启动或配置系统的东西，不能让系统里的每个程序都改得了。", "What starts or configures the system must not be open to every program on it.")),
+              rule("programs-hardened", said("给这台机器用的每个程序，都按 PIE 编译并带 RELRO；没有程序或库要求能执行代码的栈", "Each program for this machine is built as PIE and with RELRO, and neither it nor a library asks for a stack for code"), said("没有这些防护，一个小错误更容易变成别人的代码。", "Without them a small mistake is easier to turn into somebody else's code.")),
+              rule("kernel-settings", said("内核的构建配置符合它那张表的每一行", "The kernel is configured as every row of its table says"), said("有了它们，一整类一整类针对内核的攻击会失败，或者难得多。", "With them whole classes of attacks on the kernel fail, or get much harder.")),
+            ],
+          },
+          error: null,
+        };
       }
       if (command === "read_method" && args.method === "env.tree") {
         if (name === "trouble") return refusal("env.tree", "SYSEMBLE_INTERNAL", "cannot read checkpoints", null);

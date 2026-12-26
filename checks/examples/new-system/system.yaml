@@ -1,0 +1,27 @@
+# What Fieldbox is meant to be: written by whoever builds it, read by whoever
+# has to trust it. What is on the disk and not in here is a finding.
+apiVersion: sysemble.dev/system/v1
+name: Fieldbox
+version: "0.3"
+components:
+  - name: busybox
+    version: "1.37.0"
+    license: GPL-2.0-only
+    source: Debian's busybox-static
+    files: [/bin/, /sbin/]
+  - name: fieldbox
+    version: "0.3"
+    license: MIT
+    source: checks/examples/new-system/build.sh
+    files: [/etc/, /srv/www/]
+accounts:
+  root: {uid: 0, login: none}
+  www: {uid: 990, login: none}
+ports: [8080]
+privileged: []
+shared_directories: [/tmp]
+# Looked at and kept, each with its reason. It stays in the evidence.
+accept:
+  - rule: programs-hardened
+    what: /bin/busybox
+    because: Debian builds the static busybox without a random address; it is the only program here that the network reaches, and it runs as www.

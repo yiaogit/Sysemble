@@ -473,6 +473,7 @@ impl Bench {
                         fault: None,
                         probe: None,
                         sbom: None,
+                        audit: None,
                     })
                     .collect(),
             })

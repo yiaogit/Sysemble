@@ -102,6 +102,9 @@ impl Default for QuitView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DashboardSnapshot {
+    /// The system of this computer, `macos` or `linux`: the page says some
+    /// things in other words on each.
+    pub host_os: &'static str,
     pub runtime: RuntimeView,
     pub stations: Vec<StationView>,
     /// `env.list` warnings (for example a temporarily unresponsive helper).
@@ -218,6 +221,7 @@ pub fn build_dashboard<C: InProcessCaller + ?Sized>(
     }
 
     DashboardSnapshot {
+        host_os: std::env::consts::OS,
         runtime,
         stations,
         station_warnings,

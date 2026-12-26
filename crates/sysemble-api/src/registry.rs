@@ -16,6 +16,9 @@
 pub enum CliValueKind {
     /// A bare flag with no value.
     Bool,
+    /// A bare flag that turns off what is on by default: the client sends
+    /// `false`.
+    Off,
     /// A string value.
     String,
     /// An integer value.
@@ -31,6 +34,12 @@ pub enum CliValueKind {
     /// A script path, or `-` for standard input; the client reads the content
     /// into `field` and records the source in `origin`.
     FileOrStdin,
+    /// A file the client writes what comes back in `field` of the result to:
+    /// the request only says `true`.
+    WriteTo,
+    /// An option that stands alone or has a value after `=`. The client
+    /// sends an object: `{}`, or `{"<value name, lower case>": "<value>"}`.
+    Extra,
 }
 
 /// One command-line argument in the method registry.
@@ -299,7 +308,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: None,
         choices: &[],
-        help: "挂载进工位的仓库目录（宿主路径）",
+        help: "挂载进工位的仓库目录（宿主路径）；省略时沿用这台工位上次的，新建时取当前目录",
     },
     CliArg {
         field: "file",
@@ -325,7 +334,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("4"),
         choices: &[],
-        help: "vCPU 数，1–8",
+        help: "vCPU 数，1–8；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "memory_mb",
@@ -338,7 +347,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("4096"),
         choices: &[],
-        help: "内存，单位 MiB，2048–16384",
+        help: "内存，单位 MiB，2048–16384；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "repo_mode",
@@ -351,7 +360,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("rw"),
         choices: &["rw", "ro", "none"],
-        help: "仓库通道：读写、只读或不挂载",
+        help: "仓库通道：读写、只读或不挂载；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "network",
@@ -364,7 +373,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("on"),
         choices: &["on", "off"],
-        help: "网络通道：可出网或断网",
+        help: "网络通道：可出网或断网；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "from",
@@ -1476,6 +1485,101 @@ const CLI_CHECK_RUN: &[CliArg] = &[
     },
 ];
 
+const CLI_AUDIT_RUN: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "image",
+        option: None,
+        value_name: Some("IMAGE"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "要看的盘：裸盘，路径相对于工位的 /work；或 local:<名字>",
+    },
+    CliArg {
+        field: "system",
+        option: Some("--system"),
+        value_name: Some("system.yaml"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "系统说明书，路径相对于工位的 /work；不写时要靠它的规则都不适用",
+    },
+    CliArg {
+        field: "openscap",
+        option: Some("--openscap"),
+        value_name: Some("PROFILE"),
+        kind: CliValueKind::Extra,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "另外跑 OpenSCAP 的现成规则、只记录；可以写明用哪个 profile，不带前缀",
+    },
+    CliArg {
+        field: "exam",
+        option: Some("--no-exam"),
+        value_name: None,
+        kind: CliValueKind::Off,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "不考核规则（快一些；没有一条“通过”是证明过的）",
+    },
+    CliArg {
+        field: "draw",
+        option: Some("--draw"),
+        value_name: Some("NUMBER"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "抽签用的数：缺陷埋在哪里由它、盘和规则程序一起决定；盘定下来以后随便报一个，就没有人能事先知道（默认 0）",
+    },
+    CliArg {
+        field: "draft",
+        option: Some("--draft"),
+        value_name: Some("FILE"),
+        kind: CliValueKind::WriteTo,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "从盘上写一份说明书的草稿到宿主的这个文件（已经有的文件不覆盖），由人读过再用",
+    },
+    CliArg {
+        field: "findings",
+        option: Some("--findings"),
+        value_name: Some("FILE"),
+        kind: CliValueKind::WriteTo,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "把找出来的每一处写到宿主的这个文件，一行一处的 JSON（已经有的文件不覆盖）；报告里每条规则最多写 50 处",
+    },
+];
+
 const CLI_VERIFY_RUN: &[CliArg] = &[
     CLI_CHECK_RUN[0],
     CLI_CHECK_RUN[1],
@@ -1880,6 +1984,19 @@ const CLI_VERIFY_COMPARE: &[CliArg] = &[
         default: None,
         choices: &[],
         help: "动手之后的检查点；省略时现在打一个",
+    },
+    CliArg {
+        field: "fresh",
+        option: Some("--fresh"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "动手之前的状态也重新判，不用以前的判定",
     },
 ];
 
@@ -2378,7 +2495,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "env.up",
         cli: Some("env up"),
         summary: "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
-        description: "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+        description: "同名工位在运行时直接返回它当前的信息，不重复创建；写了与它不同的参数就拒绝。同名工位停着时再起它：没写的参数沿用它上次的设置，写了而不同的照新的，`warnings` 里说改了哪一项、从什么改成什么。内置的默认值只用于新建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -3917,7 +4034,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "check.run",
         cli: Some("check run"),
         summary: "自测：在工位里按检验定义一步一步执行，给出通过、不通过或没有结论。",
-        description: "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`）；`assert probe`（从外面连一个端口、问 SSH 收不收口令）要有检验机，只在 `verify.run` 里做，自测里拒绝；其余照 MP2 契约。另有一种步骤 `sbom: {}`：问被测机的包管理器装着哪些软件包；可以写 `expect: {absent: […], present: […]}`，不写时只记录、从不判为不通过，也不算断言；封闭判定把清单写进证据（`sbom.cdx.json`，CycloneDX 1.5），自测不留文件（设计 0036）。",
+        description: "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`）；`assert probe`（从外面连一个端口、问 SSH 收不收口令）要有检验机，只在 `verify.run` 里做，自测里拒绝；其余照 MP2 契约。另有一种步骤 `sbom: {}`：问被测机的包管理器装着哪些软件包；可以写 `expect: {absent: […], present: […]}`，不写时只记录、从不判为不通过，也不算断言；封闭判定把清单写进证据（`sbom.cdx.json`，CycloneDX 1.5），自测不留文件（设计 0036）。还有一种步骤 `audit: {system: system.yaml}`：另起一台只读盘的机器，把被测机的盘——交上来的那一份，还没有启动过——与系统说明书和一组规则对照（见 `audit.run`）；不需要系统起得来，可以写在第一个 `boot` 之前，也可以一份检验里只有它。它是断言：有一处没有被接受、严重程度不低于 `fail_on`（默认 `medium`）的问题是 `fail`；读不出盘、或算数的规则里有一条没有答案、没有把为它埋下的缺陷全认出来，是 `inconclusive`、原因 `not_read`。`not_applicable` 不是通过。每台被测机最多一步。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -3943,7 +4060,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "verify.run",
         cli: Some("verify"),
         summary: "判定：在一台你进不去的虚拟机里执行同一份检验定义，留下进链的证据。",
-        description: "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有共享目录、没有网卡的平级虚拟机（MP2 契约）；检验里有 `copy`、`sbom`、`assert exec`、`assert file_sha256`、`assert probe` 时，另起一台拿着 SSH 客户端的检验机（`assert probe` 由它从外面看：只连检验里点名的 TCP 端口，或不带凭据问 SSH 服务肯收哪几种登录），被测机唯一的网卡只接到它（MP2b 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时只接受单台 `check/v1`、不带 `baseline`，内存按被测机的 `memory_mb` 算，另起检验机时加 512 MiB，证据的 `environment` 是 `virtualized`，不能有 `assert text`；要另起检验机而本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。被测机是 `backend: workspace` 时，判的是工位自己现在的状态：打一个检查点，把它的盘的副本在一台没有出口的机器里起来判（能写的步骤见 `verify.compare`）。",
+        description: "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有共享目录、没有网卡的平级虚拟机（MP2 契约）；检验里有 `copy`、`sbom`、`assert exec`、`assert file_sha256`、`assert probe` 时，另起一台拿着 SSH 客户端的检验机（`assert probe` 由它从外面看：只连检验里点名的 TCP 端口，或不带凭据问 SSH 服务肯收哪几种登录），被测机唯一的网卡只接到它（MP2b 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时只接受单台 `check/v1`、不带 `baseline`，内存按被测机的 `memory_mb` 算，另起检验机时加 512 MiB，证据的 `environment` 是 `virtualized`，不能有 `assert text`；要另起检验机而本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。被测机是 `backend: workspace` 时，判的是工位自己现在的状态：打一个检查点，把它的盘的副本在一台没有出口的机器里起来判（能写的步骤见 `verify.compare`）。检验里有 `audit` 时，另起一台没有网卡的读盘机（1536 MiB，算在预算里）看交上来的那块盘，报告（`audit.json`）与用的说明书写进证据；本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -4146,7 +4263,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "image.export",
         cli: Some("image export"),
         summary: "把一份镜像写成一个文件，带到不联网的机器上。",
-        description: "`image` 是镜像的引用（`名字:x.y.z`），或平级被测机用的一块原始盘的路径（要含 `/`；这时要用 `name` 给它起名）。判定用的检验机镜像（`sysemble-checker:x.y.z`）同样可以。写出的是一个 tar：第一个成员是清单，写着名字、版本、架构和每个成员的大小与 SHA-256；盘里的空洞不占地方。不覆盖已有的文件；写不完就删掉写了一半的。耗时操作，返回任务号；任务的结果里有文件的长度与清单的摘要。",
+        description: "`image` 是镜像的引用（`名字:x.y.z`），或平级被测机用的一块原始盘的路径（要含 `/`；这时要用 `name` 给它起名）。判定用的检验机镜像（`sysemble-checker:x.y.z`）与看盘用的读盘机镜像（`sysemble-reader:x.y.z`）同样可以。写出的是一个 tar：第一个成员是清单，写着名字、版本、架构和每个成员的大小与 SHA-256；盘里的空洞不占地方。不覆盖已有的文件；写不完就删掉写了一半的。耗时操作，返回任务号；任务的结果里有文件的长度与清单的摘要。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -4309,7 +4426,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "verify.compare",
         cli: Some("verify compare"),
         summary: "对照：同一份检验，在动手之前与之后的状态上各判一次。",
-        description: "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
+        description: "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`base` 那一边以前对照时判过，而且盘的摘要、检验与它用到的文件的摘要、检验机都没有变，就用那一次的判定，不再起机器，`base` 里的 `judged_at` 说是什么时候判的；`fresh` 要求重判，有 `audit` 步骤的检验总是重判。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256`、`sbom`、`audit` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -4514,6 +4631,50 @@ pub static METHODS: &[MethodSpec] = &[
         example_params: example_params::<EvidenceSbomDiffParams>,
         result_schema: result_schema::<EvidenceSbomDiffResult>,
         cli_args: CLI_EVIDENCE_SBOM_DIFF,
+    },
+    MethodSpec {
+        name: "audit.run",
+        cli: Some("audit"),
+        summary: "从外面看一块系统盘：不启动它，逐条与规则和系统说明书对照。",
+        description: "造系统的时候反复用：不需要系统起得来，也不需要里面有包管理器。另起一台没有网卡的读盘机，把 `image` 的一份副本只读挂上，逐条看（规则由 `audit.rules` 列出），盘上的程序一个都不执行。`image` 是 `/work` 里的裸盘（GPT、MBR，或整块盘就是一个文件系统）或 `local:<名字>`；qcow2、VMDK、VHDX、ISO 拒绝，写明怎么转。`system` 是系统说明书（`sysemble.dev/system/v1`，用 `sysemble validate` 检查）：系统由哪些部件组成、各自放了哪些文件，有哪些账户、端口、能提权的程序。没写在上面的就是问题；看过、决定接受的写进 `accept`，要有理由。不给说明书时，要靠它的规则是 `not_applicable`：那不是通过。`draft` 从盘上写一份草稿，由人读过、改过再用——照着盘写的说明书什么也查不出来。`exam`（默认开）为每条规则在副本里埋下若干处缺陷，没有全认出来的记 `missed`，它的“通过”不作数。规则是工具自己的，对哪一种系统都用同一套；`openscap` 是另外加的：不写就不跑，`{}` 跑 OpenSCAP 的现成规则、只记录，`{profile, must_pass}` 要其中几条通过；读盘机的镜像不带 OpenSCAP 时不能写 `must_pass`。耗时操作，返回任务号；命令行的 `sysemble audit` 自己等到看完。任务结果里有 `verdict`（按 `fail_on: medium`）、`counts`、`report`（报告原文）与 `draft`；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`，读不出盘也是）。不留证据：要留，把同一件事写成检验的 `audit` 步骤，用 `verify.run` 判。占 1536 MiB 内存（在预算里），时限 600 秒，可取消；本机没有读盘机的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`。看的是盘，不是运行着的系统：开着哪些端口要另用 `assert probe` 看。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleCancelled,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<AuditRunParams>,
+        params_semantic_check: semantic_checks::<AuditRunParams>,
+        example_params: example_params::<AuditRunParams>,
+        result_schema: result_schema::<CheckRunStarted>,
+        cli_args: CLI_AUDIT_RUN,
+    },
+    MethodSpec {
+        name: "audit.rules",
+        cli: Some("audit --rules"),
+        summary: "看一块系统盘时用的全部规则。",
+        description: "每条有编号（发布后不改，说明书的 `accept` 用它）、分组、严重程度、除了盘还需要什么（`nothing` 不需要；`declaration` 说明书；`origins` 说明书的部件，或系统自己的包数据库）、成立时是什么样、不成立会怎样，以及有关的公开要求——只说明有关，不等于符合。一条规则是一张要求表时，`rows` 是它的每一行（编号、严重程度、要求、公开标准的编号）。文字用提问的人的语言，表里的要求与报告一样是英文。只读；不需要有工位。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<AuditRulesParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<AuditRulesParams>,
+        result_schema: result_schema::<AuditRulesResult>,
+        cli_args: CLI_NONE,
     },
     MethodSpec {
         name: "env.forward",
@@ -4981,7 +5142,8 @@ mod tests {
         // Design 0028 adds `env.suspend` and `target.suspend`.
         // V2b (design 0031) adds ten `install.*`, `image.list`, `image.rm`,
         // `image.grow` and `env.grow`.
-        assert_eq!(count, 112);
+        // AU (docs/plan/AU-contract.md) adds `audit.run` and `audit.rules`.
+        assert_eq!(count, 114);
     }
 
     #[test]
@@ -5076,6 +5238,7 @@ mod tests {
             "forward.list",
             "install.list",
             "image.list",
+            "audit.rules",
         ];
         expected.sort_unstable();
         assert_eq!(actual, expected);
@@ -5109,7 +5272,7 @@ mod tests {
                     "{}: option must start with --",
                     spec.name
                 );
-                if arg.kind == CliValueKind::Bool {
+                if matches!(arg.kind, CliValueKind::Bool | CliValueKind::Off) {
                     assert!(
                         arg.value_name.is_none(),
                         "{}: flags take no value",

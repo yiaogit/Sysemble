@@ -24,6 +24,18 @@ pub enum OwnerAnswer {
     Unavailable,
 }
 
+/// What the device owner is asked to confirm, in the words the system's
+/// dialog shows after the app's name.
+pub mod asked {
+    pub const WAIVER: &str = "approve a waiver of a baseline deviation";
+    pub const RELEASE: &str = "approve signing a release";
+    pub const EVIDENCE: &str = "sign an evidence bundle with your key";
+    pub const REQUEST: &str = "approve a request";
+    pub const GATE_OFF: &str = "turn an approval gate off";
+    pub const LONGER: &str = "give requests longer to wait for approval";
+    pub const CREDENTIAL: &str = "keep a credential for agents to use";
+}
+
 /// The system's device-owner check (Touch ID or the login password, asked
 /// by the system itself). One question, one answer.
 pub trait OwnerCheck: Send + Sync {
@@ -194,10 +206,10 @@ pub fn decide_approval(
             Some("waiver") | Some("release") | Some("evidence_sign")
         );
     let reason = match gate.as_deref() {
-        Some("waiver") => "approve a waiver of a baseline deviation",
-        Some("release") => "approve signing a release",
-        Some("evidence_sign") => "sign an evidence bundle with your key",
-        _ => "approve a request",
+        Some("waiver") => asked::WAIVER,
+        Some("release") => asked::RELEASE,
+        Some("evidence_sign") => asked::EVIDENCE,
+        _ => asked::REQUEST,
     };
     if let Some(stopped) = owner_first(owner, needed, reason) {
         return stopped;
@@ -261,9 +273,9 @@ pub fn set_gates(
     let loosened = longer || gate_off;
     // The system shows this to the device owner; it names what is loosened.
     let reason = if gate_off {
-        "turn an approval gate off"
+        asked::GATE_OFF
     } else {
-        "give requests longer to wait for approval"
+        asked::LONGER
     };
     if let Some(stopped) = owner_first(owner, loosened, reason) {
         return stopped;
@@ -303,7 +315,7 @@ pub fn add_credential(
     owner: &dyn OwnerCheck,
     draft: CredentialDraft,
 ) -> Decided {
-    if let Some(stopped) = owner_first(owner, true, "keep a credential for agents to use") {
+    if let Some(stopped) = owner_first(owner, true, asked::CREDENTIAL) {
         return stopped;
     }
     send(
