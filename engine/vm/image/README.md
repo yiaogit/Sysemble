@@ -508,9 +508,9 @@ there refuses an image whose manifest does not say `"arch": "arm64"`.
 
 On an x86_64 Linux machine the same command builds an amd64 image, natively,
 with the same package list apart from the kernel, and the manifest says
-`"arch": "amd64"`. It is for the Linux host that is being developed
-([design 0037](../../../docs/design/0037-linux-host.md)); nothing in the runtime
-uses it yet. Podman without root is enough when its `docker` command
+`"arch": "amd64"`. It is for a Linux host
+([design 0037](../../../docs/design/0037-linux-host.md)), whose runtime takes
+only this one. Podman without root is enough when its `docker` command
 (podman-docker) is installed. `tools/build-guest.sh --arch x86_64` builds the
 matching guest tool.
 
