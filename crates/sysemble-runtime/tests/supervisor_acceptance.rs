@@ -1418,6 +1418,59 @@ fn waiting_connection_disconnect_does_not_cancel_env_up() {
     );
 }
 
+/// One request from a client that is in the directory `cwd`.
+fn call_from(client: &Client, cwd: &Path, method: &str, params: Value) -> Value {
+    let mut stream = UnixStream::connect(&client.socket).unwrap();
+    let request = json!({
+        "v": 11, "id": "from", "method": method, "params": params,
+        "client": {"cli": "test", "session": "s-test", "agent": "test", "cwd": cwd, "actor": "user"}
+    });
+    writeln!(stream, "{request}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn a_relative_repository_is_meant_from_where_the_client_is() {
+    let fixture = Fixture::new("relative-repo");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    let repo = fs::canonicalize(&fixture.repo).unwrap();
+    let inside = repo.join("inside");
+    fs::create_dir_all(&inside).unwrap();
+    // Not from where the runtime is: for the app that is `/`.
+    for (name, cwd, asked, meant) in [
+        ("here", &repo, ".", &repo),
+        ("up", &inside, "..", &repo),
+        ("below", &repo, "inside", &inside),
+        ("full", &inside, repo.to_str().unwrap(), &repo),
+    ] {
+        let up = call_from(&client, cwd, "env.up", json!({"name": name, "repo": asked}));
+        let job = up["result"]["job"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{up}"));
+        let done = client.call("job.wait", json!({"job": job, "timeout_s": 30}));
+        assert_eq!(done["result"]["state"], "succeeded", "{done}");
+        let status = client.call("env.status", json!({"env": name}));
+        assert_eq!(
+            status["result"]["repo"]["host"],
+            meant.to_str().unwrap(),
+            "{asked} from {}",
+            cwd.display()
+        );
+        assert_ok(&client.call("env.rm", json!({"env": name})));
+    }
+    for (cwd, asked) in [(repo.as_path(), "missing"), (Path::new(""), ".")] {
+        let refused = call_from(&client, cwd, "env.up", json!({"name": "no", "repo": asked}));
+        assert_eq!(
+            error_code(&refused),
+            "SYSEMBLE_INVALID_ARGUMENT",
+            "{refused}"
+        );
+    }
+}
+
 #[test]
 fn busy_during_up_names_the_job_and_cancel_command() {
     let fixture = Fixture::new("up-busy-job");

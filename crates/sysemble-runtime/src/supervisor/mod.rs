@@ -424,6 +424,30 @@ fn paste_safe(path: &str) -> String {
     }
 }
 
+/// The directory a request names for a workspace. A path that is not absolute
+/// is meant from where the client is: from where the runtime is, `.` would be
+/// `/` for the app, and the whole disk would be shared with the workspace.
+fn repo_asked(params: &EnvUpParams, cwd: &str) -> Result<Option<PathBuf>, ApiError> {
+    let Some(asked) = params.repo.as_deref().map(Path::new) else {
+        return Ok(None);
+    };
+    if asked.is_absolute() {
+        return Ok(Some(asked.to_path_buf()));
+    }
+    let from = Path::new(cwd);
+    if !from.is_absolute() {
+        return Err(ApiError::invalid(format!(
+            "repo: `{}` is a relative path, and the request does not say where from",
+            asked.display()
+        )));
+    }
+    let path = from.join(asked);
+    // Without `.` and `..`: the workspace is named after it.
+    fs::canonicalize(&path).map(Some).map_err(|error| {
+        ApiError::invalid(format!("repo: cannot use `{}`: {error}", path.display()))
+    })
+}
+
 /// The option that leads an `ssh` to a workspace behind a socket file.
 fn ssh_route(ssh: &SshRecord) -> Option<String> {
     let via = ssh.via.as_ref()?;
@@ -2326,7 +2350,7 @@ impl Supervisor {
     ) -> Result<UpSpec, ApiError> {
         let params = params.clone();
         let spec = if params.from.is_some() {
-            self.resolve_up_from(&params, session)?
+            self.resolve_up_from(&params, session, cwd)?
         } else {
             let spec = self.resolve_up(&params, session, cwd)?;
             // An archived workspace keeps its name but can never run again.
@@ -2565,7 +2589,12 @@ impl Supervisor {
     /// otherwise. When several things are wrong the first of these is
     /// reported: the request itself, the name being taken, the source not
     /// existing; the budget is checked after that by the caller.
-    fn resolve_up_from(&self, params: &EnvUpParams, session: &str) -> Result<UpSpec, ApiError> {
+    fn resolve_up_from(
+        &self,
+        params: &EnvUpParams,
+        session: &str,
+        cwd: &str,
+    ) -> Result<UpSpec, ApiError> {
         let text = params.from.as_deref().unwrap_or_default();
         let Some(node) = NodeRef::parse(text) else {
             return Err(ApiError::invalid(format!(
@@ -2646,7 +2675,7 @@ impl Supervisor {
         }
         // The repository: the given one, else the source's. A source without
         // one gives a new workspace without one.
-        let repo = params.repo.clone().map(PathBuf::from).or(spec.repo.clone());
+        let repo = repo_asked(params, cwd)?.or(spec.repo.clone());
         let repo_mode = match params.repo_mode {
             Some(mode) => mode,
             None if params.repo.is_some() && spec.repo_mode == RepoMode::None => RepoMode::Rw,
@@ -2678,7 +2707,7 @@ impl Supervisor {
         cwd: &str,
     ) -> Result<UpSpec, ApiError> {
         let name = params.name.clone();
-        let mut repo = params.repo.clone().map(PathBuf::from);
+        let mut repo = repo_asked(params, cwd)?;
         let mut file_cpus = None;
         let mut file_memory_mb = None;
         let mut file_display = None;
