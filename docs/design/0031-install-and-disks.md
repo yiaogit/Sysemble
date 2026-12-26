@@ -35,9 +35,9 @@
 | `install.grow` | `name`；`disk_gb` | 主盘扩容 | 安装的状态 |
 | `install.finish` | `name` | 停机，盘成为本机镜像，安装记录删掉 | 镜像 |
 | `install.abandon` | `name` | 断电，全部删掉 | `{name, removed}` |
-| `image.list` | — | 列出本机镜像 | `images` |
+| `image.list` | — | 列出本机镜像 | `images`；正在扩容的带着 `progress` |
 | `image.rm` | `name` | 删一份 | `{name, removed}` |
-| `image.grow` | `name`；`disk_gb` | 扩容并重算摘要 | 镜像 |
+| `image.grow` | `name`；`disk_gb` | 先把现在的盘读一遍、核对摘要，再扩容并重算摘要 | 镜像 |
 | `env.grow` | `env`；`disk_gb` 1–1024 | 停着的工位的主盘扩容（§6.4） | `{env, disk_bytes_before, disk_bytes, note}` |
 
 `*_gb` 都是 2 的 30 次方字节，与定义里的 `disks[].size_gb` 一致。

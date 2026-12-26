@@ -10768,7 +10768,7 @@
     "image.grow": {
       "cli": null,
       "cli_args": [],
-      "description": "只能由 `actor: user` 调用（App 界面）。只能变大；改完重算 SHA-256。已经用它做出来的被测机不变。客户机里的分区与文件系统要自己扩。",
+      "description": "只能由 `actor: user` 调用（App 界面）。只能变大；改完重算 SHA-256，要读两遍整块盘，读到哪里看 `image.list`。已经用它做出来的被测机不变。客户机里的分区与文件系统要自己扩。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -10872,6 +10872,30 @@
           "name": {
             "type": "string"
           },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "reference": {
             "description": "定义里 `image` 该写的值。",
             "type": "string"
@@ -10962,7 +10986,7 @@
     "image.list": {
       "cli": null,
       "cli_args": [],
-      "description": "只能由 `actor: user` 调用（App 界面）。从安装盘装出来的镜像：大小、SHA-256、什么时候从哪张安装盘装的，以及定义里该写的 `reference`。",
+      "description": "只能由 `actor: user` 调用（App 界面）。从安装盘装出来的镜像：大小、SHA-256、什么时候从哪张安装盘装的，以及定义里该写的 `reference`。正在扩容的带着进度。",
       "errors": [
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY"
@@ -11048,6 +11072,30 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "progress": {
+                  "additionalProperties": false,
+                  "description": "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。",
+                  "properties": {
+                    "done_bytes": {
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "total_bytes": {
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "done_bytes",
+                    "total_bytes"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "reference": {
                   "description": "定义里 `image` 该写的值。",
@@ -11862,6 +11910,30 @@
           },
           "name": {
             "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "reference": {
             "description": "定义里 `image` 该写的值。",

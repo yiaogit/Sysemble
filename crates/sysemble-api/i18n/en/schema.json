@@ -346,5 +346,6 @@
   "刚要求开始、还在读安装盘或正在启动的；没有就不写。": "Those only just asked for, whose disc is still being read or whose machine is being started; left out when there are none.",
   "读不出来的那个文件的绝对路径。": "The absolute path of the file that cannot be read.",
   "为什么读不出来。": "Why it cannot be read.",
-  "记录读不出来的；没有就不写。只看一个时，读不出来是一个错误。": "Those whose record cannot be read; left out when there are none. When one is asked for alone, that is an error instead."
+  "记录读不出来的；没有就不写。只看一个时，读不出来是一个错误。": "Those whose record cannot be read; left out when there are none. When one is asked for alone, that is an error instead.",
+  "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。": "Only while it is being grown: the disk is read as it is and once more as it then is; how far that is together. Size and digest are the old ones until it is done."
 }

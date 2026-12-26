@@ -118,6 +118,8 @@ pub(super) struct Installs {
     attaching: Mutex<()>,
     /// Those being made into an image.
     finishing: Counts<()>,
+    /// Local images that are being grown.
+    growing: Counts<()>,
     /// Those that were asked for and are not there yet, with what is known
     /// of them; its progress is the count's.
     beginning: Counts<InstallBeginning>,
@@ -1129,7 +1131,14 @@ impl Supervisor {
                 .local_images
                 .list()
                 .iter()
-                .map(|manifest| manifest.shown())
+                .map(|manifest| LocalImage {
+                    progress: self
+                        .installs
+                        .growing
+                        .get(&manifest.name)
+                        .map(|count| count.progress()),
+                    ..manifest.shown()
+                })
                 .collect(),
         }
     }
@@ -1160,8 +1169,9 @@ impl Supervisor {
                 .manifest(name)
                 .ok_or_else(|| no_such_image(name))?;
             let bytes = self.larger(before.bytes, params.disk_gb, INSTALL_AGAIN)?;
+            let mark = self.installs.growing.mark(name, before.bytes + bytes, ());
             self.local_images
-                .grow(name, bytes, &mut |_| {})
+                .grow(name, bytes, &mut |done| mark.at(done))
                 .map(|manifest| manifest.shown())
                 .map_err(not_grown)
         })

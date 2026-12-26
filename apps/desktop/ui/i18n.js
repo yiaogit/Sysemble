@@ -1487,6 +1487,8 @@
     "limages.reference": "定义里的引用",
     "limages.sum": "校验值",
     "limages.from": "从 {file} 装成",
+    "limages.progress": "先核对现在的盘，扩容后再读一遍：{done} / {total}",
+    "limages.progress.label": "给镜像 {name} 扩容的进度",
     "limages.act.grow": "扩容…",
     "limages.act.rm": "删除…",
 
@@ -3071,6 +3073,8 @@
     "limages.reference": "Reference for a definition",
     "limages.sum": "Checksum",
     "limages.from": "installed from {file}",
+    "limages.progress": "Checking the disk as it is, then reading the grown one: {done} of {total}",
+    "limages.progress.label": "Progress of growing image {name}",
     "limages.act.grow": "Grow…",
     "limages.act.rm": "Delete…",
 

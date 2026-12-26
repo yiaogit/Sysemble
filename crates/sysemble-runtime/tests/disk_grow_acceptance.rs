@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use install_support::*;
 use serde_json::{json, Value};
 use support::*;
+use sysemble_api::Lang;
 
 // ---- A local image.
 
@@ -56,6 +57,39 @@ fn a_local_image_grows_and_has_the_digest_of_what_it_is_then() {
     let row = bench.history("image.grow").pop().unwrap();
     assert_eq!(row["target"], "image:deb", "{row}");
     assert_eq!(row["actor"], "user", "{row}");
+}
+
+#[test]
+fn growing_an_image_is_shown_with_how_far_it_has_come() {
+    let bench = Bench::with("grow-progress", &|config| config.disk_gb = 32 * GB);
+    let (image, _) = bench.image("deb");
+    let before = image["bytes"].as_u64().unwrap();
+    let total = before + 8 * 32 * GB;
+    let runtime = bench.runtime.runtime();
+    let grow = json!({"name": "deb", "disk_gb": 8});
+    let mut seen = Vec::new();
+    std::thread::scope(|scope| {
+        let growing = scope.spawn(|| as_the_user(runtime, "image.grow", grow, Lang::En).unwrap());
+        while !growing.is_finished() {
+            let one = bench.done("image.list", json!({}))["images"][0].clone();
+            if one["progress"].is_object() {
+                assert_eq!(one["progress"]["total_bytes"], total, "{one}");
+                seen.push(one["progress"]["done_bytes"].as_u64().unwrap());
+            }
+        }
+        // It is what it was made into, and no longer being made.
+        let after = growing.join().unwrap();
+        assert!(after.get("progress").is_none(), "{after}");
+        assert_eq!(
+            bench.done("image.list", json!({}))["images"],
+            json!([after])
+        );
+    });
+    assert!(seen.is_sorted(), "{seen:?}");
+    assert!(
+        seen.iter().any(|done| (1..total).contains(done)),
+        "{seen:?}"
+    );
 }
 
 #[test]

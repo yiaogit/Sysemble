@@ -4740,7 +4740,9 @@
   function localImageRow(image, now) {
     const { name } = image;
     const key = `image:${name}`;
-    const act = ui.installActs.get(key) || null;
+    // It may be another window that has it grown.
+    const progress = logic.installProgress(image);
+    const act = ui.installActs.get(key) || (progress ? "image_grow" : null);
     const named = (word) => ({ small: true, disabled: Boolean(act), "aria-label": t("installs.aria", { act: t(`limages.act.${word}`), name }) });
     return h(
       "article",
@@ -4753,6 +4755,7 @@
         button(t("limages.act.grow"), () => askImageGrow(image), named("grow")),
         button(t("limages.act.rm"), () => ask("image_rm", {}, { name }, () => runInstall(key, "image_rm", "image_rm", { name })), { ...named("rm"), kind: "danger" }),
       ),
+      progress ? progressLine(progress, t("limages.progress.label", { name }), "limages.progress") : null,
       facts([
         [t("limages.reference"), copyable(image.reference, t("limages.reference"))],
         [t("limages.sum"), shortened(image.sha256, `${image.sha256.slice(0, 12)}…`, t("limages.sum"))],

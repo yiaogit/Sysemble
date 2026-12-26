@@ -473,6 +473,9 @@ pub struct LocalImage {
     /// 安装时用的处理器个数与内存。
     pub cpus: u32,
     pub memory_mb: u64,
+    /// 只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<InstallProgress>,
 }
 
 /// Result of `image.list`.
