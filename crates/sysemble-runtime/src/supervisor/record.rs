@@ -139,6 +139,18 @@ impl WorkspaceRecord {
 
     /// Fields that make two `env up` requests the same environment.
     pub fn config_diff(&self, other: &WorkspaceRecord) -> Vec<String> {
+        let mut differences = self.settings_diff(other);
+        if self.image.reference != other.image.reference || self.image.dir != other.image.dir {
+            differences.push(format!(
+                "image {} -> {}",
+                self.image.reference, other.image.reference
+            ));
+        }
+        differences
+    }
+
+    /// What a request can say of a workspace and that differs in `other`.
+    pub fn settings_diff(&self, other: &WorkspaceRecord) -> Vec<String> {
         let mut differences = Vec::new();
         if self.cpus != other.cpus {
             differences.push(format!("cpus {} -> {}", self.cpus, other.cpus));
@@ -175,12 +187,6 @@ impl WorkspaceRecord {
                 "sound {} -> {}",
                 show(self.sound),
                 show(other.sound)
-            ));
-        }
-        if self.image.reference != other.image.reference || self.image.dir != other.image.dir {
-            differences.push(format!(
-                "image {} -> {}",
-                self.image.reference, other.image.reference
             ));
         }
         differences

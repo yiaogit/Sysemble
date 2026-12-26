@@ -299,7 +299,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: None,
         choices: &[],
-        help: "挂载进工位的仓库目录（宿主路径）",
+        help: "挂载进工位的仓库目录（宿主路径）；省略时沿用这台工位上次的，新建时取当前目录",
     },
     CliArg {
         field: "file",
@@ -325,7 +325,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("4"),
         choices: &[],
-        help: "vCPU 数，1–8",
+        help: "vCPU 数，1–8；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "memory_mb",
@@ -338,7 +338,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("4096"),
         choices: &[],
-        help: "内存，单位 MiB，2048–16384",
+        help: "内存，单位 MiB，2048–16384；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "repo_mode",
@@ -351,7 +351,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("rw"),
         choices: &["rw", "ro", "none"],
-        help: "仓库通道：读写、只读或不挂载",
+        help: "仓库通道：读写、只读或不挂载；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "network",
@@ -364,7 +364,7 @@ const CLI_ENV_UP: &[CliArg] = &[
         key_value: false,
         default: Some("on"),
         choices: &["on", "off"],
-        help: "网络通道：可出网或断网",
+        help: "网络通道：可出网或断网；省略时沿用这台工位上次的，新建时取默认值",
     },
     CliArg {
         field: "from",
@@ -2378,7 +2378,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "env.up",
         cli: Some("env up"),
         summary: "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
-        description: "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+        description: "同名工位在运行时直接返回它当前的信息，不重复创建；写了与它不同的参数就拒绝。同名工位停着时再起它：没写的参数沿用它上次的设置，写了而不同的照新的，`warnings` 里说改了哪一项、从什么改成什么。内置的默认值只用于新建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
         streaming: false,
         long_running: true,
         read_only: false,

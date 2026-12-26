@@ -181,6 +181,10 @@ pub struct LoadedEnv {
     /// Directory containing `env.yaml`; relative paths resolve from here.
     pub dir: PathBuf,
     pub file: EnvFile,
+    /// `resources.cpus` and `resources.memory_mb` as they are written in the
+    /// file; `None` when it leaves them out and `file` holds the default.
+    pub cpus: Option<u32>,
+    pub memory_mb: Option<u32>,
     /// Absolute path to the referenced buildspec, when `spec` was given.
     pub spec_path: Option<PathBuf>,
     /// SHA-256 of the buildspec bytes, when `spec` was given and readable.
@@ -269,14 +273,28 @@ pub fn load_and_validate(path: &Path) -> Result<LoadedEnv, EnvError> {
         None => (None, None),
     };
 
+    let written = written_resources(&absolute);
     Ok(LoadedEnv {
         path: absolute,
         dir,
+        cpus: written.0.then_some(file.resources.cpus),
+        memory_mb: written.1.then_some(file.resources.memory_mb),
         file,
         spec_path,
         spec_sha256,
         diagnostics,
     })
+}
+
+/// Whether the file says `resources.cpus` and `resources.memory_mb` itself.
+fn written_resources(path: &Path) -> (bool, bool) {
+    let resources = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok())
+        .and_then(|value| value.get("resources").cloned())
+        .unwrap_or_default();
+    let has = |key: &str| resources.get(key).is_some();
+    (has("cpus"), has("memory_mb"))
 }
 
 /// Everything that can be checked without the image manifest.

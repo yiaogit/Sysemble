@@ -20,28 +20,28 @@ use crate::{is_env_var_name, ENV_VAR_PATTERN};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvUpParams {
-    /// 工位名。省略时运行时从 `repo`（没给就用 `client.cwd`）的目录名规范化得到。
+    /// 工位名。省略时运行时从 `repo`（没给就用 `client.cwd`）的目录名规范化得到；这样得到的名字已经是另一个目录的工位时拒绝。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
     pub name: Option<String>,
-    /// 要挂载进工位的仓库目录（宿主路径）。
+    /// 要挂载进工位的仓库目录（宿主路径，相对路径从 `client.cwd` 算）。省略时依次取 `env.yaml`、这台工位上次的设置、`client.cwd`。用户的家目录和它的上级目录一律拒绝。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     /// 可选的 `env.yaml` 路径。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// vCPU 数。省略时依次取 `env.yaml`、内置默认 4。
+    /// vCPU 数。省略时依次取 `env.yaml`、这台工位上次的设置、内置默认 4。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 8))]
     pub cpus: Option<u32>,
-    /// 内存，单位 MiB。省略时依次取 `env.yaml`、内置默认 4096。
+    /// 内存，单位 MiB。省略时依次取 `env.yaml`、这台工位上次的设置、内置默认 4096。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 2048, max = 16384))]
     pub memory_mb: Option<u64>,
-    /// 仓库通道。省略时依次取 `env.yaml`、内置默认 `rw`。
+    /// 仓库通道。省略时依次取这台工位上次的设置、内置默认 `rw`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_mode: Option<RepoMode>,
-    /// 网络通道。省略时依次取 `env.yaml`、内置默认 `on`。
+    /// 网络通道。省略时依次取这台工位上次的设置、内置默认 `on`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkMode>,
     /// 从一个节点另起一台，写成 `<工位>:<检查点>`（例如 `dev:c4`）。新工位的磁盘是那个检查点的写时复制克隆。

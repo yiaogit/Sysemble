@@ -1418,19 +1418,6 @@ fn waiting_connection_disconnect_does_not_cancel_env_up() {
     );
 }
 
-/// One request from a client that is in the directory `cwd`.
-fn call_from(client: &Client, cwd: &Path, method: &str, params: Value) -> Value {
-    let mut stream = UnixStream::connect(&client.socket).unwrap();
-    let request = json!({
-        "v": 11, "id": "from", "method": method, "params": params,
-        "client": {"cli": "test", "session": "s-test", "agent": "test", "cwd": cwd, "actor": "user"}
-    });
-    writeln!(stream, "{request}").unwrap();
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).unwrap();
-    serde_json::from_str(&line).unwrap()
-}
-
 #[test]
 fn a_relative_repository_is_meant_from_where_the_client_is() {
     let fixture = Fixture::new("relative-repo");

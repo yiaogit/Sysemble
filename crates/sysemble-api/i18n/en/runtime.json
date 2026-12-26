@@ -279,5 +279,12 @@
   "Linux 宿主上的机器还没有原生窗口，装系统时看不到画面，所以还不能从安装盘装": "a machine on a Linux host has no window of its own yet; the system being installed could not be seen, so nothing can be installed from a disc yet",
   "用发行版现成的裸盘镜像（cloud image）起平级被测机": "start a peer target from a distribution's ready-made raw image (a cloud image)",
   "看画面用 `target ui`，或 App 里这台机器的画面": "look at the screen with `target ui`, or at the machine's picture in the app",
-  "去掉 `sound: true`": "remove `sound: true`"
+  "去掉 `sound: true`": "remove `sound: true`",
+  "和上次不一样：{change}": "not as it last ran: {change}",
+  "repo：`{path}` 不能共享给工位，这会把不属于这个项目的东西也交给工位": "repo: `{path}` cannot be shared with a workspace: it would give the workspace things that are not part of the project",
+  "用 `--repo` 指到项目自己的目录；不要共享目录就用 `--repo-mode none`": "name the project's own directory with `--repo`, or share none with `--repo-mode none`",
+  "工位 `{name}` 是给 `{kept}` 用的，不是这个目录（`{here}`）": "workspace `{name}` is for `{kept}`, not for this directory (`{here}`)",
+  "另起一台用 `--name` 给个别的名字；要起原来那台就写 `--name {name}`；要它改用这个目录，再加 `--repo .`": "give another name with `--name` for a new workspace; to start that one say `--name {name}`; to let it use this directory add `--repo .`",
+  "工位 `{name}` 共享的目录 `{kept}` 不在了": "the directory `{kept}` that workspace `{name}` shares is gone",
+  "用 `--repo` 指到它现在的位置": "say where it is now with `--repo`"
 }
