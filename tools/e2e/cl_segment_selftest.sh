@@ -17,11 +17,11 @@ main="$ROOT/tools/e2e/runtime_real.sh"
 if /bin/bash -n "$seg" && /bin/bash -n "$main"; then pass "the segment parses"; else fail "the segment does not parse"; fi
 missing=""
 grep -q '^r760() {' "$seg" || missing=" r760"
-for n in $(seq 761 771); do
+for n in $(seq 761 772); do
   grep -q "^r$n() {" "$seg" || missing="$missing r$n()"
   [ "$(grep -c "cl_check_one R$n \"[^\"]*\" r$n\$" "$seg")" = 1 ] || missing="$missing R$n-not-listed-once"
 done
-if [ -z "$missing" ]; then pass "R760 to R771 each have their function and are run once"; else fail "missing:$missing"; fi
+if [ -z "$missing" ]; then pass "R760 to R772 each have their function and are run once"; else fail "missing:$missing"; fi
 if grep -qF '. "$ROOT/tools/e2e/lib/cl_segment.sh"' "$main" && [ "$(grep -c 'then cl_segment_run; fi$' "$main")" = 1 ]; then
   pass "the segment is wired into runtime_real.sh"; else fail "the segment is not wired in"; fi
 
@@ -50,6 +50,13 @@ for value in true false null; do
 done
 judge "a probe that says the opposite" "sensitive=false, expected true" "$(cl_judge_probe "$TMP/probe-false" true)"
 judge "an error where a probe belongs" "sensitive=null, expected null" "$(cl_judge_probe "$TMP/error" null)"
+judge "both sides judged now" "" "$(cl_judge_before "$TMP/pair" now e0)"
+judge "judged once more, against what is expected" "judged once more" "$(cl_judge_before "$TMP/pair" again e1)"
+printf '{"data":{"result":{"base":{"result":"fail","evidence":"e1","judged_at":"T"},"head":{"result":"pass","evidence":"e2"},"effect":"caused"}}}\n' >"$TMP/used"
+judge "the earlier verdict used again" "" "$(cl_judge_before "$TMP/used" again e1)"
+judge "another earlier verdict" "evidence e1, expected e7" "$(cl_judge_before "$TMP/used" again e7)"
+judge "an earlier one where a new one belongs" "an earlier verdict was used" "$(cl_judge_before "$TMP/used" now e1)"
+judge "an error where a pair belongs, again" "judged once more" "$(cl_judge_before "$TMP/error" again e1)"
 printf '{"data":{"claims":[{"id":"k1","effect":"caused"}]}}\n' >"$TMP/claims"
 judge "a claim as expected" "" "$(cl_judge_claim "$TMP/claims" k1 caused)"
 judge "a claim with another effect" "k1: caused, expected refuted" "$(cl_judge_claim "$TMP/claims" k1 refuted)"

@@ -1,5 +1,5 @@
 # The CL segment of runtime_real.sh: claims, verdicts with a control, probes
-# and confirmed checks (docs/plan/MC-contract.md). Checks R760-R771.
+# and confirmed checks (docs/plan/MC-contract.md). Checks R760-R772.
 # Sourced after the MV segment.
 #
 # One real workspace. The "agent" gives it a firewall rule that the system
@@ -53,6 +53,22 @@ cl_judge_pair() { # file base-result head-result effect
       (if $r.head.result == $head then empty else "after=\($r.head.result), expected \($head)" end),
       (if $r.effect == $effect then empty else "effect=\($r.effect), expected \($effect)" end),
       (if $r.base.evidence != $r.head.evidence then empty else "the two sides have the same evidence" end)
+    ] | join(", ")' "$1" 2>/dev/null || printf 'not a comparison'
+}
+
+# The side before the work: judged by this comparison, or an earlier verdict
+# (EVIDENCE) used again. The side after it is judged every time.
+cl_judge_before() { # file now|again evidence
+  jq -r --arg how "$2" --arg evidence "$3" '
+    (.data.result // {}) as $r |
+    [ (if $how == "again" then
+        (if $r.base.judged_at then empty else "the state before the work was judged once more" end),
+        (if $r.base.evidence == $evidence then empty else "evidence \($r.base.evidence), expected \($evidence)" end)
+      else
+        (if $r.base.judged_at then "an earlier verdict was used" else empty end),
+        (if $r.base.evidence != $evidence then empty else "the evidence is the earlier one" end)
+      end),
+      (if $r.head.judged_at then "an earlier verdict was used for the state after the work" else empty end)
     ] | join(", ")' "$1" 2>/dev/null || printf 'not a comparison'
 }
 
@@ -268,6 +284,30 @@ r770() {
   cl_done "R770 the pair is in the evidence list and in the chain; every piece verifies"
 }
 
+r772() {
+  cl_need || return 0
+  local first second third began
+  # A check of its own, so that nothing else in this segment is changed.
+  cl_check again.yaml 'grep -qx kept /etc/e2e-cl-note'
+  began=$(now_ms)
+  cl_job verify compare "$CL_ENV" --check again.yaml --base "$CL_BASE"
+  first=$(( ($(now_ms) - began) / 1000 ))
+  cl_found "first" "$(cl_judge_pair "$OUT" pass fail regressed)"
+  cl_found "first" "$(cl_judge_before "$OUT" now none)"
+  local evidence; evidence=$(jqr '.data.result.base.evidence // empty' "$OUT")
+  began=$(now_ms)
+  cl_job verify compare "$CL_ENV" --check again.yaml --base "$CL_BASE"
+  second=$(( ($(now_ms) - began) / 1000 ))
+  cl_found "second" "$(cl_judge_pair "$OUT" pass fail regressed)"
+  cl_found "second" "$(cl_judge_before "$OUT" again "$evidence")"
+  began=$(now_ms)
+  cl_job verify compare "$CL_ENV" --check again.yaml --base "$CL_BASE" --fresh
+  third=$(( ($(now_ms) - began) / 1000 ))
+  cl_found "--fresh" "$(cl_judge_pair "$OUT" pass fail regressed)"
+  cl_found "--fresh" "$(cl_judge_before "$OUT" now "$evidence")"
+  cl_done "R772 the state before the work is judged once: $first s, then $second s, and $third s with --fresh"
+}
+
 r771() {
   cl_need || return 0
   local left; left=$(ls "$SYSEMBLE_HOME/runners" 2>/dev/null | wc -l | tr -d ' ')
@@ -317,6 +357,7 @@ cl_segment_run() {
   cl_check_one R768 "no way out" r768
   cl_check_one R769 "no way out whatever the disk says" r769
   cl_check_one R770 "the pair in the records" r770
+  cl_check_one R772 "before the work, judged once" r772
   cl_check_one R771 "nothing left" r771
   cl_end
 }

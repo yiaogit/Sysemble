@@ -111,10 +111,10 @@ api=$(printf '/tmp/sysemble-501/api-12345678.sock')
   && pass "short API socket path" || fail "short API socket path"
 
 # 12. New check IDs exist in the main script.
-for id in R40 R41 R42 R43 R44 R45 R46 R47 R48 R49 R50 R52 R53 R54 R55 R56 R57 R58 R59 R60 R61 R62 R63 R64 R65 R66 R67 R68 R69; do
+for id in R40 R41 R42 R43 R44 R45 R46 R47 R48 R49 R50 R52 R53 R54 R55 R56 R57 R58 R59 R60 R61 R62 R63 R64 R65 R66 R67 R68 R69 R71; do
   grep -q "check $id " "$ROOT/tools/e2e/runtime_real.sh" || fail "missing check $id"
 done
-pass "new check ids R40-R69 are wired (R51 is conditional on --long)"
+pass "new check ids R40-R71 are wired (R51 is conditional on --long)"
 
 # 13. Timeout guard: a short fake CLI inside $(...) must return promptly and
 # leave no orphaned `sleep 120`; a hanging fake CLI must be killed at 2 s.
