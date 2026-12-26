@@ -1502,13 +1502,15 @@
   // A key going down or up, for the fast path: the physical key goes to
   // the target as it is. Nothing is sent while a command key is held, nor
   // the command keys themselves: those are this computer's. The answer is
-  // what to send, in order (nothing: an empty list).
-  function fastKeys(event, down) {
+  // what to send, in order (nothing: an empty list). `host` is the system of
+  // this computer.
+  function fastKeys(event, down, host) {
     const code = String(event.code || "");
     if (!code || code.startsWith("Meta") || code.startsWith("OS") || event.metaKey) return [];
-    // This computer reports the lock key as going down when the lock goes
-    // on and up when it goes off; the target wants a whole press each time.
-    if (code === "CapsLock") {
+    // A Mac reports the lock key as going down when the lock goes on and up
+    // when it goes off; the target wants a whole press each time. Linux
+    // reports it like any other key.
+    if (code === "CapsLock" && host !== "linux") {
       return [
         { kind: "key", code, down: true },
         { kind: "key", code, down: false },
@@ -2530,6 +2532,7 @@
   function healthAdvice(check) {
     if (!check || check.ok) return null;
     if (check.kind === "helper" || check.kind === "guest_tool") return "reinstall";
+    if (check.kind === "host") return "host";
     if (check.kind === "base_image" || check.kind === "image") return "image";
     if (check.kind === "cli") return "cli";
     if (check.kind === "skill") return "skill";

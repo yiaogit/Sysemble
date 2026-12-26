@@ -12,6 +12,7 @@
     "nav.stations": "机器",
     "nav.settings": "设置",
     "nav.palette": "搜索或执行…",
+    "nav.palette.key": "⌘K",
     "nav.health.ok": "正常",
     "nav.health.bad": "有问题",
     "nav.health.starting": "启动中",
@@ -36,6 +37,7 @@
     "inbox.runtime.title": "运行时出了问题",
     "inbox.components.title": "缺少 {n} 个必要的组件",
     "inbox.components.sub": "工位暂时无法启动。设置里写着缺的是哪一个、怎么办。",
+    "inbox.host.title": "这台机器起不了虚拟机",
     "inbox.rules.title": "批准规则在 App 之外被改过",
     "inbox.rules.sub": "已按全部打开处理：删除工位、通网、转发端口、挂凭据都要先等你批准。在设置里看一眼并保存一次即恢复。",
     "inbox.rules.open": "看批准规则",
@@ -295,6 +297,8 @@
     "check.helper": "虚拟机助手",
     "check.base_image": "基础镜像文件",
     "check.guest_tool": "工位内的工具",
+    "check.host": "这台机器",
+    "check.host.bad": "起不了虚拟机",
     "check.image": "基础镜像",
     "check.cli": "入口命令",
     "check.skill": "agent 指南",
@@ -1009,6 +1013,7 @@
     "records.none.loaded": "读到的里面没有符合条件的。",
 
     "advice.reinstall": "App 不完整。把 Sysemble 重新装一遍（用新下载的一份替换“应用程序”里的），再打开。磁盘与检查点不受影响。",
+    "advice.host": "按下面写的原因处理。改好以后几秒钟就会变成就绪，不用重开 Sysemble。",
     "advice.image": "退出并重新打开 Sysemble，它会再装一次。先看磁盘空间够不够；还不行，就重新装一遍 App。",
     "advice.cli": "退出并重新打开 Sysemble，它会再试一次。如果下面写的位置写不进去，先把那个目录改成可写。",
     "advice.skill": "退出并重新打开 Sysemble，它会再试一次。没有它，agent 仍能用命令行，只是少了说明。",
@@ -1580,6 +1585,7 @@
     "nav.stations": "Machines",
     "nav.settings": "Settings",
     "nav.palette": "Search or run…",
+    "nav.palette.key": "⌘K",
     "nav.health.ok": "Healthy",
     "nav.health.bad": "Has a problem",
     "nav.health.starting": "Starting",
@@ -1604,6 +1610,7 @@
     "inbox.runtime.title": "The runtime has a problem",
     "inbox.components.title": "{n} required component(s) missing",
     "inbox.components.sub": "Workspaces cannot start. Settings says which one it is and what to do.",
+    "inbox.host.title": "This computer cannot start virtual machines",
     "inbox.rules.title": "The approval rules were changed outside the app",
     "inbox.rules.sub": "Every rule is on until you save them again: removing a workspace, turning its network on, forwarding a port and attaching a credential all wait for your approval. Look them over in Settings and save once.",
     "inbox.rules.open": "Open approval rules",
@@ -1863,6 +1870,8 @@
     "check.helper": "Virtual machine helper",
     "check.base_image": "Base image file",
     "check.guest_tool": "In-workspace tool",
+    "check.host": "This computer",
+    "check.host.bad": "cannot start virtual machines",
     "check.image": "Base image",
     "check.cli": "Command-line entry",
     "check.skill": "Agent guide",
@@ -2577,6 +2586,7 @@
     "records.none.loaded": "Nothing among what is loaded matches.",
 
     "advice.reinstall": "The app is incomplete. Install Sysemble again (replace the one in Applications with a fresh copy) and open it. Disks and checkpoints are not affected.",
+    "advice.host": "Deal with the reason written below. Once that is done this turns ready within seconds; Sysemble need not be opened again.",
     "advice.image": "Quit Sysemble and open it again: it installs the image again. Check that there is enough disk space; if it still fails, install the app again.",
     "advice.cli": "Quit Sysemble and open it again: it tries once more. If the place named below cannot be written to, make that folder writable first.",
     "advice.skill": "Quit Sysemble and open it again: it tries once more. Without it the agent can still use the command line, only without the guide.",
@@ -3142,6 +3152,35 @@
     // End of design 0031.
   };
 
+  // The sentences are written for a Mac. On a Linux host the same ones are
+  // said of a computer: the rules below, and the few that need other words.
+  const LINUX = {
+    zh: {
+      "nav.palette.key": "Ctrl+K",
+      "advice.reinstall": "App 不完整。用系统的包管理器把 Sysemble 重新装一遍，再打开。磁盘与检查点不受影响。",
+      "installs.disc.needs": "安装盘要是完整的：安装机没有网络，只有联网才能装的那种盘装不成。还要是给这台电脑的处理器做的：x86_64（amd64）的盘。",
+    },
+    en: {
+      "nav.palette.key": "Ctrl+K",
+      "advice.reinstall": "The app is incomplete. Install Sysemble again with the package manager of your system and open it. Disks and checkpoints are not affected.",
+      "installs.disc.needs": "The disc has to be a complete installer: the installation machine has no network, so a disc that downloads the system will not do. And it has to be made for the processor of this computer: x86_64 (amd64).",
+    },
+  };
+  const LINUX_RULES = {
+    zh: [
+      [/macOS/g, "系统"],
+      [/触控 ID 或登录口令/g, "登录口令"],
+      [/钥匙串/g, "系统保管口令的地方"],
+      [/ ?Mac ?/g, "电脑"],
+    ],
+    en: [
+      [/macOS/g, "the system"],
+      [/Touch ID or your login password/g, "your login password"],
+      [/the keychain/g, "where the system keeps passwords"],
+      [/\bMac\b/g, "computer"],
+    ],
+  };
+
   const DICTS = { zh, en };
   const LANGS = Object.keys(DICTS);
   const LOCALES = { zh: "zh-CN", en: "en-GB" }; // how dates and times are written
@@ -3173,9 +3212,27 @@
     return system.startsWith("zh") ? "zh" : "en";
   }
 
+  // `host_os` of the snapshot decides; until the first one, the browser's own
+  // word does, so that nothing changes before the user's eyes.
+  let host = /\bLinux\b/.test(String(window.navigator.userAgent || "")) ? "linux" : "macos";
+
+  /** The system of the host; whether that is news. */
+  function setHost(os) {
+    if (!os || os === host) return false;
+    host = os;
+    return true;
+  }
+
+  function wording(key) {
+    const known = Object.prototype.hasOwnProperty.call(DICTS[lang()], key) ? lang() : "en";
+    const text = DICTS[known][key];
+    if (text === undefined || host !== "linux") return text;
+    if (Object.prototype.hasOwnProperty.call(LINUX[known], key)) return LINUX[known][key];
+    return LINUX_RULES[known].reduce((said, [from, to]) => said.replace(from, to), text);
+  }
+
   function t(key, vars) {
-    const dict = DICTS[lang()];
-    let text = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : en[key];
+    let text = wording(key);
     if (text === undefined) return key;
     if (vars) {
       text = text.replace(/\{(\w+)\}/g, (whole, name) =>
@@ -3261,6 +3318,8 @@
     until,
     duration,
     clock,
+    host: () => host,
+    setHost,
     choice: () => choice,
     setChoice(value) {
       choice = value === "zh" || value === "en" ? value : "system";

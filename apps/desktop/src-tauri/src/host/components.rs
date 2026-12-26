@@ -89,6 +89,9 @@ impl ComponentOverrides {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ComponentKind {
+    /// The computer itself: whether machines can start on it at all. Said on
+    /// a Linux host only.
+    Host,
     Helper,
     BaseImage,
     GuestTool,
@@ -97,6 +100,7 @@ pub enum ComponentKind {
 impl ComponentKind {
     pub fn label(self) -> &'static str {
         match self {
+            ComponentKind::Host => "this computer",
             ComponentKind::Helper => "sysemble-vm helper",
             ComponentKind::BaseImage => "base image",
             ComponentKind::GuestTool => "sysemble-guest",

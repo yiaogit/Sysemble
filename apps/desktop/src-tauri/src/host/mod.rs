@@ -336,18 +336,21 @@ impl DesktopApp {
 
         if let Some(supervisor) = supervisor {
             let settings = supervisor.settings();
-            let mut helper = path_status(
+            let helper = path_status(
                 ComponentKind::Helper,
                 &settings.helper_program,
                 "runtime settings",
                 "sysemble-vm helper not found; build it or install the app bundle",
             );
-            if helper.found {
-                if let Some(problem) = self.host_check.problem(&settings.helper_program) {
-                    // The helper is of no use here, and says why.
-                    helper.found = false;
-                    helper.detail = problem;
-                }
+            if cfg!(target_os = "linux") && helper.found {
+                let problem = self.host_check.problem(&settings.helper_program);
+                statuses.push(ComponentStatus {
+                    kind: ComponentKind::Host,
+                    path: String::new(),
+                    found: problem.is_none(),
+                    source: "helper probe".to_string(),
+                    detail: problem.unwrap_or_else(|| "machines can start here".to_string()),
+                });
             }
             statuses.push(helper);
         } else {
@@ -585,15 +588,14 @@ impl DesktopApp {
         self.action("env.down", json!({ "env": env }))
     }
 
-    /// Start a stopped or failed workspace again as it was: the same
-    /// repository, size and network. `env.up` fills what is left out with
-    /// its own defaults (network on, 4096 MiB), so all of it is stated.
+    /// Start a stopped or failed workspace again as it was: `env.up` takes
+    /// what is not said from how it last ran. One that is not there is not
+    /// made by this.
     pub fn start_again(&self, env: &str) -> ActionResult {
-        let status = match self.call("env.status", json!({ "env": env })) {
-            Ok(status) => status,
-            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
-        };
-        self.action("env.up", start_params(env, &status))
+        if let Err(error) = self.call("env.status", json!({ "env": env })) {
+            return ActionResult::err(UiError::from_api("env.status", error));
+        }
+        self.action("env.up", json!({ "name": env }))
     }
 
     /// Put a workspace back to one of its checkpoints.
@@ -1395,21 +1397,6 @@ fn forward_params(mut params: Value, guest_port: Option<u16>, host_port: Option<
     }
     if let Some(port) = host_port {
         params["host_port"] = json!(port);
-    }
-    params
-}
-
-/// `env.up` for a workspace that is there already, from its `env.status`.
-fn start_params(env: &str, status: &Value) -> Value {
-    let mut params = json!({
-        "name": env,
-        "cpus": status["cpus"],
-        "memory_mb": status["memory_mb"],
-        "repo_mode": status["repo"]["access"],
-        "network": status["channels"]["network"],
-    });
-    if status["repo"]["access"] != "none" {
-        params["repo"] = status["repo"]["host"].clone();
     }
     params
 }

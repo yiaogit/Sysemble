@@ -966,6 +966,10 @@ test("the fast path: what the host's answer holds, which keys go, how the pointe
   ];
   assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true), lock);
   assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, false), lock);
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true, "macos"), lock);
+  // On Linux it goes down and up like any other key.
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true, "linux"), lock.slice(0, 1));
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, false, "linux"), lock.slice(1));
 
   // The page counts the right button second, the host the middle one.
   assert.deepEqual([0, 1, 2, 4, 7].map(logic.fastButtons), [0, 1, 4, 2, 7]);
@@ -1303,6 +1307,35 @@ function interfaceText(lang) {
   return window.I18N;
 }
 
+test("host: on Linux no sentence speaks of a Mac, and on a Mac nothing changes", () => {
+  const words = dictionaries();
+  for (const lang of ["zh", "en"]) {
+    const page = interfaceText(lang);
+    assert.equal(page.host(), "macos");
+    for (const key of Object.keys(words[lang])) assert.equal(page.t(key), words[lang][key], `${lang} ${key}`);
+    assert.equal(page.setHost("macos"), false);
+    assert.equal(page.setHost(undefined), false);
+    assert.equal(page.setHost("linux"), true);
+    assert.equal(page.setHost("linux"), false);
+    for (const key of Object.keys(words[lang])) {
+      const said = page.t(key);
+      assert.doesNotMatch(said, /\bMac\b|macOS|Touch ID|触控|钥匙串|keychain|⌘|Apple|应用程序/, `${lang} ${key}`);
+      // The same blanks to fill, and no gap where a word was.
+      const blanks = (text) => (text.match(/\{\w+\}/g) || []).sort();
+      assert.deepEqual(blanks(said), blanks(words[lang][key]), `${lang} ${key}`);
+      if (lang === "zh") assert.doesNotMatch(said, /电脑 | 电脑/, key);
+    }
+  }
+  const zh = interfaceText("zh");
+  const en = interfaceText("en");
+  zh.setHost("linux");
+  en.setHost("linux");
+  assert.equal(zh.t("nav.palette.key"), "Ctrl+K");
+  assert.equal(zh.t("decide.gate.forward", { env: "dev" }), "把 dev 的一个端口开到这台电脑上");
+  assert.equal(en.t("decide.gate.forward", { env: "dev" }), "Open a port of dev on this computer");
+  assert.equal(en.t("effect.memory_to_disk", { size: "2 GB" }), "Its memory is written to this computer's disk: at most about 2 GB, usually far less.");
+});
+
 /* ------------------------------------------ the redesigned window (0030) */
 
 const L = require("../ui/logic.js");
@@ -1590,7 +1623,7 @@ test("to do: groups come in the order of urgency, empty ones not at all", () => 
 
 test("health: everything that can be wrong has a next step with words in both languages", () => {
   assert.equal(L.healthAdvice({ kind: "helper", ok: true }), null);
-  for (const kind of ["helper", "guest_tool", "base_image", "image", "cli", "skill", "error", "runtime"]) {
+  for (const kind of ["host", "helper", "guest_tool", "base_image", "image", "cli", "skill", "error", "runtime"]) {
     const advice = L.healthAdvice({ kind, ok: false });
     for (const lang of ["zh", "en"]) assert.ok(interfaceText(lang).has(`advice.${advice}`), `${lang} ${kind}`);
   }

@@ -286,7 +286,20 @@
       });
     }
 
-    const missing = list(snap.runtime && snap.runtime.missing);
+    // What is the matter with the computer itself is no missing component.
+    const lacking = list(snap.runtime && snap.runtime.missing);
+    const unfit = lacking.find((component) => component.kind === "host");
+    if (unfit) {
+      push({
+        id: "host",
+        group: "blocked",
+        level: "err",
+        title: t("inbox.host.title"),
+        sub: unfit.detail,
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
+      });
+    }
+    const missing = lacking.filter((component) => component !== unfit);
     if (missing.length > 0) {
       push({
         id: "components",
@@ -2033,7 +2046,7 @@
       fastRelease();
       return;
     }
-    const touches = logic.fastKeys(event, down);
+    const touches = logic.fastKeys(event, down, I.host());
     if (touches.length === 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -4746,7 +4759,7 @@
         kind: component.kind,
         name: t(`check.${component.kind}`),
         ok: component.found === true,
-        value: t(component.found ? "check.ok" : "check.missing"),
+        value: t(component.found ? "check.ok" : component.kind === "host" ? "check.host.bad" : "check.missing"),
         path: component.found ? "" : component.detail || component.path,
       });
     }
@@ -5752,6 +5765,10 @@
     polling = true;
     try {
       snapshot = await invoke("runtime_snapshot");
+      if (I.setHost(snapshot.host_os)) {
+        I.apply();
+        stale = true;
+      }
       try {
         pending = await invoke("pending_snapshot");
       } catch {

@@ -5,7 +5,8 @@
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
 // Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
-// starting, peer, unconfirmed, network, suspended, installs, installs-quit.
+// starting, peer, unconfirmed, network, suspended, installs, installs-quit,
+// unfit. `&host=linux` shows any of them as on a Linux host.
 (() => {
   "use strict";
 
@@ -62,6 +63,8 @@
 
   function base() {
     return {
+      // `?host=linux`: the words of a Linux host.
+      host_os: new URLSearchParams(location.search).get("host") || "macos",
       runtime: {
         ready: true,
         socket: "/Users/demo/Library/Application Support/Sysemble/run/api.sock",
@@ -472,6 +475,13 @@
       snap.errors = [{ method: "env.status", code: "SYSEMBLE_VM_FAILED", message: "the virtual machine exited unexpectedly", retryable: false, next: null }];
       snap.history = [record(30, "agent", "env.up", "dev"), record(4, "system", "env.down", "dev", "SYSEMBLE_VM_FAILED")];
       snap.jobs = [{ job: "jstart00001", kind: "env.up", state: "failed", env: "dev", created_at: ago(5) }];
+      return snap;
+    },
+    unfit() {
+      const snap = base();
+      const host = { kind: "host", path: "", found: false, source: "helper probe", detail: "cannot open /dev/kvm: No such file or directory (os error 2); virtualization may be off in the firmware, or the kvm module not loaded." };
+      snap.runtime.components.unshift(host);
+      snap.runtime.missing = [host];
       return snap;
     },
     many() {
