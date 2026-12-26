@@ -1999,9 +1999,13 @@ mod tests {
         // On a thread of its own, which stays the only one with them blocked.
         std::thread::spawn(|| {
             let _signals = Signals::watch().expect("signals");
-            // SAFETY: ignoring a signal installs no handler; every Rust program
-            // starts out this way.
-            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            // SAFETY: neither installs a handler. Every Rust program starts out
+            // ignoring the first; a shell that starts one in the background
+            // may have it ignore the second, which is not what is asked here.
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+            }
             let directory = TempDir::new("mask");
             let mut child = crate::sys::ManagedChild::spawn(
                 // Not through a shell: some of them clear the mask themselves.
