@@ -537,7 +537,12 @@ impl DesktopApp {
                 "start it first",
             );
         }
-        let script = match self::terminal::script(&status["ssh"]) {
+        let route = self
+            .runtime
+            .runtime()
+            .supervisor()
+            .and_then(|supervisor| supervisor.ssh_route(env));
+        let script = match self::terminal::script(&status["ssh"], route.as_deref()) {
             Ok(script) => script,
             Err(self::terminal::Unusable(why)) => {
                 return ActionResult::err(UiError::internal(METHOD, why))

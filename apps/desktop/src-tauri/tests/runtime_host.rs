@@ -414,9 +414,17 @@ fn a_takeover_can_be_undone_and_a_terminal_is_only_for_a_workspace_the_user_cont
     assert!(terminal.ok, "{:?}", terminal.error);
     assert_eq!(terminal.data.unwrap()["opened"], false);
     let script = std::fs::read_to_string(fixture.home().join("run/terminal-dev.command")).unwrap();
-    assert!(script.starts_with("#!/bin/sh\nexec ssh -i '"), "{script}");
+    // On Linux the script goes on after a login that failed: the terminal
+    // would close on what ssh says of it.
+    let (start, lines) = if cfg!(target_os = "macos") {
+        ("#!/bin/sh\nexec ssh -i '", 2)
+    } else {
+        ("#!/bin/sh\nssh -i '", 5)
+    };
+    assert!(script.starts_with(start), "{script}");
+    assert_eq!(script.lines().count(), lines, "{script}");
     assert!(script.contains("StrictHostKeyChecking=yes"), "{script}");
-    assert!(script.trim_end().ends_with("'"), "{script}");
+    assert!(script.lines().nth(1).unwrap().ends_with("'"), "{script}");
 
     std::fs::write(&disk, b"user-broke-it").unwrap();
     let discard = host.station_action("dev", "discard");
