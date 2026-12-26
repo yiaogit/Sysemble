@@ -157,11 +157,9 @@ def listened(work, asked, lang, what, timeout=30):
     return answer, told, took
 
 
-def cases(work, binary, policy, password):
+def system():
+    """The system bus and polkitd, where neither runs."""
     if not os.path.exists(SOCKET):
-        asked = Asked(work, binary)
-        asked.go()
-        check(asked.answer() == "Unavailable", "no system bus: there is no check here")
         os.makedirs(os.path.dirname(SOCKET), exist_ok=True)
         subprocess.run(["dbus-daemon", "--system", "--fork"], check=True)
     if has_polkit():
@@ -169,6 +167,14 @@ def cases(work, binary, policy, password):
     subprocess.Popen(["/usr/lib/polkit-1/polkitd", "--no-debug"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not until(has_polkit):
         sys.exit("polkitd does not answer")
+
+
+def cases(work, binary, policy, password):
+    if not os.path.exists(SOCKET):
+        asked = Asked(work, binary)
+        asked.go()
+        check(asked.answer() == "Unavailable", "no system bus: there is no check here")
+    system()
 
     def at_once(what, environment=None):
         asked = Asked(work, binary, environment)
