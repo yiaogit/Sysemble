@@ -444,3 +444,26 @@ fn a_second_walk_finds_the_same_as_a_whole_one() {
     let (_, from) = walk_again(&little.copy().tree, &known, &touched);
     assert!(from.iter().all(Option::is_none));
 }
+
+/// What is done to a file by one of its names is done under each of them. Whoever
+/// knows them all need not take the whole disk for touched.
+#[test]
+fn a_file_is_touched_under_all_of_its_names() {
+    let names: [&[u8]; 2] = [b"/bin/a", b"/usr/bin/b"];
+    let known = |place: &[u8]| names.contains(&place).then_some(&names[..]);
+    let touched = |place: &[u8], count: u64| {
+        let mut touched = Touched::default();
+        touched.add(b"/etc/x".to_vec());
+        touched.add_of_several(place.to_vec(), count);
+        assert!(touched.is_all(), "nobody has said yet which ones they are");
+        touched.with_all_names(known);
+        touched
+    };
+    let both = touched(b"/bin/a", 2);
+    assert!(!both.is_all());
+    let all: Vec<&[u8]> = both.iter().collect();
+    assert_eq!(all, [&b"/bin/a"[..], b"/etc/x", b"/usr/bin/b"]);
+    // One lies where nobody looked, and one is known by no other name.
+    assert!(touched(b"/bin/a", 3).is_all());
+    assert!(touched(b"/bin/c", 2).is_all());
+}

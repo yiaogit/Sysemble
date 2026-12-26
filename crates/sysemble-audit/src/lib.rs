@@ -56,6 +56,8 @@ pub mod system;
 mod text;
 #[cfg(unix)]
 mod tree;
+#[cfg(unix)]
+mod zstd;
 
 #[cfg(unix)]
 pub use facts::startup::{Known, WAYS};

@@ -2,7 +2,7 @@
 //! configured.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::Read;
+use std::io::{self, BufReader, Read};
 
 use miniz_oxide::inflate::stream::{inflate, InflateState};
 use miniz_oxide::{DataFormat, MZFlush, MZStatus};
@@ -14,6 +14,7 @@ use super::search::Word;
 use crate::elf::{AARCH64, ARM, MAGIC, RISCV, X86, X86_64};
 use crate::text::shown;
 use crate::tree::{join, name, split, tell, Reading, Tree};
+use crate::zstd;
 
 const CONFIG_MAX: u64 = 16 * 1024 * 1024;
 /// How far a kernel that is not compressed is searched for its version.
@@ -63,6 +64,9 @@ const SMALLEST: u64 = 64 * 1024;
 
 /// What an image for U-Boot begins with.
 const UBOOT: &[u8] = &[0x27, 0x05, 0x19, 0x56];
+/// What a kernel for 32-bit ARM has at 0x24. It unpacks itself, and its head does
+/// not say with what.
+const ZIMAGE: Option<usize> = Some(0x016f_2818);
 
 /// What is said where there is none. It may lie beside the system, on a
 /// partition nobody mounts.
@@ -77,8 +81,11 @@ pub(crate) struct Kernel {
     /// disk are for this version.
     pub by_the_modules: bool,
     /// The processor it is for, and whether with 64 bits; one that is packed as
-    /// a whole, and not with gzip, does not say so.
+    /// a whole, and not with gzip or zstd, does not say so.
     pub machine: Option<Processor>,
+    /// What it is packed with, where that is not read here: it may well have its
+    /// version and its configuration inside.
+    pub packed_with: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,7 +267,11 @@ impl Kernels {
             let other = meta.size < SMALLEST || real.ends_with(b".hmac");
             if meta.is_file() && !other && seen.insert(real.clone()) {
                 let head = head(tree, &real).unwrap_or_default();
-                let version = image_version(tree, &real, &head, meta.size)
+                let file = tree.open(&real).ok();
+                let own = file.as_ref();
+                let own = own.and_then(|file| body(file, &head, 0, meta.size));
+                let version = file
+                    .and_then(|file| image_version(&file, &head, own))
                     .or_else(|| name_version(&path))
                     .or_else(|| name_version(&real))
                     .or_else(|| place_version(&real));
@@ -269,6 +280,10 @@ impl Kernels {
                     version,
                     by_the_modules: false,
                     machine: image_machine(&opened(&head).unwrap_or(head)),
+                    packed_with: match own {
+                        Some((.., Packing::Other(how))) => Some(how),
+                        _ => None,
+                    },
                 });
             }
         }
@@ -564,10 +579,21 @@ fn by_their_heads(tree: &Tree, place: &[u8], unseen: &mut Vec<String>) -> Vec<Ve
     found
 }
 
-/// The first part of what is packed as a whole with gzip.
+/// The first part of what is packed as a whole with gzip or zstd.
 fn opened(head: &[u8]) -> Option<Vec<u8>> {
+    const FIRST: usize = 128 * 1024;
+    if head.starts_with(&zstd::MAGIC) {
+        let mut first = None;
+        let mut see = |piece: &[u8], _| {
+            first = Some(piece.to_vec());
+            true
+        };
+        // This is cut off somewhere: what comes out before that is enough.
+        zstd::through(&mut &head[..], MARKED, FIRST as u64, &mut see);
+        return first;
+    }
     let from = behind_the_head(head)?;
-    let mut output = vec![0; 128 * 1024];
+    let mut output = vec![0; FIRST];
     let mut state = Box::new(InflateState::new(DataFormat::Raw));
     let step = inflate(&mut state, &head[from..], &mut output, MZFlush::None);
     output.truncate(step.bytes_written);
@@ -575,7 +601,7 @@ fn opened(head: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A kernel says itself that it is one. One that is packed as a whole in another
-/// way than with gzip does not, and is known only by its name.
+/// way than with gzip or zstd does not, and is known only by its name.
 fn is_a_kernel(head: &[u8]) -> bool {
     let at = |at: usize, says: &[u8]| head.get(at..at + says.len()) == Some(says);
     let for_the_firmware = head.starts_with(b"MZ")
@@ -586,16 +612,17 @@ fn is_a_kernel(head: &[u8]) -> bool {
     at(56, b"ARM\x64")
         || at(56, b"RSC\x05")
         || at(0x202, b"HdrS")
-        || number(head, 0x24, 4) == Some(0x016f_2818)
+        || number(head, 0x24, 4) == ZIMAGE
         || for_the_firmware
         // Of what U-Boot starts, this number is a kernel's.
         || head.starts_with(UBOOT) && head.get(30) == Some(&2)
 }
 
-/// What a kernel begins with.
+/// What a kernel begins with. Where all of it is packed with zstd, the first
+/// block is in there: that has 128 KiB at most.
 fn head(tree: &Tree, real: &[u8]) -> Option<Vec<u8>> {
     let mut file = tree.open(real).ok()?;
-    let mut head = vec![0; 128 * 1024];
+    let mut head = vec![0; 132 * 1024];
     let mut length = 0;
     while length < head.len() {
         match file.read(&mut head[length..]).ok()? {
@@ -656,7 +683,7 @@ fn image_machine(head: &[u8]) -> Option<Processor> {
         b"RSC\x05" => return Some((RISCV, true)),
         _ => {}
     }
-    if number(head, 0x24, 4)? == 0x016f_2818 {
+    if number(head, 0x24, 4) == ZIMAGE {
         return Some((ARM, false));
     }
     // Since this version of the head it says whether it takes 64 bits.
@@ -666,14 +693,10 @@ fn image_machine(head: &[u8]) -> Option<Processor> {
 }
 
 /// What a kernel says of itself, as far as it is not packed in a way that is
-/// not known here.
-fn image_version(tree: &Tree, real: &[u8], head: &[u8], size: u64) -> Option<String> {
+/// not read here. `own` is where the kernel itself is.
+fn image_version(file: &Reading, head: &[u8], own: Option<Part>) -> Option<String> {
     if let Some(version) = bz_image(head) {
         return Some(version);
-    }
-    let file = tree.open(real).ok()?;
-    if let Some((at, length)) = packed(head, size) {
-        return in_gzip(&file, at, length);
     }
     // U-Boot's: `Linux-5.15.0`
     if head.starts_with(UBOOT) {
@@ -681,44 +704,33 @@ fn image_version(tree: &Tree, real: &[u8], head: &[u8], size: u64) -> Option<Str
         let called = &called[..called.iter().position(|b| *b == 0).unwrap_or(32)];
         return name_version(called);
     }
-    if head.starts_with(b"MZ") {
-        // A kernel with what it is started with, in one file for the firmware.
-        for (section, at, length) in sections(head) {
-            if section.starts_with(b".uname") {
-                let mut says = vec![0; length.min(256)];
-                file.read_exact_at(&mut says, at).ok()?;
-                let end = says
-                    .iter()
-                    .position(|b| *b == 0 || b.is_ascii_whitespace())
-                    .unwrap_or(says.len());
-                return Some(shown(&says[..end]));
-            }
-            if section.starts_with(b".linux") {
-                let mut inner = vec![0; 128 * 1024];
-                let read = file.read_at(&mut inner, at).ok()?;
-                if let Some(version) = bz_image(&inner[..read]) {
-                    return Some(version);
-                }
-                if let Some((inside, length)) = packed(&inner[..read], length as u64) {
-                    return in_gzip(&file, at + inside, length);
-                }
+    // A kernel with what it is started with, in one file for the firmware.
+    for (section, at, length) in sections(head) {
+        if section.starts_with(b".uname") {
+            let mut says = vec![0; length.min(256)];
+            file.read_exact_at(&mut says, at).ok()?;
+            let end = says
+                .iter()
+                .position(|b| *b == 0 || b.is_ascii_whitespace())
+                .unwrap_or(says.len());
+            return Some(shown(&says[..end]));
+        }
+        if section.starts_with(b".linux") {
+            let mut inner = vec![0; 128 * 1024];
+            let read = file.read_at(&mut inner, at).ok()?;
+            if let Some(version) = bz_image(&inner[..read]) {
+                return Some(version);
             }
         }
     }
-    // Not packed: the line is in it as it is.
-    let mut at = 0;
-    let mut chunk = vec![0; 1024 * 1024];
-    while at < size.min(SEARCHED) {
-        let read = file.read_at(&mut chunk, at).ok()?;
-        if let Some(version) = first_line(&chunk[..read]) {
-            return Some(version);
-        }
-        if read <= MARKED {
-            break;
-        }
-        at += (read - MARKED) as u64;
-    }
-    None
+    let (at, length, packing) = own?;
+    let mut version = None;
+    let mut see = |piece: &[u8], _| {
+        version = first_line(piece);
+        version.is_some()
+    };
+    through(file, (at, length.min(SEARCHED), packing), &mut see);
+    version
 }
 
 /// The version in the line a kernel writes first, where that is in here. The
@@ -735,34 +747,127 @@ fn first_line(mut bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Where in a kernel the part is that is packed with gzip, and how long: in
-/// one that is made for the firmware of other processors than x86, or all of
-/// it.
-fn packed(head: &[u8], size: u64) -> Option<(u64, u64)> {
-    if head.starts_with(&[0x1f, 0x8b]) {
-        return Some((0, size));
+/// How something is packed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Packing {
+    Not,
+    Gzip,
+    Zstd,
+    /// With this, which is not read here.
+    Other(&'static str),
+}
+
+/// What it begins with then, as the kernel itself tells them apart
+/// (`lib/decompress.c`), and what the head for the firmware calls it.
+const PACKINGS: [(&[u8], &[u8], Packing); 8] = [
+    (&[0x1f, 0x8b], b"gzip", Packing::Gzip),
+    (&zstd::MAGIC, b"zstd", Packing::Zstd),
+    (b"\xfd7zXZ", b"xz", Packing::Other("xz")),
+    (&[0x02, 0x21, 0x4c, 0x18], b"lz4", Packing::Other("lz4")),
+    (&[0x04, 0x22, 0x4d, 0x18], b"lz4", Packing::Other("lz4")),
+    (&[0x5d, 0, 0], b"lzma", Packing::Other("lzma")),
+    (b"\x89LZO", b"lzo", Packing::Other("lzo")),
+    (b"BZh", b"bzip2", Packing::Other("bzip2")),
+];
+
+impl Packing {
+    fn of(begins: &[u8]) -> Option<Packing> {
+        let mut all = PACKINGS.iter();
+        let own = all.find(|(magic, ..)| begins.starts_with(magic))?;
+        Some(own.2)
     }
-    if !head.starts_with(b"MZ") || head.get(4..8)? != b"zimg" || head.get(24..29)? != b"gzip\0" {
+
+    /// Older releases write `zstd22` and `xzkern`.
+    fn called(name: &[u8]) -> Option<Packing> {
+        let mut all = PACKINGS.iter();
+        let own = all.find(|(_, called, _)| name.starts_with(called))?;
+        Some(own.2)
+    }
+}
+
+/// A part of a file: where it is, how long, and how it is packed.
+type Part = (u64, u64, Packing);
+
+/// The part of a kernel that is packed: in one that is made for the firmware of
+/// other processors than x86, or all of it.
+fn packed(head: &[u8], size: u64) -> Option<Part> {
+    if let Some(packing) = Packing::of(head) {
+        return Some((0, size, packing));
+    }
+    if !head.starts_with(b"MZ") || head.get(4..8)? != b"zimg" {
         return None;
     }
+    let packing = Packing::called(head.get(24..56)?)?;
     let (at, length) = (number(head, 8, 4)? as u64, number(head, 12, 4)? as u64);
-    Some((at, length.min(size.saturating_sub(at))))
+    Some((at, length.min(size.saturating_sub(at)), packing))
 }
 
-/// The version in what comes out of a part of a file that is packed with gzip.
-fn in_gzip(file: &Reading, at: u64, length: u64) -> Option<String> {
-    let mut version = None;
-    let mut see = |piece: &[u8], _| {
-        version = first_line(piece);
-        version.is_some()
-    };
-    through_gzip(file, at, length, &mut see);
-    version
-}
-
-/// Shows what comes out of a part of a file that is packed with gzip piece by
-/// piece, until `see` has enough. The end of one piece is the beginning of the
+/// Shows a part of a file piece by piece, or what comes out of it where it is
+/// packed, until `see` has enough. The end of one piece is the beginning of the
 /// next: so many bytes of it have been seen before.
+fn through(
+    file: &Reading,
+    (at, length, packing): Part,
+    see: &mut dyn FnMut(&[u8], usize) -> bool,
+) -> Option<()> {
+    match packing {
+        Packing::Not => as_it_is(file, at, length, see),
+        Packing::Gzip => through_gzip(file, at, length, see),
+        Packing::Zstd => through_zstd(file, at, length, see),
+        // No word is looked for in there: one that seems to be there is not.
+        Packing::Other(_) => None,
+    }
+}
+
+fn as_it_is(
+    file: &Reading,
+    at: u64,
+    length: u64,
+    see: &mut dyn FnMut(&[u8], usize) -> bool,
+) -> Option<()> {
+    let mut chunk = vec![0; 1024 * 1024];
+    let (mut from, mut again) = (0, 0);
+    while from < length {
+        let most = chunk.len() as u64;
+        let most = most.min(length - from) as usize;
+        let read = file.read_at(&mut chunk[..most], at + from).ok()?;
+        if see(&chunk[..read], again) || read <= MARKED {
+            break;
+        }
+        from += (read - MARKED) as u64;
+        again = MARKED;
+    }
+    Some(())
+}
+
+fn through_zstd(
+    file: &Reading,
+    at: u64,
+    length: u64,
+    see: &mut dyn FnMut(&[u8], usize) -> bool,
+) -> Option<()> {
+    let left = length.min(UNPACKED);
+    let mut input = BufReader::with_capacity(128 * 1024, Rest { file, at, left });
+    zstd::through(&mut input, MARKED, UNPACKED, see)
+}
+
+/// What was not read yet of a part of a file.
+struct Rest<'a> {
+    file: &'a Reading<'a>,
+    at: u64,
+    left: u64,
+}
+
+impl Read for Rest<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let most = self.left.min(into.len() as u64) as usize;
+        let read = self.file.read_at(&mut into[..most], self.at)?;
+        self.at += read as u64;
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
 fn through_gzip(
     file: &Reading,
     at: u64,
@@ -808,11 +913,11 @@ fn through_gzip(
 const CONFIG_BEGINS: Word = Word::new(b"IKCFG_ST");
 const CONFIG_ENDS: Word = Word::new(b"IKCFG_ED");
 
-/// Where the kernel itself is in a file, how long it is, and whether that is
-/// packed with gzip; `None` where it is packed in another way.
-fn body(file: &Reading, head: &[u8], at: u64, size: u64) -> Option<(u64, u64, bool)> {
-    if let Some((inside, length)) = packed(head, size) {
-        return Some((at + inside, length, true));
+/// Where the kernel itself is in a file, and how it is packed there; `None` where
+/// nobody can tell.
+fn body(file: &Reading, head: &[u8], at: u64, size: u64) -> Option<Part> {
+    if let Some((inside, length, packing)) = packed(head, size) {
+        return Some((at + inside, length, packing));
     }
     // In front of the kernel for x86 is the part that unpacks it.
     if head.get(0x202..0x206) == Some(b"HdrS") {
@@ -820,11 +925,11 @@ fn body(file: &Reading, head: &[u8], at: u64, size: u64) -> Option<(u64, u64, bo
         let before = (if sectors == 0 { 4 } else { sectors } + 1) * 512;
         let inside = (before + number(head, 0x248, 4)?) as u64;
         let length = number(head, 0x24c, 4)? as u64;
-        let mut begins = [0; 2];
+        let mut begins = [0; 8];
         file.read_exact_at(&mut begins, at + inside).ok()?;
-        return (begins == [0x1f, 0x8b]).then_some((at + inside, length, true));
+        return Some((at + inside, length, Packing::of(&begins)?));
     }
-    if head.starts_with(b"MZ") && head.get(4..8)? == b"zimg" {
+    if head.starts_with(b"MZ") && head.get(4..8)? == b"zimg" || number(head, 0x24, 4) == ZIMAGE {
         return None;
     }
     let of_the_kernel = |(name, ..): &(Vec<u8>, u64, usize)| name.starts_with(b".linux");
@@ -836,14 +941,14 @@ fn body(file: &Reading, head: &[u8], at: u64, size: u64) -> Option<(u64, u64, bo
         let own = is_plain.then_some(&own[..read])?;
         return body(file, own, at + inside, length as u64);
     }
-    Some((at, size, false))
+    Some((at, size, Packing::Not))
 }
 
 /// The configuration that a kernel, or the module for that, has inside.
 fn config_inside(tree: &Tree, real: &[u8]) -> Option<Vec<u8>> {
     let size = tree.entry(real).ok()?.size;
     let (head, file) = (head(tree, real)?, tree.open(real).ok()?);
-    let (at, length, is_packed) = body(&file, &head, 0, size)?;
+    let (at, length, packing) = body(&file, &head, 0, size)?;
     let mut found: Option<Vec<u8>> = None;
     let mut see = |piece: &[u8], again: usize| {
         match &mut found {
@@ -858,20 +963,7 @@ fn config_inside(tree: &Tree, real: &[u8]) -> Option<Vec<u8>> {
         };
         found.as_ref().is_some_and(is_whole)
     };
-    if is_packed {
-        through_gzip(&file, at, length, &mut see)?;
-    } else {
-        let mut chunk = vec![0; 1024 * 1024];
-        let (mut from, mut again) = (0, 0);
-        while from < length.min(UNPACKED) {
-            let read = file.read_at(&mut chunk, at + from).ok()?;
-            if see(&chunk[..read], again) || read <= MARKED {
-                break;
-            }
-            from += (read - MARKED) as u64;
-            again = MARKED;
-        }
-    }
+    through(&file, (at, length.min(UNPACKED), packing), &mut see)?;
     let packed = found?;
     out_of(&packed[..CONFIG_ENDS.find(&packed, 0)?])
 }
@@ -969,13 +1061,30 @@ pub(crate) fn pack(kernel: &[u8], for_the_firmware: bool) -> Vec<u8> {
         packed.resize(packed.len().max(70 * 1024), 0);
         return packed;
     }
+    behind_a_head("gzip", &packed)
+}
+
+/// What the firmware of 64-bit ARM starts: in front of a kernel that is packed,
+/// the one that unpacks it says what with.
+#[cfg(test)]
+pub(crate) fn behind_a_head(called: &str, packed: &[u8]) -> Vec<u8> {
     let mut image = vec![0; 200 * 1024];
     image[..8].copy_from_slice(b"MZ\0\0zimg");
     image[8..12].copy_from_slice(&(200u32 * 1024).to_le_bytes());
     image[12..16].copy_from_slice(&(packed.len() as u32).to_le_bytes());
-    image[24..28].copy_from_slice(b"gzip");
+    image[24..24 + called.len()].copy_from_slice(called.as_bytes());
     image[56..60].copy_from_slice(b"ARM\x64");
-    [image, packed].concat()
+    [&image, packed].concat()
+}
+
+/// The same for x86, where only what is packed says how that was done.
+#[cfg(test)]
+pub(crate) fn in_front_of(mut image: Vec<u8>, packed: &[u8]) -> Vec<u8> {
+    image[0x1f1] = 2;
+    let at = (image.len() - 3 * 512) as u32;
+    image[0x248..0x24c].copy_from_slice(&at.to_le_bytes());
+    image[0x24c..0x250].copy_from_slice(&(packed.len() as u32).to_le_bytes());
+    [&image, packed].concat()
 }
 
 #[cfg(test)]
@@ -1035,7 +1144,7 @@ mod tests {
         // With one of the other ways to pack it that is not read here, and with
         // a place that is not in the file.
         let mut other = pack(&inside, true);
-        other[24..28].copy_from_slice(b"zstd");
+        other[24..28].copy_from_slice(b"lzma");
         assert_eq!(read(other), None);
         let mut nowhere = pack(&inside, true);
         nowhere[8..16].fill(0xff);
@@ -1084,17 +1193,7 @@ mod tests {
             bytes.resize(bytes.len() + 4 * 1024 * 1024, 7);
             bytes
         };
-        // In front of the part for x86 that is packed is the one that unpacks it.
-        let for_x86 = || {
-            let mut image = make("6.9.4");
-            let packed = pack(&inside(90_000), false);
-            image[0x1f1] = 2;
-            let before = 3 * 512;
-            let at = (image.len() - before) as u32;
-            image[0x248..0x24c].copy_from_slice(&at.to_le_bytes());
-            image[0x24c..0x250].copy_from_slice(&(packed.len() as u32).to_le_bytes());
-            [image, packed].concat()
-        };
+        let for_x86 = || in_front_of(make("6.9.4"), &pack(&inside(90_000), false));
         let read = |little: &Little| {
             let found = Kernels::read(&little.tree);
             assert_eq!(found.kernels.len(), 1);
@@ -1128,6 +1227,97 @@ mod tests {
         let module = "/lib/modules/6.9.4/kernel/kernel/configs.ko";
         little.file(module, 0o644, inside(90_000));
         assert_eq!(read(&little), (1, 0));
+    }
+
+    /// A small kernel for 64-bit ARM, 6.12.122+deb13-cloud-arm64, with
+    /// `CONFIG_A=y` in the configuration inside. It is packed as the kernel's own
+    /// build does it, with `zstd -22 --ultra`: what is repeated in the version is
+    /// left out, and the rest reads like another one.
+    const PACKED: &[u8] =
+        b"(\xb5/\xfd\x04\x88\x9d\x05\x004\x09MZ\0ARMd\0Linux version 6.122+deb13-cloud-arm64 (a@\
+        b) #1 SMP\nIKCFG_ST\x1f\x8b\x08\0\0\0\0\0\x02\x03SV\xf0\xc9\xcc+\xad\xd0O,\xca53Q0\
+        \xd334\x02\"#\x05\xef\xd4\xa2\xbc\xd4\x1c\x05\xe7\xfc\xbc\xb4\xcc\xf4\xd2\xa2\xc4\
+        \x92\xcc\xfc<.g\x7f?7O\xf7x\xc7 _3\x13\xdbJ8\xd7\xb6\x92\x0b\0\x7f\xd8\x14\x15FED\
+        \x08\0\x93\x0ez`\xf9\xe7\xd1\xe2\xb0vsq\xa0\xdb\x04\xbf\xff\xd0\x7ft@\0>\xf0\x9fN\
+        \xe0\x06y\xd5|\x08";
+
+    #[test]
+    fn a_kernel_that_is_packed_with_zstd_is_read() {
+        let mut for_x86 = make("6.9.4");
+        // Behind it stands how much comes out.
+        let with_its_length = [PACKED, &(80u32 * 1024).to_le_bytes()].concat();
+        let says_it = in_front_of(for_x86.clone(), &with_its_length);
+        for_x86[0x20e..0x210].fill(0);
+        let says_nothing = in_front_of(for_x86, &with_its_length);
+        // No kernel is as small as this one: something to pass over comes along.
+        let nothing = [&b"\x50\x2a\x4d\x18\0\0\x01\0"[..], &[0; 0x10000]].concat();
+        let whole = [PACKED, &nothing].concat();
+        let its_own = "6.12.122+deb13-cloud-arm64";
+        let arm = Some((AARCH64, true));
+        for (path, bytes, version, machine) in [
+            ("/boot/vmlinuz", behind_a_head("zstd", PACKED), its_own, arm),
+            // Up to 6.12 it was called so.
+            (
+                "/boot/vmlinuz",
+                behind_a_head("zstd22", PACKED),
+                its_own,
+                arm,
+            ),
+            ("/boot/vmlinuz", says_it, "6.9.4", None),
+            ("/boot/vmlinuz", says_nothing, its_own, None),
+            // Known by what is inside, not by its name.
+            ("/boot/system.a", whole, its_own, arm),
+        ] {
+            let little = Little::new();
+            little.file(path, 0o644, bytes);
+            let found = Kernels::read(&little.tree);
+            let [kernel] = &found.kernels[..] else {
+                panic!("{path}: {:?}", found.kernels);
+            };
+            assert_eq!(kernel.version.as_deref(), Some(version), "{path}");
+            assert_eq!(kernel.machine, machine, "{path}");
+            let configs = found.configs.iter();
+            let configs: Vec<bool> = configs.map(|one| one.is("CONFIG_A", "y")).collect();
+            assert_eq!(configs, [true], "{path} {version}");
+            assert!(found.without_config().is_empty());
+        }
+    }
+
+    /// Nobody looks for a version in what is packed: what is there is not whole.
+    #[test]
+    fn a_kernel_that_cannot_be_unpacked_has_no_version() {
+        let inside = |begins: &[u8]| {
+            let says = b"\0Linux version 6.122+deb13-cloud-arm64 (a@b) #1 SMP\n\0";
+            [begins, says, &[7; 70 * 1024]].concat()
+        };
+        let mut for_x86 = make("6.9.4");
+        for_x86[0x20e..0x210].fill(0);
+        let mut unpacks_itself = inside(&[0; 0x40]);
+        unpacks_itself[0x24..0x28].copy_from_slice(&[0x18, 0x28, 0x6f, 0x01]);
+        let mut all = vec![unpacks_itself];
+        for called in ["xzkern", "lz4", "lzma", "lzo", "zstd", "another"] {
+            all.push(behind_a_head(called, &inside(b"")));
+        }
+        for begins in [
+            &b"\xfd7zXZ\0"[..],
+            b"\x02\x21\x4c\x18",
+            b"\x5d\0\0\0\x04",
+            b"\x89LZO\0",
+            b"BZh9",
+            &zstd::MAGIC,
+            b"something",
+        ] {
+            all.push(in_front_of(for_x86.clone(), &inside(begins)));
+        }
+        all.push(inside(b"\xfd7zXZ\0"));
+        all.push(inside(&zstd::MAGIC));
+        for (at, bytes) in all.into_iter().enumerate() {
+            let little = Little::new();
+            little.file("/boot/vmlinuz", 0o644, bytes);
+            let found = Kernels::read(&little.tree);
+            assert_eq!(found.kernels[0].version, None, "{at}");
+            assert!(found.configs.is_empty(), "{at}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //! Left out: `CONFIG_MODULE_SIG_KEY`, which names a file on the machine the
 //! kernel was built on, and `CONFIG_IPV6`, which is no protection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::table::{row, verdict, Answer, Row};
 use super::Verdict;
@@ -1166,7 +1166,10 @@ impl Build {
                     by_secure_boot &= can.any(|option| config.is(option, "y"));
                     by_secure_boot &= asks_lockdown(config, words) && self.is_all_locked(config);
                     late &= self.is_late(config);
-                    wrong.push(which);
+                    // The settings of one may lie in several places.
+                    if !wrong.contains(&which) {
+                        wrong.push(which);
+                    }
                 }
             }
         }
@@ -1250,11 +1253,12 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
     if kernels.kernels.is_empty() && configs.is_empty() {
         return Verdict::not_applicable(NO_KERNEL);
     }
-    let without: Vec<String> = kernels
-        .without_config()
-        .iter()
-        .map(|kernel| shown(&kernel.path))
-        .collect();
+    // By what they are packed with, where that is not read here.
+    let mut without: BTreeMap<Option<&str>, Vec<String>> = BTreeMap::new();
+    for kernel in kernels.without_config() {
+        let its = without.entry(kernel.packed_with).or_default();
+        its.push(shown(&kernel.path));
+    }
     let unknown = !without.is_empty();
     let words = facts.kernel_line.words();
     let verdict = verdict(
@@ -1292,13 +1296,17 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
             HELD_AGAINST.0, HELD_AGAINST.1
         ));
     }
-    if !unknown {
-        return verdict;
+    for (packed_with, its) in without {
+        let why = match packed_with {
+            None => "was not found on the disk".to_string(),
+            Some(how) => format!("is not known, for what is packed with {how} is not read here"),
+        };
+        verdict = verdict.noting(format!(
+            "How {} was configured {why}; keep that as `/boot/config-<version>`.",
+            listed(&its, 3)
+        ));
     }
-    verdict.noting(format!(
-        "How {} was configured was not found on the disk; keep that as `/boot/config-<version>`.",
-        listed(&without, 3)
-    ))
+    verdict
 }
 
 #[cfg(test)]

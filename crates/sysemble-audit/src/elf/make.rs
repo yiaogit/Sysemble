@@ -31,6 +31,7 @@ pub(crate) struct Make {
 /// The same file with a table of two sections behind it: none, and one with code.
 /// Of what a debugger wants there is only the name of that, and `is_there` is
 /// false.
+#[cfg(test)]
 pub(crate) fn with_sections(mut bytes: Vec<u8>, is_there: bool) -> Vec<u8> {
     let at = bytes.len() as u64;
     let is_wide = bytes[4] == 2;

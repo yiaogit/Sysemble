@@ -796,7 +796,7 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
     row(MODULES_FIT, "/ostree/deploy", Said, "内核命令行里写着 ostree= 的，真正的根在 /ostree/deploy 下面的某一套里。规则见到这个词，就写明自己看的不是那一套。"),
     row(MODULES_FIT, "/lib/modules/<版本>/kernel", Said, "压缩过的模块没有拆开看：附注写明有几个没有问。").part(),
     row(BUILT, "/usr/src/linux-headers", Said, "规则只认 /boot 里和模块目录里的配置。只有头文件带着的这一份时，它回答“没有答案”，写出是哪个内核。"),
-    row(BUILT, "内核文件里面", Said, "用 gzip 以外的办法压缩的内核没有拆开看：没有别的配置时，规则回答“没有答案”，写出是哪个内核。").part(),
+    row(BUILT, "内核文件里面", Said, "用 gzip、zstd 以外的办法压缩的内核（xz、lz4、lzma、lzo）没有拆开看：没有别的配置时，规则回答“没有答案”，写出是哪个内核。").part(),
     row(BUILT, "ESP、别的分区上的内核", Said, "没有配置可看：规则回答“没有答案”，写出是哪个内核。"),
     row(BUILT, "配置文件里的写法", Harmless, "同一项写两行的：内核的构建工具写不出这样的文件。").part(),
     row(TOLD, "/etc/sysctl.d/*.conf", Harmless, "/run 每次开机都是空的：盘上那里的文件起不了作用。").part(),

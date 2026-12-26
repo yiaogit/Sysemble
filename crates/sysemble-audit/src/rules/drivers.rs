@@ -373,9 +373,18 @@ fn answer(facts: &Facts, driver: &Driver, open: &mut Vec<String>) -> Answer {
     if lists || !configs.is_empty() {
         return Answer::Holds;
     }
-    let why = "which drivers the kernel has inside is not on the disk: there is neither its \
-               configuration nor a `modules.builtin`";
-    tell(open, why.to_string());
+    let mut shut = kernels.without_config().into_iter();
+    let why = match shut.find_map(|kernel| kernel.packed_with) {
+        // Its configuration may be in there.
+        Some(how) => format!(
+            "which drivers the kernel has inside is not known, for what is packed with {how} is \
+             not read here, and there is no `modules.builtin`"
+        ),
+        None => "which drivers the kernel has inside is not on the disk: there is neither its \
+                 configuration nor a `modules.builtin`"
+            .to_string(),
+    };
+    tell(open, why);
     Answer::CannotTell
 }
 

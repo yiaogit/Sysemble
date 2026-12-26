@@ -66,7 +66,7 @@ const FOR_ONE_PROGRAM: &[(&[&str], &[&str])] = &[
 
 fn for_nobody(tree: &Tree) -> Vec<&'static str> {
     let is_there = |path: &&str| tree.stat(path.as_bytes()).is_some();
-    let without = |(_, by): &&(&[&str], &[&str])| !by.iter().any(|path| is_there(path));
+    let without = |(_, by): &&(&[&str], &[&str])| !by.iter().any(is_there);
     let all = FOR_ONE_PROGRAM.iter().filter(without);
     all.flat_map(|(places, _)| places.iter().copied()).collect()
 }

@@ -2,7 +2,7 @@
 //! little was changed.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::{Bound, Range};
 use std::os::unix::ffi::OsStringExt;
 
@@ -246,7 +246,10 @@ impl Walk {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Touched {
     places: BTreeSet<Vec<u8>>,
-    /// Nobody can say where else: then everything counts as touched.
+    /// Files with several names, and with how many: what is done to one of them
+    /// may be done under all of them.
+    of_several: BTreeMap<Vec<u8>, u64>,
+    /// Nobody can say where else.
     all: bool,
 }
 
@@ -255,12 +258,31 @@ impl Touched {
         self.places.insert(place);
     }
 
+    /// A file by one of so many names.
+    pub fn add_of_several(&mut self, place: Vec<u8>, names: u64) {
+        self.of_several.insert(place, names);
+    }
+
+    #[cfg(test)]
     pub fn add_all(&mut self) {
         self.all = true;
     }
 
+    /// Put the other names to those that have some, as somebody knows them. Where
+    /// he does not know all of them, everything counts as touched.
+    pub fn with_all_names<'n>(&mut self, names: impl Fn(&[u8]) -> Option<&'n [&'n [u8]]>) {
+        for (place, count) in std::mem::take(&mut self.of_several) {
+            let known = names(&place).filter(|known| known.len() as u64 == count);
+            match known {
+                Some(known) => self.places.extend(known.iter().map(|name| name.to_vec())),
+                None => self.all = true,
+            }
+        }
+    }
+
+    /// Whether everything counts as touched.
     pub fn is_all(&self) -> bool {
-        self.all
+        self.all || !self.of_several.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
@@ -268,13 +290,13 @@ impl Touched {
     }
 
     pub fn has(&self, path: &[u8]) -> bool {
-        self.all || self.places.contains(path)
+        self.is_all() || self.places.contains(path)
     }
 
     /// Whether this is one of them, or one of them is below it.
     pub fn reaches(&self, path: &[u8]) -> bool {
         if self.has(path) || path == b"/" {
-            return self.all || !self.places.is_empty();
+            return self.is_all() || !self.places.is_empty();
         }
         let below = join(path, b"");
         let after = (Bound::Included(&below[..]), Bound::Unbounded);

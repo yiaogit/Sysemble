@@ -665,7 +665,7 @@
 | /usr/lib/modules/\<版本\>/config、/lib/modules/\<版本\>/config | 放在模块目录里；和 /boot 里的那份可以不一样 | 埋了：“in a configuration that is with the modules of its kernel” |
 | /boot/config -\> ../lib/modules/\<版本\>/build/.config | 链接到隐藏文件 | 埋了：“in a configuration that a link leads to” |
 | /usr/src/linux-headers-\<版本\>/.config | 隐藏文件 | 没有埋，规则自己会说答不了：规则只认 /boot 里和模块目录里的配置。只有头文件带着的这一份时，它回答“没有答案”，写出是哪个内核。 |
-| 内核文件里面（CONFIG\_IKCONFIG） | 配置压缩在内核文件里，开机后是 /proc/config.gz | 埋了一部分：“in the configuration that a kernel has inside”。没有埋的：用 gzip 以外的办法压缩的内核没有拆开看：没有别的配置时，规则回答“没有答案”，写出是哪个内核。 |
+| 内核文件里面（CONFIG\_IKCONFIG） | 配置压缩在内核文件里，开机后是 /proc/config.gz | 埋了一部分：“in the configuration that a kernel has inside”。没有埋的：用 gzip、zstd 以外的办法压缩的内核（xz、lz4、lzma、lzo）没有拆开看：没有别的配置时，规则回答“没有答案”，写出是哪个内核。 |
 | ESP、别的分区上的内核：/flatcar/vmlinuz-a、/EFI/Linux/\*.efi、/efi/openwrt/vmlinux | 配置不在内核旁边；这时应当说“不知道” | 没有埋，规则自己会说答不了：没有配置可看：规则回答“没有答案”，写出是哪个内核。 |
 | 救急内核 /boot/vmlinuz-0-rescue-\* | 也能启动，没有自己的 config 文件 | 埋在同一样东西那里：本表的“/boot/config-\<版本\>……”。内核文件里面写着版本，就照那个版本的配置来看；没有那一份配置，规则回答“没有答案”，写出是哪个内核。 |
 | 配置文件里的写法 | \# CONFIG\_X is not set、CONFIG\_X=m、整行没有、同一项两行 | 埋了一部分：“in a configuration, as a module”、“by a line that is missing in a configuration”。没有埋的：同一项写两行的：内核的构建工具写不出这样的文件。 |

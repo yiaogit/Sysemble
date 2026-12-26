@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 const MODULES: &str = "kernel-has-its-modules";
 const SETTINGS: &str = "kernel-settings";
+const DRIVERS: &str = "unneeded-drivers-kept-out";
 
 #[test]
 fn a_kernel_and_its_modules_are_of_one_version() {
@@ -24,6 +25,49 @@ fn a_kernel_and_its_modules_are_of_one_version() {
         "\0vermagic=6.12.0 SMP\0",
     );
     assert_eq!(with(&little, MODULES), ["/lib/modules/6.12.1"]);
+}
+
+/// A kernel that is packed in a way that is not read here may have both inside.
+/// Nobody may say that the disk does not have them.
+#[test]
+fn what_is_not_unpacked_here_is_not_said_to_be_missing() {
+    use crate::facts::kernel::{behind_a_head, in_front_of};
+    let little = good();
+    let note = |rule: &str| of(&little.look(None), rule).note.clone().unwrap();
+    let packed = |begins: &[u8]| [begins, &[7; 70 * 1024]].concat();
+    let for_x86 = |begins: &[u8]| in_front_of(make("6.12.1"), &packed(begins));
+    for (how, bytes) in [
+        ("xz", behind_a_head("xzkern", &packed(b""))),
+        ("lz4", behind_a_head("lz4", &packed(b""))),
+        ("lzma", for_x86(b"\x5d\0\0")),
+        ("lzo", for_x86(b"\x89LZO")),
+        ("bzip2", packed(b"BZh9")),
+    ] {
+        little.file("/boot/vmlinuz", 0o644, bytes);
+        assert_eq!(with(&little, SETTINGS), ["not_answered"]);
+        let says = format!(
+            "How `/boot/vmlinuz` was configured is not known, for what is packed with {how} is not \
+             read here; keep that as `/boot/config-<version>`."
+        );
+        assert!(note(SETTINGS).ends_with(&says), "{}", note(SETTINGS));
+        let says = format!("what is packed with {how} is not read here, and there is no");
+        assert!(note(DRIVERS).contains(&says), "{}", note(DRIVERS));
+    }
+    // The last one does not say in front which version it is, as those for x86 do.
+    let module = "/lib/modules/6.12.1/kernel/a.ko";
+    little.file(module, 0o644, "\0vermagic=6.12.1 \0");
+    assert_eq!(with(&little, MODULES), ["not_answered"]);
+    assert_eq!(
+        note(MODULES),
+        "`/boot/vmlinuz` is packed with bzip2, and which version it is cannot be read here, so \
+         whether the modules for `6.12.1` are its own is not known; put it into its name, as \
+         `vmlinuz-<version>`."
+    );
+    // Nothing is inside: then it is still missing.
+    little.file("/boot/vmlinuz", 0o644, make("6.12.1"));
+    assert!(note(SETTINGS).contains("was not found on the disk"));
+    little.remove("/lib/modules");
+    assert!(note(DRIVERS).contains("is not on the disk: there is neither its configuration"));
 }
 
 /// The kernel for the case that nothing else starts is made once, and its

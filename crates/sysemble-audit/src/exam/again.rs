@@ -12,6 +12,7 @@
 //! ([`Asked`](crate::tree::Asked)); where something was planted at one of them
 //! it is worked out again. All else that single files tell is read each time.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::ground::Ground;
@@ -31,6 +32,10 @@ pub(super) struct Again<'a> {
     known: Known<'a>,
     /// Directories that are the same one under several names.
     twins: Vec<Vec<&'a [u8]>>,
+    /// Files that have several names: which file it is by each of them, and all
+    /// that it has.
+    numbers: HashMap<&'a [u8], (u64, u64)>,
+    names: HashMap<(u64, u64), Vec<&'a [u8]>>,
 }
 
 impl<'a> Again<'a> {
@@ -41,11 +46,20 @@ impl<'a> Again<'a> {
             its_own && tree.is_laid_over_others(&one.path)
         });
         let made_of_others = made_of_others.map(|one| one.path.clone()).collect();
+        let (mut numbers, mut names) = (HashMap::new(), HashMap::new());
+        let all = kept.slow.walk.entries.iter();
+        for entry in all.filter(|one| one.meta.links > 1 && !one.meta.is_directory()) {
+            let (path, number) = (&entry.path[..], entry.meta.place);
+            numbers.insert(path, number);
+            names.entry(number).or_insert_with(Vec::new).push(path);
+        }
         Again {
             look,
             kept,
             known: Known::of(&kept.slow.walk, made_of_others),
             twins: ground.twins(),
+            numbers,
+            names,
         }
     }
 
@@ -55,7 +69,7 @@ impl<'a> Again<'a> {
     }
 
     pub fn facts<'c>(&'c self, copy: &'c Tree, touched: Touched) -> Facts<'c> {
-        let touched = self.with_twins(touched);
+        let touched = self.with_twins(self.with_names(touched));
         let Kept {
             slow,
             hangs_on,
@@ -100,6 +114,12 @@ impl<'a> Again<'a> {
             kernels,
         };
         Facts::with(copy, self.look, lists, slow)
+    }
+
+    /// With every other name of a file that was touched by one of them.
+    fn with_names(&self, mut touched: Touched) -> Touched {
+        touched.with_all_names(|place| Some(&self.names.get(self.numbers.get(place)?)?[..]));
+        touched
     }
 
     /// With every other name of a directory something was touched in.

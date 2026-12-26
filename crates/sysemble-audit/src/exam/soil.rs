@@ -115,13 +115,13 @@ impl<'a> Soil<'a> {
         self.touched.borrow_mut().add(place.to_vec());
     }
 
-    /// The same for an entry that was there: another name of the same file may
-    /// change with it, and nobody knows where that one is.
+    /// The same for an entry that was there: every other name of the same file
+    /// may change with it.
     fn touch_old(&self, place: &[u8]) {
-        let several = |links: u64| links > 1;
         match self.tree.entry(place) {
-            Ok(meta) if !meta.is_directory() && several(meta.links) => {
-                self.touched.borrow_mut().add_all();
+            Ok(meta) if !meta.is_directory() && meta.links > 1 => {
+                let mut touched = self.touched.borrow_mut();
+                touched.add_of_several(place.to_vec(), meta.links);
             }
             _ => self.touch(place),
         }

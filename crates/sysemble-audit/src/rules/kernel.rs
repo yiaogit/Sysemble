@@ -67,7 +67,8 @@ pub(crate) fn has_its_modules(facts: &Facts) -> Verdict {
         });
     }
     let mut findings = Vec::new();
-    let mut unknown = Vec::new();
+    // By what they are packed with, where that is not read here.
+    let mut unknown: BTreeMap<Option<&str>, Vec<String>> = BTreeMap::new();
     let mut alone = Vec::new();
     let (mut rescue, mut no_linux) = (Vec::new(), Vec::new());
     let versions: Vec<String> = modules.iter().map(|one| one.version.clone()).collect();
@@ -78,7 +79,7 @@ pub(crate) fn has_its_modules(facts: &Facts) -> Verdict {
             _ => {
                 match is_no_linux(facts, &kernel.path) {
                     true => no_linux.push(what),
-                    false => unknown.push(what),
+                    false => unknown.entry(kernel.packed_with).or_default().push(what),
                 }
                 continue;
             }
@@ -170,11 +171,20 @@ pub(crate) fn has_its_modules(facts: &Facts) -> Verdict {
         }
     }
     let mut verdict = Verdict::of(findings).without(&kernels.unseen);
-    if !unknown.is_empty() && !modules.is_empty() {
+    if modules.is_empty() {
+        unknown.clear();
+    }
+    for (packed_with, its) in unknown {
+        let why = match packed_with {
+            None => "does not say which version it is".to_string(),
+            Some(how) => {
+                format!("is packed with {how}, and which version it is cannot be read here")
+            }
+        };
         verdict = verdict.in_part(&format!(
-            "{} does not say which version it is, so whether the modules for {} are its own is not \
-             known; put it into its name, as `vmlinuz-<version>`",
-            listed(&unknown, 3),
+            "{} {why}, so whether the modules for {} are its own is not known; put it into its \
+             name, as `vmlinuz-<version>`",
+            listed(&its, 3),
             listed(&versions, 3)
         ));
     }

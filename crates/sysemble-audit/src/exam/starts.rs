@@ -820,8 +820,8 @@ impl Examiner<'_> {
             let said = text
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix(&key));
-            let said = said.map(|value| value.trim_matches([' ', ';', '"']).to_string());
-            days = said.last().or(days);
+            let mut said = said.map(|value| value.trim_matches([' ', ';', '"']).to_string());
+            days = said.next_back().or(days);
         }
         days.is_some_and(|days| days != "0")
     }
