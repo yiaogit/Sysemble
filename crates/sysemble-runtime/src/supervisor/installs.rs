@@ -28,8 +28,8 @@ use sysemble_api::{
     InstallDisk, InstallDiskKind, InstallGrowParams, InstallListParams, InstallListResult,
     InstallNameParams, InstallNetwork, InstallPhase, InstallProgress, InstallRemovedResult,
     InstallResumeParams, InstallStartParams, InstallState, InstallStatus, InstallStopParams,
-    InstallWindowParams, InstallWindowResult, Lang, LocalImage, LocalImageIso, EXTRA_DISKS_MAX,
-    INSTALL_CPUS_DEFAULT, INSTALL_DISK_GB_MAX, INSTALL_MEMORY_MB_DEFAULT,
+    InstallUnreadable, InstallWindowParams, InstallWindowResult, Lang, LocalImage, LocalImageIso,
+    EXTRA_DISKS_MAX, INSTALL_CPUS_DEFAULT, INSTALL_DISK_GB_MAX, INSTALL_MEMORY_MB_DEFAULT,
 };
 
 use super::helper::{WindowAction, WindowCause};
@@ -49,6 +49,8 @@ use crate::target::roster::Roster;
 use crate::target::{StatusReport, StopReason, TargetDriver};
 
 const RECORD_FILE: &str = "install.json";
+/// What the driver keeps of the machine, in its directory.
+const MACHINE_FILE: &str = "peer.json";
 const VERSION: u32 = 1;
 
 /// How often a machine that is to power off is looked at.
@@ -285,20 +287,37 @@ impl Supervisor {
     }
 
     fn load_install(&self, name: &str) -> Result<InstallRecord, ApiError> {
-        let path = self.install_dir(name).join(RECORD_FILE);
-        let text = match fs::read(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(no_such_install(name))
-            }
-            Err(error) => return Err(record_unreadable(name, &error.to_string())),
-        };
-        let record: InstallRecord = serde_json::from_slice(&text)
-            .map_err(|error| record_unreadable(name, &error.to_string()))?;
-        if record.version != VERSION {
-            return Err(record_unreadable(name, "version"));
+        match self.read_install(name) {
+            Ok(Some(record)) => Ok(record),
+            Ok(None) => Err(no_such_install(name)),
+            Err(why) => Err(record_unreadable(name, RECORD_FILE, &why)),
         }
-        Ok(record)
+    }
+
+    /// The record of an installation, `None` when there is none, or why it
+    /// cannot be read.
+    fn read_install(&self, name: &str) -> Result<Option<InstallRecord>, String> {
+        let text = match fs::read(self.install_dir(name).join(RECORD_FILE)) {
+            Ok(text) => text,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None)
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let record: InstallRecord =
+            serde_json::from_slice(&text).map_err(|error| error.to_string())?;
+        if record.version != VERSION {
+            return Err(fill(
+                "它的格式是第 {found} 版，这一版 Sysemble 只认第 {known} 版",
+                &[("found", &record.version), ("known", &VERSION)],
+            ));
+        }
+        Ok(Some(record))
     }
 
     fn save_install(&self, record: &InstallRecord) -> Result<(), ApiError> {
@@ -350,7 +369,11 @@ impl Supervisor {
         let status = match self.install_driver(record).status(&record.instance) {
             Ok(StatusReport::Present(status)) => status,
             Ok(StatusReport::Absent) => {
-                return Err(record_unreadable(&record.name, "peer.json"));
+                return Err(record_unreadable(
+                    &record.name,
+                    MACHINE_FILE,
+                    tr(NO_MACHINE),
+                ));
             }
             Err(error) => return Err(ApiError::internal(error.message)),
         };
@@ -499,17 +522,34 @@ impl Supervisor {
 
     /// Every installation whose record can be read, by name.
     fn install_records(&self) -> Vec<InstallRecord> {
-        let mut records: Vec<InstallRecord> = fs::read_dir(self.installs_root())
+        self.every_install().0
+    }
+
+    /// Every installation there is a record of, by name: those that can be
+    /// read, and what is wrong with the others.
+    fn every_install(&self) -> (Vec<InstallRecord>, Vec<InstallUnreadable>) {
+        let (mut records, mut unreadable) = (Vec::new(), Vec::new());
+        for entry in fs::read_dir(self.installs_root())
             .into_iter()
             .flatten()
             .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                self.load_install(&name).ok()
-            })
-            .collect();
+        {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            match self.read_install(&name) {
+                Ok(Some(record)) => records.push(record),
+                Ok(None) => {}
+                Err(why) => unreadable.push(InstallUnreadable {
+                    file: entry.path().join(RECORD_FILE).display().to_string(),
+                    name,
+                    why,
+                }),
+            }
+        }
         records.sort_by(|a, b| a.name.cmp(&b.name));
-        records
+        unreadable.sort_by(|a, b| a.name.cmp(&b.name));
+        (records, unreadable)
     }
 
     fn room_for_disk(&self, bytes: u64) -> Result<(), ApiError> {
@@ -627,21 +667,41 @@ impl Supervisor {
             beginning.retain(|one| one.name == *name);
         }
         let begins = |name: &str| beginning.iter().any(|one| one.name == name);
-        let records = match &params.name {
-            Some(name) if begins(name) => Vec::new(),
-            Some(name) => vec![self.load_install(name)?],
-            None => self.install_records(),
+        let (records, mut unreadable) = match &params.name {
+            Some(name) if begins(name) => Default::default(),
+            Some(name) => (vec![self.load_install(name)?], Vec::new()),
+            None => self.every_install(),
         };
-        let installs = records
-            .iter()
-            .filter(|record| !begins(&record.name))
-            .map(|record| self.install_status(record))
-            // One that went away between the two looks is not listed.
-            .filter(|status| status.is_ok() || params.name.is_some())
-            .collect::<Result<Vec<_>, _>>()?;
+        unreadable.retain(|one| !begins(&one.name));
+        let mut installs = Vec::new();
+        for record in records.iter().filter(|record| !begins(&record.name)) {
+            match self.install_status(record) {
+                Ok(status) => installs.push(status),
+                Err(error) if params.name.is_some() => return Err(error),
+                // One that went away between the two looks is not listed;
+                // of one that is still there something cannot be read.
+                Err(_) => match self.read_install(&record.name) {
+                    Ok(Some(still)) if still.instance == record.instance => {
+                        unreadable.push(InstallUnreadable {
+                            name: record.name.clone(),
+                            file: self
+                                .install_dir(&record.name)
+                                .join(PEER_DIR)
+                                .join(MACHINE_FILE)
+                                .display()
+                                .to_string(),
+                            why: tr(NO_MACHINE).to_string(),
+                        });
+                    }
+                    _ => {}
+                },
+            }
+        }
+        unreadable.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(InstallListResult {
             installs,
             beginning,
+            unreadable,
         })
     }
 
@@ -1306,10 +1366,14 @@ fn no_such_image(name: &str) -> ApiError {
     .with_next(tr("先看有哪些本机镜像"))
 }
 
-fn record_unreadable(name: &str, why: &str) -> ApiError {
+/// Why nothing can be said of a machine whose own record is missing, damaged
+/// or another machine's.
+const NO_MACHINE: &str = "文件不在、读不了，或者说的是另一台机器";
+
+fn record_unreadable(name: &str, file: &str, why: &str) -> ApiError {
     ApiError::internal(fill(
-        "安装 `{name}` 的记录读不了：{why}",
-        &[("name", &name), ("why", &why)],
+        "安装 `{name}` 的记录 {file} 读不了：{why}",
+        &[("name", &name), ("file", &file), ("why", &why)],
     ))
     .with_next(tr("放弃这次安装会把它清掉"))
 }

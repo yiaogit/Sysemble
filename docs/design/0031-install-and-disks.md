@@ -26,7 +26,7 @@
 | 方法 | 参数 | 做什么 | 结果 |
 | --- | --- | --- | --- |
 | `install.start` | `name`；`iso`（宿主上的绝对路径）；`disk_gb` 1–64；`cpus` 1–8（默认 2）；`memory_mb` 至少 512（默认 4096） | 检查、算 ISO 的摘要、建空盘、起安装机 | 安装的状态 |
-| `install.list` | `name`（可选） | 列出进行中的安装 | `installs`；刚要求开始、还在读安装盘或正在启动的另列在 `beginning`，带着读到哪里 |
+| `install.list` | `name`（可选） | 列出进行中的安装 | `installs`；刚要求开始、还在读安装盘或正在启动的另列在 `beginning`，带着读到哪里；记录读不出来的另列在 `unreadable`，带着是哪个文件、为什么 |
 | `install.window` | `name`、`action`、`fullscreen` | 开、收窗口，语义与 `target.window` 相同，但不看控制权（没有工位） | 与 `env.window` 相同 |
 | `install.stop` | `name`；`force`（默认假） | 不带 `force`：按一下电源键，等它自己关机；带：断电 | 安装的状态 |
 | `install.resume` | `name`；`disc`（必填） | 再起；`disc: false` 就是“弹出安装盘” | 安装的状态 |

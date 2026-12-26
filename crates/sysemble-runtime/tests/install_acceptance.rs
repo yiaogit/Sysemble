@@ -1072,11 +1072,37 @@ fn a_record_that_cannot_be_read_is_said_and_can_be_abandoned_with_its_machine() 
     bench.start("rpm");
     bench.start("deb");
     let record = bench.home().join("installs/deb/install.json");
+    let whole = fs::read_to_string(&record).unwrap();
+    let mut newer: Value = serde_json::from_str(&whole).unwrap();
+    newer["version"] = json!(9);
+    let machine = bench.peer("deb").join("peer.json");
+    let kept = fs::read(&machine).unwrap();
+    // What is wrong, with which file, and the words for it.
+    let unreadable = |file: &Path, word: &str| {
+        // The others are listed as ever, and this one is not left out.
+        let listed = bench.done("install.list", json!({}));
+        assert_eq!(bench.installs(), ["rpm"], "{listed}");
+        let one = &listed["unreadable"][0];
+        assert_eq!(listed["unreadable"].as_array().unwrap().len(), 1);
+        assert_eq!(one["name"], "deb", "{listed}");
+        assert!(Path::new(one["file"].as_str().unwrap()).ends_with(file));
+        assert!(one["why"].as_str().unwrap().contains(word), "{listed}");
+        // Asked for alone it says the same, and what to do.
+        let error = bench.refused("install.list", deb(), "SYSEMBLE_INTERNAL");
+        assert!(error["next"].as_str().unwrap().contains("放弃"), "{error}");
+    };
+    assert!(bench.done("install.list", json!({}))["unreadable"].is_null());
+    fs::write(&machine, "{").unwrap();
+    unreadable(Path::new("installs/deb/peer/peer.json"), "another machine");
+    fs::write(&machine, kept).unwrap();
+    assert_eq!(bench.installs(), ["deb", "rpm"]);
+    fs::write(&record, newer.to_string()).unwrap();
+    unreadable(Path::new("installs/deb/install.json"), "version 9");
+    // What is no installation is none.
+    fs::write(bench.home().join("installs/.DS_Store"), "x").unwrap();
+    fs::create_dir(bench.home().join("installs/empty")).unwrap();
     fs::write(&record, "{").unwrap();
-    // The others are still listed, and this one says what to do.
-    assert_eq!(bench.installs(), ["rpm"]);
-    let error = bench.refused("install.list", deb(), "SYSEMBLE_INTERNAL");
-    assert!(error["next"].as_str().unwrap().contains("放弃"), "{error}");
+    unreadable(Path::new("installs/deb/install.json"), "line 1");
     bench.refused("install.stop", deb(), "SYSEMBLE_INTERNAL");
     // Its machine does not go on without its disk.
     let pid = helper_pid(&bench, "deb");

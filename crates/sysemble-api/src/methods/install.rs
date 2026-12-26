@@ -414,6 +414,18 @@ pub struct InstallBeginning {
     pub progress: InstallProgress,
 }
 
+/// An installation of which nothing can be told because one of its files
+/// cannot be read. It can still be abandoned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallUnreadable {
+    pub name: String,
+    /// 读不出来的那个文件的绝对路径。
+    pub file: String,
+    /// 为什么读不出来。
+    pub why: String,
+}
+
 /// Result of `install.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -422,6 +434,9 @@ pub struct InstallListResult {
     /// 刚要求开始、还在读安装盘或正在启动的；没有就不写。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beginning: Vec<InstallBeginning>,
+    /// 记录读不出来的；没有就不写。只看一个时，读不出来是一个错误。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<InstallUnreadable>,
 }
 
 /// Result of `install.window`: the same shape as `env.window`'s.

@@ -675,6 +675,10 @@
         const said = `${t("place.install", { name: one.name })} · ${beginningWords(one)}`;
         return h("button", { class: "nav-item nav-machine target", type: "button", title: said, "aria-label": said, onclick: () => openInstall(one.name) }, h("span", { class: "dot" }), h("span", { class: "label", text: one.name }));
       }),
+      ...unreadableOf().map((one) => {
+        const said = `${t("place.install", { name: one.name })} · ${t("installs.unreadable")}`;
+        return h("button", { class: "nav-item nav-machine target", type: "button", title: said, "aria-label": said, onclick: () => openInstall(one.name) }, h("span", { class: "dot bad" }), h("span", { class: "label", text: one.name }));
+      }),
     ];
   }
 
@@ -4388,6 +4392,7 @@
   /* ------------- machines installed from a disc, local images (0031) */
 
   const installsOf = () => list(ui.installs && ui.installs.list);
+  const unreadableOf = () => list(ui.installs && ui.installs.unreadable);
   const beginningOf = () => logic.installsBeginning(ui.installs && ui.installs.beginning, ui.installActs, installsOf());
   const diskWords = (bytes) => memoryWords(Math.round((bytes || 0) / 1024 ** 2));
 
@@ -4403,10 +4408,11 @@
     installsReading = false;
     if (ui.installTurn !== turn) return;
     const before = logic.installsKey(ui.installs);
-    const known = ui.installs || { list: [], beginning: [], images: null, imagesError: null };
+    const known = ui.installs || { list: [], beginning: [], unreadable: [], images: null, imagesError: null };
     ui.installs = {
       list: installs.ok ? list(installs.data.installs) : known.list,
       beginning: installs.ok ? list(installs.data.beginning) : known.beginning,
+      unreadable: installs.ok ? list(installs.data.unreadable) : known.unreadable,
       error: installs.ok ? null : installs.error || {},
       images: images && images.ok ? list(images.data.images) : known.images,
       imagesError: images ? (images.ok ? null : images.error || {}) : known.imagesError,
@@ -4612,6 +4618,9 @@
     ask(`install_${act}`, { running: install.state === "running", disc: install.disc.attached }, { name }, () => runInstall(name, act, command, { name, ...args }));
   }
 
+  // Of one whose record cannot be read only the name is known.
+  const askAbandon = (install) => askAboutInstall({ state: null, disc: {}, ...install }, "abandon", "install_abandon");
+
   // An empty disk goes with what is on it, so that is asked first; the file
   // of a stick stays, and the stick can be attached again.
   function removeDisk(install, disk) {
@@ -4639,6 +4648,25 @@
       said ? h("p", { class: "sub", text: [t(said.cpus === 1 ? "installs.cpus.one" : "installs.cpus", { n: said.cpus }), t("installs.memory", { size: memoryWords(said.memory_mb) }), t("installs.disk.new", { size: diskWords(said.disk_bytes) })].join(" · ") }) : null,
       progress ? progressLine(progress, t("installs.reading.label", { name }), "installs.reading") : null,
       said ? facts([[t("installs.disc"), h("span", null, h("code", { text: said.disc.file, title: said.disc.path }), ` · ${diskWords(said.disc.bytes)}`)]]) : null,
+    );
+  }
+
+  // One of which nothing can be told: which file is to blame, and the one
+  // thing that can be done.
+  function unreadableRow(one) {
+    const { name } = one;
+    const act = ui.installActs.get(name) || null;
+    const word = t("installs.act.abandon");
+    return h(
+      "article",
+      { class: "cred install", id: `install-${name}`, "aria-label": t("place.install", { name }) },
+      h("div", { class: "cred-head" }, h("span", { class: "dot bad" }), h("h3", { class: "name mono", text: name }), h("span", { class: "grow", role: "status", text: act ? t(`installs.doing.${act}`) : t("installs.unreadable") })),
+      h("p", { class: "sub", text: t("installs.unreadable.sub") }),
+      facts([
+        [t("installs.unreadable.file"), copyable(one.file, t("installs.unreadable.file"))],
+        [t("installs.unreadable.why"), one.why],
+      ]),
+      h("div", { class: "actions" }, button(word, () => askAbandon({ name }), { small: true, kind: "danger", disabled: Boolean(act), "aria-label": t("installs.aria", { act: word, name }) })),
     );
   }
 
@@ -4691,7 +4719,7 @@
             can.start ? press("with_disc", () => runInstall(name, "resume", "install_resume", { name, disc: true })) : null,
             can.start ? press("without_disc", () => runInstall(name, "resume", "install_resume", { name, disc: false })) : null,
             press("finish", () => askAboutInstall(install, "finish", "install_finish"), { disabled: off || can.finish !== "yes", title: can.finish === "blank" ? t("installs.act.finish.blank") : undefined }),
-            press("abandon", () => askAboutInstall(install, "abandon", "install_abandon"), { kind: "danger" }),
+            press("abandon", () => askAbandon(install), { kind: "danger" }),
           )
         : null,
       can.finish === "blank" ? h("p", { class: "sub small", text: t("installs.act.finish.blank") }) : null,
@@ -4737,7 +4765,8 @@
     const installs = installsOf();
     const running = installs.filter((install) => install.state === "running").length;
     const beginning = beginningOf();
-    const nothing = installs.length + beginning.length === 0 && !(known && known.error);
+    const unreadable = unreadableOf();
+    const nothing = installs.length + beginning.length + unreadable.length === 0 && !(known && known.error);
     const loading = h("p", { class: "sub", text: t("evidence.loading") });
     const images = known && known.images;
     $("view-installs").replaceChildren(
@@ -4748,6 +4777,7 @@
         settingPart("installs-under", t("installs.under"), t("installs.under.sub"), [
           known && known.error ? problem(known.error) : null,
           ...beginning.map(beginningRow),
+          ...unreadable.map(unreadableRow),
           ...installs.map((install) => installRow(install, now)),
           known || !invoke ? null : loading,
           nothing && (known || !invoke) ? h("p", { text: t("installs.none") }) : null,
