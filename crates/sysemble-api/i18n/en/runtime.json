@@ -169,6 +169,7 @@
   "窗口关闭了（检查点）": "window closed (checkpoint)",
   "窗口关闭了（比较改动）": "window closed (comparing changes)",
   "窗口关闭了（由运行时收起）": "window closed (by the runtime)",
+  "窗口关闭了（画窗口的程序退出了）": "window closed (its program ended)",
   "窗口关闭了（重置）": "window closed (reset)",
   "窗口打开了": "window opened",
   "窗口状态未确认": "the state of the window is not confirmed",

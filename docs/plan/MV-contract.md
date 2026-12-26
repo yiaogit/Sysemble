@@ -111,7 +111,7 @@
 
     | `K` | 何时 | `C` | 进历史 |
     | --- | --- | --- | --- |
-    | `open`、`close`、`fullscreen_enter`、`fullscreen_exit` | 状态确实变了的那一刻（重复的请求不发） | 由 `window` 命令引起：命令里的 `cause`；由人在窗口上引起（关闭按钮、全屏按钮、菜单、系统手势）：`window` | 见 2.7 |
+    | `open`、`close`、`fullscreen_enter`、`fullscreen_exit` | 状态确实变了的那一刻（重复的请求不发） | 由 `window` 命令引起：命令里的 `cause`；由人在窗口上引起（关闭按钮、全屏按钮、菜单、系统手势）：`window`；画窗口的程序自己退出了：`program`（**只有 Linux 会发**，那里窗口由另一个程序画，见设计 0037 §6.3；只用于 `close` 和它之前的 `fullscreen_exit`） | 见 2.7 |
     | `resize` | 客户机自己换了显示模式，`width`、`height` 变了（已按第 13 条合并） | 不带 `cause` | 不进 |
     | `typed`、`type_cancelled` | 敲入结束或被取消 | `window` | 进 |
 
@@ -175,16 +175,16 @@
 ### 2.7 历史
 
 31. 由接口引起的开、关、进出全屏（事件的 `cause` 为 `app`）：分派自动写的那一行就是它的记录，事件只更新快照，不另写。
-32. 由人在窗口上引起的（`cause: window`）与由运行时收起的（`cause: system`）没有请求，事件到达时由运行时写一行：
+32. 由人在窗口上引起的（`cause: window`）、由运行时收起的（`cause: system`）与画窗口的程序退出引起的（`cause: program`，只有 Linux 会发，只写 `close` 那一行）没有请求，事件到达时由运行时写一行：
 
     | 字段 | 取值 |
     | --- | --- |
-    | `session` | `"ui:window"`（`cause: window`；这个写法保留给窗口事件）／`"system"`（`cause: system`，与现有的系统记录相同） |
+    | `session` | `"ui:window"`（`cause: window`；这个写法保留给窗口事件）／`"system"`（`cause: system` 与 `program`，与现有的系统记录相同） |
     | `actor` | `User`／`System` |
     | `method` | `env.window` 或 `target.window` |
     | `target` | 工位名（与分派给这两个方法记的相同——分派只记工位名；被测机名写在 `summary` 里），这样按工位筛选历史时不会漏掉 |
     | `params_sha256` | 对 `{"kind":K,"cause":C}` 的规范 JSON 取摘要 |
-    | `summary` | 一句话，被测机的窗口以被测机名开头：`window closed (close button)`、`t1: window closed (handback)`、`fullscreen entered`、`typed 312 characters`、`typing cancelled after 40 characters`……经 `i18n::tr`，语言取最近一次 `open` 命令里的 `lang` |
+    | `summary` | 一句话，被测机的窗口以被测机名开头：`window closed (close button)`、`t1: window closed (handback)`、`window closed (its program ended)`、`fullscreen entered`、`typed 312 characters`、`typing cancelled after 40 characters`……经 `i18n::tr`，语言取最近一次 `open` 命令里的 `lang` |
     | `result` | `ok` |
     | `duration_ms` | 0 |
     | `job` | 无 |
@@ -359,3 +359,4 @@ V2、V3 的全部；客户机分辨率跟随窗口（另立一包）；双向剪
 - 2026-12-24 修订一（实现 V1-1 时对着代码核出来的）：`review.diff` 不拍临时快照、不冻结文件系统（它只比较已有检查点的盘；`TemporarySnapshot` 只有 `env.diff` 在用），所以 2.5 第 24 条的表与验收第 5 条里去掉它。另记两处实现上的做法，条文不变：从没报过窗口状态的辅助进程视为没有窗口、运行时不向它发 `window` 命令（V1-2 的辅助进程合进来之前，带显示的工位照常做检查点）；一条窗口命令还没有回执时，经接口再发的 `close` 得到 2.1 第 7 行（交接锁持到回执，2.5 第 25 条），超时之后可以发。
 - 2026-12-24 修订二（实现 V1-2、V1-2b 时定下）：第 19 条加两段——退出＝收起、应用菜单里没有“退出”项、系统关机或注销时有序停止；截下快捷键之后补送修饰键的松开并挡住它们随后的真实松开。第 39 条加一段敲入的细则（字符数的算法、`seq` 不加、取消与再次触发、行数、预览、暂停时不敲入、大写锁定是已知限制）。验收第 14 条相应增加：退出＝收起、系统关机时的有序停止、截下快捷键之后客户机没有残留的修饰键。
 - 2026-12-25 修订三（上屏验收时定下，记录 `docs/acceptance/MV-on-screen.md`）：第 19 条的截法改了。macOS 27.3.1 上系统的本地按键监视有时整个进程都不被调用，快捷键失灵、`V` 漏进客户机；辅助进程的主循环却取得到每个按键。所以主循环先判断，监视只作兜底，同一个按键不判两次。验收第 19 条在一台 Mac 上全部通过；第 20 条（用户亲手）还没有做。
+- 2026-12-26 修订四（Linux 宿主，主控答 Q20 时定）：第 14、32 条加 `cause: program`，画窗口的程序自己退出时用，只有 Linux 会发。以前那种情形不带 `cause`、不进历史，窗口忽然没了，没有人说得出为什么。

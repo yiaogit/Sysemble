@@ -764,11 +764,17 @@ impl<'a> WindowEvent<'a> {
         let (session, actor) = match self.cause {
             "window" => ("ui:window", Actor::User),
             "system" => ("system", Actor::System),
+            // What drew the window is gone, and the window with it: one line,
+            // for the end; nobody left full screen before.
+            "program" if self.kind == "close" => ("system", Actor::System),
             _ => return None,
         };
         let sentence = match self.kind {
             "open" => tr(lang, "窗口打开了").to_string(),
             "close" if self.cause == "window" => tr(lang, "窗口关闭了（关闭按钮）").to_string(),
+            "close" if self.cause == "program" => {
+                tr(lang, "窗口关闭了（画窗口的程序退出了）").to_string()
+            }
             "close" => tr(
                 lang,
                 match reason {
@@ -1553,20 +1559,41 @@ mod tests {
         );
     }
 
-    /// A program that drew the window and is gone: nobody closed it, so the
-    /// history names nobody (design 0037 §6.3).
+    /// A program that drew the window and is gone (contract MV item 14, on a
+    /// Linux host): the history says why the window went, once.
     #[test]
-    fn a_window_that_went_by_itself_is_closed_and_not_recorded() {
-        let (ledger, ticket) = running(&dev());
+    fn a_window_whose_program_ended_is_closed_and_the_history_says_so() {
+        let (ledger, own) = running(&dev());
+        let peer = ledger.register(&t1(), "b2", (1280, 800));
         let records = collect(&ledger);
-        ledger.update(&ticket, &event("open", "app", 1, true));
-        assert!(ledger.snapshot(&dev()).unwrap().state.open);
-        let mut gone = event("close", "", 2, false);
-        gone.as_object_mut().unwrap().remove("cause");
-        ledger.update(&ticket, &gone);
-        assert!(!ledger.snapshot(&dev()).unwrap().state.open);
-        assert!(ledger.enter_input(&dev()).is_ok(), "input may enter again");
-        assert!(written(&ledger, &records).is_empty());
+        for (key, ticket, lang) in [(dev(), &own, Lang::Zh), (t1(), &peer, Lang::En)] {
+            ledger.begin(&key, WindowRequest::Open(lang), NOW).unwrap();
+            ledger.update(ticket, &event("open", "app", 1, true));
+            ledger.update(ticket, &receipt(1, true, 1, true));
+            assert!(ledger.snapshot(&key).unwrap().state.open);
+            ledger.update(ticket, &event("fullscreen_exit", "program", 2, true));
+            ledger.update(ticket, &event("close", "program", 3, false));
+            assert!(!ledger.snapshot(&key).unwrap().state.open);
+            assert!(ledger.enter_input(&key).is_ok(), "input may enter again");
+        }
+        let entry = |method: &str, summary: &str| OplogEntry {
+            session: "system".to_string(),
+            actor: Actor::System,
+            method: method.to_string(),
+            target: "dev".to_string(),
+            params_sha256: params_sha256(&json!({"kind": "close", "cause": "program"})),
+            summary: summary.to_string(),
+            result: "ok".to_string(),
+            duration_ms: 0,
+            job: None,
+        };
+        assert_eq!(
+            written(&ledger, &records),
+            [
+                entry("env.window", "窗口关闭了（画窗口的程序退出了）"),
+                entry("target.window", "t1: window closed (its program ended)"),
+            ]
+        );
     }
 
     #[test]
