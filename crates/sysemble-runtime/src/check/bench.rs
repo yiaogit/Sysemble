@@ -14,7 +14,7 @@ use sysemble_api::{
     TargetStatusResult, TargetUiResult, TargetWaitResult, DEFAULT_TARGET_NAME,
 };
 
-use crate::target::wait::Condition;
+use crate::target::wait::{Condition, Sight};
 
 /// A failure of one of the calls that go into the target, with what it was
 /// about. The contract gives one error code different results depending on
@@ -39,6 +39,8 @@ impl From<ApiError> for Refusal {
 pub enum Stopped {
     /// The call underneath failed.
     Failed(ApiError),
+    /// A `wait` had no more time; and what it saw of the screen last.
+    OutOfTime(ApiError, Sight),
     /// Nobody wants the result any more: the run was cancelled.
     NotWanted,
 }

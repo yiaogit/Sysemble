@@ -285,7 +285,7 @@ repeat: 1
 | 步骤 | 参数 | `pass` | `fail` | `inconclusive` |
 |---|---|---|---|---|
 | `boot` | — | 被测机在运行：没在运行就启动它，模拟器的管理接口在 20 秒内应答；已经在运行则什么也不做。**不等任何启动阶段**，等阶段用 `wait` | 不会 | 模拟器起不来：`target_exited` |
-| `wait` | `serial` / `text` / `stage` 之一；`timeout`（默认：阶段取 `boot_timeout_s`，文字 60 秒） | 被测机在运行，且条件成立，来自哪一级来源都算。**只用于同步，不是断言** | 超时 | 这一步开始时被测机没在运行，或等的时候它退出：`target_exited` |
+| `wait` | `serial` / `text` / `stage` 之一；`timeout`（默认：阶段取 `boot_timeout_s`，文字 60 秒） | 被测机在运行，且条件成立，来自哪一级来源都算。**只用于同步，不是断言** | 超时，而且要等的东西出现了就看得见（等串口上的文字；最后看到的是文本模式的画面；等阶段时，这次启动里串口或文本画面报出过阶段）（修订 13） | 这一步开始时被测机没在运行，或等的时候它退出：`target_exited`；超时，最后看到的是图形画面（等阶段时，还要这次启动里串口与文本画面一个阶段也没报出来）：`approximate_only`；等画面上的文字超时，整段时间一张画面也没拿到：`tool_error`（修订 13） |
 | `input` | `type` 或 `key`；`to`（`keyboard` 默认，或 `serial`） | 已发出 | 不会 | 被测机没在运行：`target_exited` |
 | `copy` | `{to, src}` 或 `{from, dst}`（含义同 `target.copy`）；`timeout` 默认 60 秒 | 传完 | 被测机里的文件不存在或读不了；送进去时被测机里写不成（修订 7）；超时 | 没有 `access` 或通道是串口、登录不上：`no_access`；被测机没在运行或传的时候退出：`target_exited`；取出的文件超过 64 MiB：`tool_error` |
 | `fault` | `power_cut: {after_s}` 或 `{when_serial, timeout}`（L11） | 模拟器的进程已确认不在 | `when_serial` 等到超时也没出现 | 这一步开始时被测机没在运行，或触发之前它自己退出了：`target_exited` |
@@ -299,7 +299,7 @@ repeat: 1
 |---|---|---|---|
 | `serial: <文字>` | 最近一次启动以来的串口日志里出现过。被测机停着时也能判 | 没出现过 | — |
 | `text: <文字>` | 文本模式下，当前画面上有（来源 `textbuf`） | 文本模式下，当前画面上没有 | 图形模式下无论识别到与否：`approximate_only`；被测机没在运行：`target_exited` |
-| `stage: <阶段>` | 最近一次启动已到达该阶段——至少到了那里，更后面的阶段到了也算——且该阶段或更后面的某个阶段有 `serial` 或 `textbuf` 上的规则命中作依据（修订 6） | 没有到达 | 到达了，但该阶段及其后各阶段的命中全部来自 `ocr`：`approximate_only` |
+| `stage: <阶段>` | 最近一次启动已到达该阶段——至少到了那里，更后面的阶段到了也算——且该阶段或更后面的某个阶段有 `serial` 或 `textbuf` 上的规则命中作依据（修订 6） | 没有到达 | 到达了，但该阶段及其后各阶段的命中全部来自 `ocr`：`approximate_only`；没有到达，而这次启动里串口与文本画面一个阶段也没报出来，最后看到的又是图形画面：`approximate_only`（修订 13） |
 | `exec: <命令>` 加 `expect_exit` / `expect_stdout` / `expect_stdout_contains`；`timeout` 默认 60 秒 | 命令执行完，且每个给出的期望都成立。一个期望都不写时等同 `expect_exit: 0` | 有期望不成立；超时 | 没有 `access` 或通道是串口（修订 1）、登录不上：`no_access`；被测机没在运行或执行中退出：`target_exited`；标准输出超过 64 KiB 被截断过，而有一条期望是关于标准输出的：`tool_error`（修订 9；`expect_exit` 照常判，它不成立仍是 `fail`） |
 | `file_sha256: {path, sha256}`（时限固定 60 秒，修订 9） | 文件的摘要相同 | 摘要不同；文件不存在或读不了；超时（修订 9） | 没有 `access` 或通道是串口、登录不上：`no_access`；被测机没在运行：`target_exited` |
 
@@ -322,7 +322,7 @@ repeat: 1
 
 | L5 的错误 | 出现在哪些步骤 | 步骤的结果 |
 |---|---|---|
-| `TIMEOUT` | `wait`、`copy`、`assert exec`、`assert file_sha256`、`fault` 的 `when_serial` | `fail` |
+| `TIMEOUT` | `wait`（等文字与等阶段的例外见步骤表，修订 13）、`copy`、`assert exec`、`assert file_sha256`、`fault` 的 `when_serial` | `fail` |
 | `NOT_FOUND`（被测机一侧：要取的文件不存在或读不了；要送的文件在被测机里写不成）（修订 9） | `copy`、`assert file_sha256` | `fail` |
 | `NOT_FOUND`（工位一侧：要送的文件开始之后不见了；取出来要放的目录不存在）（修订 9） | `copy` | `inconclusive`、`tool_error` |
 | `INVALID_ARGUMENT`（没有 `access`，或这种通道做不了） | `copy`、`assert exec`、`assert file_sha256` | `inconclusive`、`no_access` |
@@ -331,16 +331,16 @@ repeat: 1
 | `INVALID_ARGUMENT`（取出的文件超过 64 MiB） | `copy` 的 `from` | `inconclusive`、`tool_error` |
 | 其余任何错误 | 任何步骤 | `inconclusive`、`tool_error` |
 
-`assert serial` 与 `assert stage` 只看已经存下的日志与已到的阶段，被测机停着时照常给出 `pass` 或 `fail`，不会是 `target_exited`。送进被测机的文件（`copy` 的 `src`）在开始之前的检查里就知道大小，超过 64 MiB 在那时拒绝，不开始执行（修订 1）。
+`assert serial` 与 `assert stage` 只看已经存下的日志与已到的阶段，被测机停着时照常判，不会是 `target_exited`。送进被测机的文件（`copy` 的 `src`）在开始之前的检查里就知道大小，超过 64 MiB 在那时拒绝，不开始执行（修订 1）。
 
 **一次执行的整体判定**
 
 1. 有任何一步 `fail` → 整体 `fail`。第一个 `fail` 之后的步骤不再执行，记为 `inconclusive`、`not_run`。
 2. 被取消：取消到来时正在等的那一步（`wait`、`fault`）停下来，记 `cancelled`。正在执行命令或送取文件的那一步不能从中间打断：它照常做完、照它做完的结果记，取消在它之后生效——接下来本该执行的那一步记 `cancelled`。`cancelled` 之后的记 `not_run`。整体按第 1、3 条算（已经有 `fail` 就是 `fail`，否则 `inconclusive`）；最后一步做完才轮到取消的，这一次执行照它做完的样子算（修订 9）。
-3. 没有 `fail`，但有任何一步 `inconclusive` → 整体 `inconclusive`，整体的 `reason` 取第一个没有结论的步骤的 `reason`。出现 `inconclusive` 的步骤之后**继续执行**后面的步骤，只有 `target_exited`、`verifier_memory`、`cancelled` 之后不再执行（后面的记 `not_run`）。`not_run` 本身不是第四种“停下来的原因”，它是停下之后那些步骤的记法；一步既然记了 `not_run`，它后面的也都是 `not_run`。
+3. 没有 `fail`，但有任何一步 `inconclusive` → 整体 `inconclusive`，整体的 `reason` 取第一个没有结论的步骤的 `reason`。出现 `inconclusive` 的步骤之后**继续执行**后面的步骤，只有 `target_exited`、`verifier_memory`、`cancelled` 之后不再执行（后面的记 `not_run`）。**`wait` 是例外：它没有等到，不管什么原因，后面的步骤都不再执行**（修订 13）。`not_run` 本身不是第四种“停下来的原因”，它是停下之后那些步骤的记法；一步既然记了 `not_run`，它后面的也都是 `not_run`。
 4. 全部 `pass` → 整体 `pass`；但一个 `assert` 都没有的定义，全部 `pass` 时整体是 `inconclusive`、`no_assert`：只同步、不断言，不能算通过。
 
-**近似的依据怎么算。** `wait` 被 `ocr` 满足时算 `pass`，因为它只是同步。`assert` 不认 `ocr`：识别到了不算通过，没识别到也不算不通过——识别会漏字，漏掉不能证明没有。M2 对识别只在试过的两类画面（安装器的引导菜单）上有实测，别的图形画面上 `wait --text` 可能等不到。
+**近似的依据怎么算。** `wait` 被 `ocr` 满足时算 `pass`，因为它只是同步。`assert` 不认 `ocr`：识别到了不算通过，没识别到也不算不通过——识别会漏字，漏掉不能证明没有。`wait` 等不到时同一个道理（修订 13）。M2 对识别只在试过的两类画面（安装器的引导菜单）上有实测，别的图形画面上 `wait --text` 可能等不到。
 
 **重复。** `repeat: N` 把整份检验定义从头执行 N 次，每次都从登记的镜像新建覆盖层；某一次不通过不影响后面的照常执行。结果给出 N 次各自的整体判定和汇总（通过、不通过、没有结论各几次）。总的判定：全部通过才是 `pass`，有任何一次不通过是 `fail`，否则 `inconclusive`。被取消时，没有开始的那几次各记为 `inconclusive`、`not_run`。命令行的 `--repeat N` 覆盖定义里的值。
 
@@ -751,3 +751,17 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 | 5 | L13 第 9 条里的数字 | 被测机的 `memory_mb` 取内存预算的上限（物理内存的六成），检验机要再加 1024 MiB，无论还有谁在运行都放不下 | 原文的例子以工位 4096 MiB 为前提（6144 + 1024 + 4096 超过预算）；套件的工位是 2048 MiB，按原文的数字恰好放得下，这一条就测不到 |
 
 没有改的：14 条验收条目的内容与三项性能目标。性能目标量到的数写进 `docs/acceptance/M2-C-real-suite.md`。
+
+### 修订 13（2026-12-26，已生效）
+
+起因：Linux 宿主上第一次跑真机套件的 M2 段，`R109` 的那份检验（图形的安装菜单，等一行字再断言）在 Mac 上是 `inconclusive`、`approximate_only`，在 Linux 上是 `fail`。Linux 宿主没有文字识别（设计 0037 §3.1），`wait: {text}` 在图形画面上必定等不到，而超时一律判 `fail`：被测机好好的，也说它不通过。在 Mac 上识别漏了字，结果一样错，只是少见。主控在协作板上定（Q21）：两种宿主一样改。
+
+| # | 改了哪一条 | 改成什么 | 为什么 |
+|---|---|---|---|
+| 1 | L9 步骤表 `wait` 一行（`text`） | 超时时看各轮里最后看到的画面：文本模式，照旧 `fail`；图形模式，`approximate_only`，说明里写识别出了什么，或者为什么没有识别；整段时间一张画面也没拿到，`tool_error` | 识别会漏字，漏掉不能证明没有。这句话本来就在 L9 里，只写给了 `assert` |
+| 2 | L9“一次执行的整体判定”第 3 条 | `wait` 没有等到，不管什么原因，后面的步骤都不再执行，记 `not_run` | 原来的“`approximate_only` 之后继续执行”是照断言写的。同步没做到还往下走，后面精确的断言会因为被测机还没到那里而失败，整体又变成一个说不通的 `fail` |
+| 3 | L9 步骤表 `wait` 一行（`stage`）与断言表 `stage` 一行 | 没有到达时：这次启动里串口与文本画面一个阶段也没报出来，最后看到的又是图形画面，才是 `approximate_only`；别的照旧 `fail` | 串口或文本画面报出过阶段，说明它们看得见，那么没报到要等的那个就是没到 |
+
+单独的 `target.wait` 命令不变：超时仍是 `SYSEMBLE_TIMEOUT`。结果的字段不变；`reason` 的取值不变。
+
+已有的检验里会因此改判的只有原来是 `fail` 的那些；`pass` 不会变成别的，别的也不会变成 `pass`。

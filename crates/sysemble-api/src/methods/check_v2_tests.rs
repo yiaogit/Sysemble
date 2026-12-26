@@ -590,7 +590,10 @@ fn a_memory_timeout_is_a_fault_not_brought_about() {
         Outcome::inconclusive(Reason::FaultNotApplied)
     );
     assert!(!Reason::FaultNotApplied.stops_the_run());
-    assert!(runs_after(Outcome::inconclusive(Reason::FaultNotApplied)));
+    assert!(runs_after(
+        Outcome::inconclusive(Reason::FaultNotApplied),
+        false
+    ));
     assert_eq!(
         outcome_of_error(
             StepAction::FaultLink,

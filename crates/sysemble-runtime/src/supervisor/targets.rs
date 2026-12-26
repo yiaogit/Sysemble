@@ -2148,7 +2148,7 @@ impl Supervisor {
             &std::thread::sleep,
         )
         .map_err(|end| match end {
-            WaitEnd::Failed(error) => error,
+            WaitEnd::Failed(error) | WaitEnd::OutOfTime(error) => error,
             WaitEnd::CallerGone => ApiError::internal("client disconnected"),
         })
     }

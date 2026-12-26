@@ -88,11 +88,39 @@ pub struct Hit {
     pub stage: Option<Stage>,
 }
 
+/// What the rounds of a wait saw of the screen last. When its time is up,
+/// this says how much not having seen something is worth (contract M2 L9,
+/// revision 13): text recognition misses characters, and a host may have none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Sight {
+    /// No round had a picture, or none was looked for.
+    #[default]
+    Nothing,
+    /// A text screen, read exactly.
+    Text,
+    /// A picture: the lines recognised on it, or why it could not be read.
+    Picture(Result<Vec<String>, String>),
+}
+
+impl Sight {
+    fn of(source: TextSource, lines: &[UiLine], unread: Option<&str>) -> Sight {
+        match (source, unread) {
+            (TextSource::Ocr, Some(why)) => Sight::Picture(Err(why.to_string())),
+            (TextSource::Ocr, None) => {
+                Sight::Picture(Ok(lines.iter().map(|line| line.text.clone()).collect()))
+            }
+            _ => Sight::Text,
+        }
+    }
+}
+
 /// What a wait remembers from round to round.
 #[derive(Default)]
 pub struct WaitState {
     /// The screen as it was looked at last.
     pub seen: Option<Look>,
+    /// What the last round that had a picture made of it.
+    pub sight: Sight,
 }
 
 /// Boot stages are recognised by a part of the runtime that does not exist
@@ -261,7 +289,8 @@ impl Target<'_> {
                 let Ok(seen) = self.try_look(&mut record)? else {
                     return Ok(None);
                 };
-                self.reading(&mut record, &seen, recognizer, last)?;
+                let read = self.reading(&mut record, &seen, recognizer, last)?;
+                state.sight = Sight::of(read.0, &read.1, read.3.as_deref());
                 state.seen = Some(seen);
                 Ok(stage_hit(&record, *wanted))
             }
@@ -270,6 +299,7 @@ impl Target<'_> {
                     return Ok(None);
                 };
                 let read = self.reading(&mut record, &seen, recognizer, last)?;
+                state.sight = Sight::of(read.0, &read.1, read.3.as_deref());
                 let hit = line_in(read.0, read.1, needle).map(|(source, line)| Hit {
                     source,
                     line: Some(line),
@@ -381,6 +411,8 @@ impl Target<'_> {
 pub enum WaitEnd {
     /// The answer is an error.
     Failed(ApiError),
+    /// The time is up. An error too, by the answer `timed_out` made.
+    OutOfTime(ApiError),
     /// The caller has gone; nothing more was done to the target.
     CallerGone,
 }
@@ -415,7 +447,7 @@ pub fn wait_loop(
         }
         let waited = elapsed();
         if waited >= limit {
-            return Err(WaitEnd::Failed(timed_out(waited)));
+            return Err(WaitEnd::OutOfTime(timed_out(waited)));
         }
         // Never sleep past the limit: the last round comes at the limit.
         pause(interval.min(limit - waited));
@@ -451,6 +483,8 @@ mod tests {
         /// What happens during each pause, in order.
         meanwhile: RefCell<Vec<Happening>>,
         pauses: RefCell<Vec<Duration>>,
+        /// What the last wait saw of the screen last.
+        sight: RefCell<Sight>,
     }
 
     impl Bench {
@@ -469,6 +503,7 @@ mod tests {
                 clock: Cell::new(Duration::ZERO),
                 meanwhile: RefCell::new(Vec::new()),
                 pauses: RefCell::new(Vec::new()),
+                sight: RefCell::new(Sight::Nothing),
             };
             bench
                 .target()
@@ -515,7 +550,7 @@ mod tests {
             let target = self.target();
             target.wait_begin(&condition).map_err(WaitEnd::Failed)?;
             let state = RefCell::new(WaitState::default());
-            wait_loop(
+            let end = wait_loop(
                 condition.interval(),
                 Duration::from_secs(limit_s),
                 &mut || {
@@ -548,7 +583,9 @@ mod tests {
                         happens(self);
                     }
                 },
-            )
+            );
+            self.sight.replace(state.take().sight);
+            end
         }
     }
 
@@ -560,7 +597,7 @@ mod tests {
 
     fn failed(end: Result<TargetWaitResult, WaitEnd>) -> ApiError {
         match end {
-            Err(WaitEnd::Failed(error)) => error,
+            Err(WaitEnd::Failed(error) | WaitEnd::OutOfTime(error)) => error,
             other => panic!("{other:?}"),
         }
     }
@@ -884,6 +921,43 @@ mod tests {
             error.message.contains("no picture could be had"),
             "{}",
             error.message
+        );
+    }
+
+    /// What was seen last says how much a wait in vain is worth.
+    #[test]
+    fn a_wait_remembers_what_it_saw_of_the_screen_last() {
+        let in_vain = |bench: &Bench, condition: Condition| {
+            let end = bench.wait(condition, 2);
+            assert!(matches!(end, Err(WaitEnd::OutOfTime(_))), "{end:?}");
+            bench.sight.borrow().clone()
+        };
+        let bench = Bench::new("sight", WITH_DISPLAY);
+        // Not one round had a picture; the one look for the answer's scene
+        // comes too late to count.
+        assert_eq!(in_vain(&bench, on_screen("x")), Sight::Nothing);
+        bench.show(720, 400, 0);
+        bench.driver.show_text(&["GNU GRUB"]);
+        assert_eq!(in_vain(&bench, on_screen("x")), Sight::Text);
+        assert_eq!(in_vain(&bench, stage(Stage::Login)), Sight::Text);
+        // The serial port was all that was asked about.
+        assert_eq!(in_vain(&bench, serial("x")), Sight::Nothing);
+
+        let bench = Bench::new("sight-picture", WITH_DISPLAY);
+        let digest = bench.show(800, 600, 0);
+        bench
+            .recognizer
+            .answer(&digest, Ok(one_line("Press any key")));
+        let read = Sight::Picture(Ok(vec!["Press any key".to_string()]));
+        assert_eq!(in_vain(&bench, on_screen("x")), read);
+        assert_eq!(in_vain(&bench, stage(Stage::Login)), read);
+        let digest = bench.show(800, 600, 5);
+        bench
+            .recognizer
+            .answer(&digest, Err("no text recognition here".to_string()));
+        assert_eq!(
+            in_vain(&bench, on_screen("x")),
+            Sight::Picture(Err("no text recognition here".to_string()))
         );
     }
 

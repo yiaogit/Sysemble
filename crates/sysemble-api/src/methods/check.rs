@@ -1727,10 +1727,16 @@ pub fn run_outcome(steps: &[Outcome], has_assert: bool) -> Outcome {
 /// `not_run` is not one of the reasons that stop a run; it is what the steps
 /// after the stop are recorded as. A step that follows one that was not run
 /// is therefore not run either: the stop carries through to the end.
-pub fn runs_after(previous: Outcome) -> bool {
+///
+/// After a `wait` only a `pass` goes on, whatever kept it from one (`waited`;
+/// revision 13): the steps after it count on what it waited for, and an exact
+/// assertion that comes too early would say `fail` of a target that is only
+/// not there yet.
+pub fn runs_after(previous: Outcome, waited: bool) -> bool {
     match (previous.verdict, previous.reason) {
         (Verdict::Pass, _) => true,
         (Verdict::Fail, _) => false,
+        (Verdict::Inconclusive, _) if waited => false,
         (Verdict::Inconclusive, Some(Reason::NotRun)) => false,
         (Verdict::Inconclusive, reason) => !reason.is_some_and(Reason::stops_the_run),
     }
@@ -2633,10 +2639,11 @@ mod tests {
 
     #[test]
     fn which_steps_still_run() {
-        assert!(runs_after(PASS));
-        assert!(!runs_after(FAIL));
+        assert!(runs_after(PASS, false) && runs_after(PASS, true));
+        assert!(!runs_after(FAIL, false) && !runs_after(FAIL, true));
         for reason in [Reason::ApproximateOnly, Reason::NoAccess, Reason::ToolError] {
-            assert!(runs_after(inc(reason)), "{reason:?}");
+            assert!(runs_after(inc(reason), false), "{reason:?}");
+            assert!(!runs_after(inc(reason), true), "after a wait: {reason:?}");
             assert!(!reason.stops_the_run(), "{reason:?}");
         }
         // Exactly the three reasons the contract names stop a run.
@@ -2645,14 +2652,14 @@ mod tests {
             Reason::VerifierMemory,
             Reason::Cancelled,
         ] {
-            assert!(!runs_after(inc(reason)), "{reason:?}");
+            assert!(!runs_after(inc(reason), false), "{reason:?}");
             assert!(reason.stops_the_run(), "{reason:?}");
         }
         // `not_run` is not a fourth: it is how the steps after the stop are
         // recorded, and the stop carries through them.
         assert!(!Reason::NotRun.stops_the_run());
         assert!(!Reason::NoAssert.stops_the_run());
-        assert!(!runs_after(inc(Reason::NotRun)));
+        assert!(!runs_after(inc(Reason::NotRun), false));
     }
 
     /// Walking a whole run with the two rules gives the records the contract
@@ -2663,7 +2670,7 @@ mod tests {
         fn walk(results: &[Outcome]) -> Vec<Outcome> {
             let mut recorded: Vec<Outcome> = Vec::new();
             for result in results {
-                let runs = recorded.last().is_none_or(|last| runs_after(*last));
+                let runs = recorded.last().is_none_or(|last| runs_after(*last, false));
                 recorded.push(if runs { *result } else { inc(Reason::NotRun) });
             }
             recorded

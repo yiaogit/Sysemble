@@ -21,7 +21,7 @@ use sysemble_api::{
 use super::bench::{
     Bench, Clock, ClockChange, LinkChange, Probe, ProbeOutcome, Refusal, Rig, Stopped,
 };
-use crate::target::wait::Condition;
+use crate::target::wait::{Condition, Sight};
 
 /// One scripted answer.
 pub enum Reply {
@@ -35,6 +35,8 @@ pub enum Reply {
     NotWanted,
     /// `wait` comes true like this.
     Hit(TargetWaitResult),
+    /// `wait` has no more time, having seen this of the screen last.
+    OutOfTime(Sight),
     /// `exec` ran like this.
     Ran(TargetExecResult),
     /// `sha256` is this.
@@ -339,6 +341,13 @@ impl Bench for FakeBench {
             Reply::Hit(hit) => Ok(hit),
             Reply::Error(error) | Reply::Refused(error, _) => Err(Stopped::Failed(error)),
             Reply::NotWanted => Err(Stopped::NotWanted),
+            Reply::OutOfTime(sight) => Err(Stopped::OutOfTime(
+                ApiError::new(
+                    ErrorCode::SysembleTimeout,
+                    format!("waited 9 s and did not see {what}\n--- where things stand ---"),
+                ),
+                sight,
+            )),
             _ => panic!("the script has an answer for `wait` that it cannot give"),
         }
     }

@@ -18,7 +18,7 @@ use sysemble_api::{
 };
 
 use super::bench::{Bench, Clock, ClockChange, LinkChange, ProbeOutcome, Refusal, Rig, Stopped};
-use crate::target::wait::Condition;
+use crate::target::wait::{Condition, Sight};
 
 /// `copy`, `assert exec` and `assert file_sha256` when the definition names
 /// no limit (L9). `assert file_sha256` cannot name one.
@@ -108,9 +108,16 @@ pub(super) fn refused(action: StepAction, refusal: &Refusal) -> Done {
 
 fn stopped(action: StepAction, end: &Stopped) -> Done {
     match end {
-        Stopped::Failed(error) => by_the_table(action, error, About::Other),
+        Stopped::Failed(error) | Stopped::OutOfTime(error, _) => {
+            by_the_table(action, error, About::Other)
+        }
         Stopped::NotWanted => Done::cancelled(),
     }
+}
+
+/// Whether one of these stages rests on more than text recognition.
+fn told_exactly(stages: &[sysemble_api::StageReached]) -> bool {
+    stages.iter().any(|stage| stage.source != TextSource::Ocr)
 }
 
 /// Whether the emulator is there: running, or held by it after its storage
@@ -199,8 +206,51 @@ impl Hands<'_> {
                 }
                 done
             }
+            Err(Stopped::OutOfTime(error, sight)) => self.waited_in_vain(&condition, &error, sight),
             Err(end) => stopped(StepAction::Wait, &end),
         }
+    }
+
+    /// Not seen in time. That is a `fail` when what was waited for would have
+    /// been seen; what text recognition did not see proves nothing (L9,
+    /// revision 13).
+    fn waited_in_vain(&self, condition: &Condition, error: &ApiError, sight: Sight) -> Done {
+        let in_vain = |reason: Reason, why: &str| {
+            let (first, scene) = error
+                .message
+                .split_once('\n')
+                .unwrap_or((&error.message, ""));
+            Done::inconclusive(reason, format!("{first}; {why}\n{scene}"))
+        };
+        let read = match (condition, sight) {
+            (Condition::Text(_), Sight::Nothing) => {
+                return in_vain(
+                    Reason::ToolError,
+                    "not one picture of the screen could be had in that time",
+                )
+            }
+            (Condition::Text(_), Sight::Picture(read)) => read,
+            (Condition::Stage(_), Sight::Picture(read)) if self.nothing_exact_spoke() => read,
+            _ => return by_the_table(StepAction::Wait, error, About::Other),
+        };
+        let made_of_it = match read {
+            Ok(lines) if lines.is_empty() => "read nothing on it".to_string(),
+            Ok(lines) => format!("read on it: {}", lines.join(" | ")),
+            Err(why) => format!("did not work: {why}"),
+        };
+        in_vain(
+            Reason::ApproximateOnly,
+            &format!(
+                "the screen is a picture, and not finding something on one proves nothing; text recognition {made_of_it}"
+            ),
+        )
+        .from(TextSource::Ocr)
+    }
+
+    /// Neither the serial port nor a text screen has told of any stage in
+    /// this boot.
+    fn nothing_exact_spoke(&self) -> bool {
+        matches!(self.bench.status(), Ok(Some(status)) if !told_exactly(&status.stages))
     }
 
     /// `input`: sent is all it promises.
@@ -618,6 +668,16 @@ impl Hands<'_> {
             .filter(|reached| reached.stage >= wanted)
             .collect();
         if reached.is_empty() {
+            if status.display_mode == DisplayMode::Graphics && !told_exactly(&status.stages) {
+                return Done::inconclusive(
+                    Reason::ApproximateOnly,
+                    format!(
+                        "{} was not seen, but neither the serial port nor a text screen told of any stage, and the screen is a picture: not finding something on one proves nothing",
+                        wanted.as_str()
+                    ),
+                )
+                .from(TextSource::Ocr);
+            }
             return Done::fail(format!("{} has not been reached", wanted.as_str()));
         }
         match reached

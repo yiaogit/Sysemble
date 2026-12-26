@@ -192,7 +192,7 @@ impl RigExecutor<'_> {
         let mut steps: Vec<StepRecord> = Vec::with_capacity(definition.steps.len());
         let mut limitations = Vec::new();
         // The outcome that decides whether the next step is executed.
-        let mut previous = Outcome::PASS;
+        let (mut previous, mut waited) = (Outcome::PASS, false);
         // Whatever an earlier execution, or an earlier self-test, left.
         let cleared = self.rig.begin_run(run);
         let v2 = definition.is_v2();
@@ -211,7 +211,7 @@ impl RigExecutor<'_> {
                         error.message
                     ))),
                 )
-            } else if !runs_after(previous) {
+            } else if !runs_after(previous, waited) {
                 previous = Outcome::inconclusive(Reason::NotRun);
                 unexecuted(index, step, Reason::NotRun, None)
             } else if (self.cancelled)() {
@@ -230,6 +230,7 @@ impl RigExecutor<'_> {
                     verdict: record.verdict,
                     reason: record.reason,
                 };
+                waited = matches!(step, CheckStep::Wait(_));
                 if let Some(limitation) = limitation {
                     limitations.push(format!("run {run} step {index}: {limitation}"));
                 }

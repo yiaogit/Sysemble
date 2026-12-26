@@ -229,6 +229,7 @@ impl<S: Site> Bench for SiteBench<'_, S> {
         )
         .map_err(|end| match end {
             WaitEnd::Failed(error) => Stopped::Failed(error),
+            WaitEnd::OutOfTime(error) => Stopped::OutOfTime(error, state.take().sight),
             WaitEnd::CallerGone => Stopped::NotWanted,
         })
     }

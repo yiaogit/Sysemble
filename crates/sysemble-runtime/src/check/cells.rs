@@ -12,6 +12,7 @@ use sysemble_api::{
 
 use super::fake::{error, hit, ran, stage, FakeBench, FakeClock, Reply};
 use super::*;
+use crate::target::wait::Sight;
 
 const PASS: (Verdict, Option<Reason>) = (Verdict::Pass, None);
 const FAIL: (Verdict, Option<Reason>) = (Verdict::Fail, None);
@@ -254,6 +255,139 @@ fn wait_timeout_is_a_fail() {
     );
     let record = run_once(&bench, &one(json!({"wait": {"serial": "x"}})));
     assert_eq!(step(&record, 0), FAIL);
+}
+
+/// A wait in vain, after what was seen of the screen last: the step's result,
+/// its source and what it says.
+type InVain = ((Verdict, Option<Reason>), Option<TextSource>, String);
+
+fn in_vain(condition: Value, sight: Sight) -> InVain {
+    let bench = FakeBench::new();
+    bench.set(|state| state.present = true);
+    bench.on("wait", Reply::OutOfTime(sight));
+    let record = run_once(&bench, &one(json!({ "wait": condition })));
+    let said = record.steps[0].detail.clone().unwrap_or_default();
+    (step(&record, 0), record.steps[0].source, said)
+}
+
+#[test]
+fn wait_text_in_vain_on_a_text_screen_is_a_fail() {
+    let (outcome, _, said) = in_vain(json!({"text": "ok"}), Sight::Text);
+    assert_eq!(outcome, FAIL);
+    assert!(
+        said.starts_with("waited 9 s and did not see text \"ok\""),
+        "{said}"
+    );
+}
+
+/// Recognition misses characters: not to have read the text does not prove
+/// that it was not there. What was read is said.
+#[test]
+fn wait_text_in_vain_on_a_picture_is_approximate() {
+    let read = Sight::Picture(Ok(vec!["Press any".to_string(), "key".to_string()]));
+    let (outcome, source, said) = in_vain(json!({"text": "ok"}), read);
+    assert_eq!(outcome, inconclusive(Reason::ApproximateOnly));
+    assert_eq!(source, Some(TextSource::Ocr));
+    assert!(said.starts_with("waited 9 s and did not see"), "{said}");
+    assert!(said.contains("Press any | key"), "{said}");
+    assert!(said.contains("where things stand"), "{said}");
+    let (outcome, _, said) = in_vain(json!({"text": "ok"}), Sight::Picture(Ok(Vec::new())));
+    assert_eq!(outcome, inconclusive(Reason::ApproximateOnly));
+    assert!(said.contains("read nothing"), "{said}");
+}
+
+#[test]
+fn wait_text_on_a_picture_that_cannot_be_read_is_approximate_and_says_why() {
+    let unread = Sight::Picture(Err("this host has no text recognition".to_string()));
+    let (outcome, source, said) = in_vain(json!({"text": "ok"}), unread);
+    assert_eq!(outcome, inconclusive(Reason::ApproximateOnly));
+    assert_eq!(source, Some(TextSource::Ocr));
+    assert!(said.contains("this host has no text recognition"), "{said}");
+}
+
+#[test]
+fn wait_text_without_a_single_picture_is_a_tool_error() {
+    let (outcome, _, said) = in_vain(json!({"text": "ok"}), Sight::Nothing);
+    assert_eq!(outcome, inconclusive(Reason::ToolError));
+    assert!(said.contains("not one picture"), "{said}");
+}
+
+#[test]
+fn wait_serial_in_vain_is_a_fail_whatever_the_screen() {
+    for sight in [Sight::Nothing, Sight::Text, Sight::Picture(Ok(Vec::new()))] {
+        assert_eq!(in_vain(json!({"serial": "ok"}), sight).0, FAIL);
+    }
+}
+
+/// A stage in vain: whether anything exact spoke in this boot, and what the
+/// screen was last.
+#[test]
+fn wait_stage_in_vain_is_approximate_only_when_nothing_exact_spoke() {
+    let picture = || Sight::Picture(Ok(vec!["Press any key".to_string()]));
+    let approximate = inconclusive(Reason::ApproximateOnly);
+    for (stages, sight, expected) in [
+        (vec![], picture(), approximate),
+        (
+            vec![stage(Stage::Bootloader, TextSource::Ocr)],
+            picture(),
+            approximate,
+        ),
+        (vec![], Sight::Text, FAIL),
+        (vec![], Sight::Nothing, FAIL),
+        (
+            vec![stage(Stage::Firmware, TextSource::Serial)],
+            picture(),
+            FAIL,
+        ),
+        (
+            vec![
+                stage(Stage::Firmware, TextSource::Textbuf),
+                stage(Stage::Bootloader, TextSource::Ocr),
+            ],
+            picture(),
+            FAIL,
+        ),
+    ] {
+        let bench = FakeBench::new();
+        let what = format!("{stages:?} {sight:?}");
+        bench.on_with("status", Reply::Fine, status_stages(stages));
+        bench.on("wait", Reply::OutOfTime(sight));
+        let record = run_once(&bench, &one(json!({"wait": {"stage": "login"}})));
+        assert_eq!(step(&record, 0), expected, "{what}");
+    }
+}
+
+/// Without the synchronisation the steps after it would judge a target that
+/// is not where they expect it.
+#[test]
+fn nothing_runs_after_a_wait_in_vain_whatever_the_reason() {
+    for (reply, expected) in [
+        (
+            Reply::OutOfTime(Sight::Picture(Ok(Vec::new()))),
+            inconclusive(Reason::ApproximateOnly),
+        ),
+        (
+            Reply::OutOfTime(Sight::Nothing),
+            inconclusive(Reason::ToolError),
+        ),
+        (
+            Reply::Error(error(ErrorCode::SysembleInternal, "broken")),
+            inconclusive(Reason::ToolError),
+        ),
+        (Reply::OutOfTime(Sight::Text), FAIL),
+    ] {
+        let bench = FakeBench::new();
+        bench.on("wait", reply);
+        let definition = definition(json!([
+            {"boot": {}},
+            {"wait": {"text": "ok"}},
+            {"assert": {"exec": "true"}},
+        ]));
+        let record = run_once(&bench, &definition);
+        assert_eq!(step(&record, 1), expected);
+        assert_eq!(step(&record, 2), inconclusive(Reason::NotRun));
+        assert_eq!((record.verdict, record.reason), expected);
+    }
 }
 
 #[test]
@@ -955,6 +1089,41 @@ fn assert_stage_not_reached_fails() {
     bench.on_with("status", Reply::Fine, status_stages(Vec::new()));
     let record = run_once(&bench, &stage_assert(Stage::Login));
     assert_eq!(step(&record, 0), FAIL);
+}
+
+/// The same as for a wait: a picture nobody could read exactly, and nothing
+/// exact from anywhere else.
+#[test]
+fn assert_stage_not_reached_on_a_picture_is_approximate_unless_something_exact_spoke() {
+    for (stages, mode, expected) in [
+        (
+            vec![],
+            DisplayMode::Graphics,
+            inconclusive(Reason::ApproximateOnly),
+        ),
+        (
+            vec![stage(Stage::Bootloader, TextSource::Ocr)],
+            DisplayMode::Graphics,
+            inconclusive(Reason::ApproximateOnly),
+        ),
+        (
+            vec![stage(Stage::Bootloader, TextSource::Serial)],
+            DisplayMode::Graphics,
+            FAIL,
+        ),
+        (vec![], DisplayMode::Text, FAIL),
+        (vec![], DisplayMode::None, FAIL),
+    ] {
+        let bench = FakeBench::new();
+        let what = format!("{stages:?} {mode:?}");
+        bench.on_with("status", Reply::Fine, move |state| {
+            state.present = true;
+            state.stages = stages;
+            state.screen_mode = Some(mode);
+        });
+        let record = run_once(&bench, &stage_assert(Stage::Login));
+        assert_eq!(step(&record, 0), expected, "{what}");
+    }
 }
 
 #[test]
