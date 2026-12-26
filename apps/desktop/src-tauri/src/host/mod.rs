@@ -10,6 +10,7 @@ pub mod dashboard;
 pub mod decisions;
 pub mod display;
 pub mod evidence;
+pub mod host_check;
 pub mod installs;
 #[cfg(target_os = "macos")]
 pub mod keychain_mac;
@@ -142,6 +143,7 @@ pub struct DesktopApp {
     home: PathBuf,
     socket: PathBuf,
     components: Components,
+    host_check: self::host_check::HostCheck,
     background: bool,
     app_version: String,
     image_ref: String,
@@ -230,6 +232,7 @@ impl DesktopApp {
             home: options.home,
             socket,
             components,
+            host_check: self::host_check::HostCheck::default(),
             background: options.background,
             app_version: options.app_version,
             image_ref,
@@ -333,12 +336,20 @@ impl DesktopApp {
 
         if let Some(supervisor) = supervisor {
             let settings = supervisor.settings();
-            statuses.push(path_status(
+            let mut helper = path_status(
                 ComponentKind::Helper,
                 &settings.helper_program,
                 "runtime settings",
                 "sysemble-vm helper not found; build it or install the app bundle",
-            ));
+            );
+            if helper.found {
+                if let Some(problem) = self.host_check.problem(&settings.helper_program) {
+                    // The helper is of no use here, and says why.
+                    helper.found = false;
+                    helper.detail = problem;
+                }
+            }
+            statuses.push(helper);
         } else {
             statuses.push(self.components.helper.clone());
         }
