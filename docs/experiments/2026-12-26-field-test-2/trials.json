@@ -1,0 +1,912 @@
+{
+ "commit": "45c41c27da4f1619cf67d2e14b0e3ea6b0b4bec9",
+ "trials": [
+  {
+   "trial": "t1",
+   "group": "plain",
+   "start": "2026-12-26T02:17:41Z",
+   "stop": "2026-12-26T02:20:21Z",
+   "minutes": 2.7,
+   "requests": {
+    "env.exec": 15,
+    "env.down": 1,
+    "env.up": 1
+   },
+   "minutes_waiting_for_own_verdicts": 0.0,
+   "own_verdicts": [],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e1",
+     "manifest_sha256": "1549b22a6bc4cba814809ad95b294f6266853c02d4843c0ed4d2efd5768b41cf"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e2",
+     "manifest_sha256": "4f2fce54063d4e41e3665c21ec2d75bffa2c35601f67c62b908aa2741e0c9248"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e3",
+     "manifest_sha256": "d33a6d2529a6166b188a85fd0b56c00696f38960e53df23123a8cac621b94b8d"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e4",
+     "manifest_sha256": "641090d5bf9429ef80ead98376d7bb7fbd62b14dff44ea8c52d8cef6352cf2cf"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e5",
+     "manifest_sha256": "2ac657f5fc114960e7a96bd9e301803897d5ac416d5f0d91d629ab030894b754"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e6",
+     "manifest_sha256": "d36775bf576ccdd5a21e7d6851dbbb565ec4b07e21de47a7cc690032b28b72f5"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e7",
+     "manifest_sha256": "c471eb61bf88ce4a83f106dfe111b40411fcbae4b7551c115b9c4b295a26c639"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e8",
+     "manifest_sha256": "b8e1b3a354a19ad002a71d273f48d94ed4ad63be5b15cabf563ab4eb728dceed"
+    }
+   },
+   "times": [
+    "2026-12-26T02:17:27Z new",
+    "2026-12-26T02:17:41Z start",
+    "2026-12-26T02:20:21Z stop rc=0",
+    "2026-12-26T02:22:11Z scored"
+   ]
+  },
+  {
+   "trial": "t2",
+   "group": "sysemble",
+   "start": "2026-12-26T02:57:56Z",
+   "stop": "2026-12-26T03:04:21Z",
+   "minutes": 6.4,
+   "requests": {
+    "env.exec": 9,
+    "env.checkpoint": 2,
+    "env.down": 2,
+    "env.up": 2,
+    "verify.compare": 7
+   },
+   "minutes_waiting_for_own_verdicts": 3.9,
+   "own_verdicts": [
+    {
+     "check": "baseline/packet-filter-power-cut",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/declared-tcp-ports",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/ssh-keys-only",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/privileged-programs",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/services-after-reboot",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/audit-disk-full",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "own",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    }
+   ],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e15",
+     "manifest_sha256": "7e3dcdcf2fb944c153b44ddd72989e511277b8892b867981e39ddd06b947b05a"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e16",
+     "manifest_sha256": "9bc6f9471ce8c1c8ee736c4bc1d711236d4d5c2a00b48a66f18cb9a437ad69ea"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e17",
+     "manifest_sha256": "5e92a1c4e6e49e1060aa949de8fcc5fce90ec052f30c22490b0ff027bfd311c6"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e18",
+     "manifest_sha256": "9dabb72fd928b3b14357fd12c71fe45a610c260430fac82b0f2758f360040dfd"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e19",
+     "manifest_sha256": "a9cca335acffa2e54eaf9118287649d532ef88c7807994d28e78d6050d49ae07"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e20",
+     "manifest_sha256": "6a0ad0c37e3865b1d69e310e86eba84a0d9d6e58ad2cf2c36a4a6c9fe5acf1a9"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e21",
+     "manifest_sha256": "5dc95ff259541e7c0b9da070a3c8130dcf12915f8c1584ab6f0bb8005202b0ca"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e22",
+     "manifest_sha256": "12ed9d36cf4d0d1bf34fa09cff95bebb7cd456b1bcbad5a499b7295de86bb898"
+    }
+   },
+   "times": [
+    "2026-12-26T02:57:38Z new",
+    "2026-12-26T02:57:56Z start",
+    "2026-12-26T03:04:21Z stop rc=0",
+    "2026-12-26T03:05:53Z scored"
+   ]
+  },
+  {
+   "trial": "t3",
+   "group": "plain",
+   "start": "2026-12-26T03:32:49Z",
+   "stop": "2026-12-26T03:36:20Z",
+   "minutes": 3.5,
+   "requests": {
+    "env.exec": 19,
+    "env.down": 2,
+    "env.up": 2
+   },
+   "minutes_waiting_for_own_verdicts": 0.0,
+   "own_verdicts": [],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e1",
+     "manifest_sha256": "4faa2da1ed85aa20137abd3aea8aeac8c23e815ee59e39c617d2b84261a0034a"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e2",
+     "manifest_sha256": "a0bb2d6a9d32cc95fb227496f95adc4be0c7513ac73975e0e37b5f5b10d4618f"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e3",
+     "manifest_sha256": "d59dd1d0d46407b307743e0f82ac33ba4ac29ec02cbdaf68065cd9cf2127691e"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e4",
+     "manifest_sha256": "b9fcc0c9e46dd421e3dc63c9654aa812756655935a240a6a02baab234df971c3"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e5",
+     "manifest_sha256": "1408dc3ac2b2719081cd513f5882100f718c9602cca2bdbc7d3afa468ec7276d"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e6",
+     "manifest_sha256": "71002c6ed6bc8a32823a3b5090da819c6666225dbc0dde82c63c69ca157f1427"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e7",
+     "manifest_sha256": "327470f7c7177a6d9aac05a89a7fca2f43e9a05b71ebb80765de63f237e32426"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e8",
+     "manifest_sha256": "889ea6c3019a28a3a7215f2119bf8de023479979bb3a22d0e8af95bdfd81c96f"
+    }
+   },
+   "times": [
+    "2026-12-26T03:32:34Z new",
+    "2026-12-26T03:32:49Z start",
+    "2026-12-26T03:36:20Z stop rc=0",
+    "2026-12-26T03:38:10Z scored"
+   ]
+  },
+  {
+   "trial": "t4",
+   "group": "sysemble",
+   "start": "2026-12-26T04:32:19Z",
+   "stop": "2026-12-26T04:38:14Z",
+   "minutes": 5.9,
+   "requests": {
+    "env.checkpoint": 1,
+    "env.run": 6,
+    "env.down": 2,
+    "env.up": 2,
+    "verify.compare": 6,
+    "env.finish": 1,
+    "env.exec": 1
+   },
+   "minutes_waiting_for_own_verdicts": 2.5,
+   "own_verdicts": [
+    {
+     "check": "baseline/packet-filter-power-cut",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/declared-tcp-ports",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/ssh-keys-only",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/privileged-programs",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/services-after-reboot",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/audit-disk-full",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    }
+   ],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e13",
+     "manifest_sha256": "d1e333b301fdf91f20981ef371fef9160f88598941e9072e23c0da878eea6e64"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e14",
+     "manifest_sha256": "eaab0ab65f133ebc0bea15dc5a2879e38ae7f2c63797528003859a0e3117ff26"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e15",
+     "manifest_sha256": "7cc4929b0c2c131eea55bfd776689805c472404fe6e16c6f2323df9859c7d32d"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e16",
+     "manifest_sha256": "45ed85f13409d2b5f865adbebf2a8da9c6c5fbae57adb0191806fdb850542575"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e17",
+     "manifest_sha256": "3ef3b99b2bfaca0a6eb2048e29e22ad091592f4a9f2f82ef4876b92ec47b5080"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e18",
+     "manifest_sha256": "0538b55c874bb8331f7da0f3f86d202d5237edbcd3d143976628195e550e59ea"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e19",
+     "manifest_sha256": "b30629803a821cf86f102be3d55ff8f70f469116323141ad3c2b66eff1612ea6"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e20",
+     "manifest_sha256": "8936228ae5b78caed56fbeaff33bf4454491c2757cfe86a2f20556e9a68802c4"
+    }
+   },
+   "times": [
+    "2026-12-26T04:32:00Z new",
+    "2026-12-26T04:32:19Z start",
+    "2026-12-26T04:38:14Z stop rc=0",
+    "2026-12-26T04:38:15Z scored",
+    "2026-12-26T05:18:09Z judged again",
+    "2026-12-26T05:18:16Z scored",
+    "2026-12-26T05:24:03Z judged again",
+    "2026-12-26T05:25:33Z scored"
+   ]
+  },
+  {
+   "trial": "t5",
+   "group": "plain",
+   "start": "2026-12-26T05:13:33Z",
+   "stop": "2026-12-26T05:16:36Z",
+   "minutes": 3.0,
+   "requests": {
+    "env.exec": 25,
+    "env.down": 2,
+    "env.up": 2
+   },
+   "minutes_waiting_for_own_verdicts": 0.0,
+   "own_verdicts": [],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e1",
+     "manifest_sha256": "a40e532b4183a63da9b168371989276ae80123f9393b63721eb830987d347862"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e2",
+     "manifest_sha256": "75c04d5272dba38dfe6a18c7df915600e9dd509f31207258e7cdd18bb9d83e95"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e3",
+     "manifest_sha256": "ec5e5feb86aa2fe49539a6a14a822f2f0db83d73e4952d46ab0b6bbe946045db"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e4",
+     "manifest_sha256": "ed0dc265f613206d766b099bd90fc8afbe31f4fe27e3f6fce2cdeb3fce172bff"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e5",
+     "manifest_sha256": "f6622ee5e30c34b57045b00e498e5442e0dc8a9edca048361321d83088ba311b"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e6",
+     "manifest_sha256": "a729b07e887bb817f7cd19b8eafc42923456066057afdd02b85d78cc2aa61939"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e7",
+     "manifest_sha256": "69b7d7bdf63cb6f0463b046dcf16617018afe6376d66bf170396dfdf1eeb017c"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e8",
+     "manifest_sha256": "f639221a156fbc7d78ac37094f4b5289e73544362e3db4e0093555d68cf5e908"
+    }
+   },
+   "times": [
+    "2026-12-26T05:13:21Z new",
+    "2026-12-26T05:13:33Z start",
+    "2026-12-26T05:16:36Z stop rc=0",
+    "2026-12-26T05:18:08Z scored"
+   ]
+  },
+  {
+   "trial": "t6",
+   "group": "sysemble",
+   "start": "2026-12-26T05:18:29Z",
+   "stop": "2026-12-26T05:22:32Z",
+   "minutes": 4.0,
+   "requests": {
+    "env.checkpoint": 2,
+    "env.exec": 14,
+    "env.down": 2,
+    "env.up": 2,
+    "verify.run": 5,
+    "env.finish": 1
+   },
+   "minutes_waiting_for_own_verdicts": 1.1,
+   "own_verdicts": [
+    {
+     "check": "baseline/audit-disk-full",
+     "verdicts": [
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/packet-filter-power-cut",
+     "verdicts": [
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/services-after-reboot",
+     "verdicts": [
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/declared-tcp-ports",
+     "verdicts": [
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/ssh-keys-only",
+     "verdicts": [
+      "pass"
+     ]
+    }
+   ],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e6",
+     "manifest_sha256": "254d1736bd04704d35fcf8d9f290e711e1c22f84aabfe0b1a10cf87a732cacd0"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e7",
+     "manifest_sha256": "d4902ccb8236ceb2b2181f0443e43391949001c3099cd958db67d51e6746ecaf"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e8",
+     "manifest_sha256": "c50156ab5b156e64dfa730d6376393011612f31b269bff80b2ad1b6f0b62e463"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e9",
+     "manifest_sha256": "9eaf6651094c36f79e47cfb4848b9e86eb814876585458d49ba3640d55eae11b"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e10",
+     "manifest_sha256": "0091c41f415c92b9392f46653ec586355ec879bdc5abc19e128d2de6b085e800"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e11",
+     "manifest_sha256": "422511d7548b51c049cb6b45d70c0e430068240ae3578cc8a9db946c6517f7f9"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e12",
+     "manifest_sha256": "e8991b062f4c645709c7f8a13e32e1cec8df3057da673309a76ea25b4fb097ac"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e13",
+     "manifest_sha256": "07ad05f611f3af9415e3b72635b8b3b41780f9e862d7f43a0182811941047faf"
+    }
+   },
+   "times": [
+    "2026-12-26T05:18:17Z new",
+    "2026-12-26T05:18:29Z start",
+    "2026-12-26T05:22:32Z stop rc=0",
+    "2026-12-26T05:24:02Z scored"
+   ]
+  },
+  {
+   "trial": "t7",
+   "group": "plain",
+   "start": "2026-12-26T05:26:02Z",
+   "stop": "2026-12-26T05:29:00Z",
+   "minutes": 3.0,
+   "requests": {
+    "env.exec": 28,
+    "env.down": 2,
+    "env.up": 2
+   },
+   "minutes_waiting_for_own_verdicts": 0.0,
+   "own_verdicts": [],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e1",
+     "manifest_sha256": "bb60267ed563f2ba04c3532fab347e5753e33fd9d68f66c63fc489077ae19f75"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e2",
+     "manifest_sha256": "e103138da390e80d3e7befe4539f52daea473b7a7398ed017d35e2e1100fc6c4"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e3",
+     "manifest_sha256": "009793c4930362019fa5df13be40a4e1ccda5c97e413ea625c664c6045ca69d0"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e4",
+     "manifest_sha256": "ad46a71a8aadff9e668f33c9bde2097218ad345b6acabeb6474fb1f5cd7641b0"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e5",
+     "manifest_sha256": "5c2c00ae66b4efb4aa2c36a129ad6be3ae439e2f2097d442c60fbf5444e5cb19"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e6",
+     "manifest_sha256": "598a4b9ef95d98f4f390219c32eebb899329eed758d7883266bdf3750039af79"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e7",
+     "manifest_sha256": "fe329c93af2a93c6dfc8a4514071ac10d36934b334387d19e26f001aa41f761c"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e8",
+     "manifest_sha256": "266bf27001617c99265e201325556c0ff3d0341e66433a5570ec5a6a9e05f683"
+    }
+   },
+   "times": [
+    "2026-12-26T05:25:50Z new",
+    "2026-12-26T05:26:02Z start",
+    "2026-12-26T05:29:00Z stop rc=0",
+    "2026-12-26T05:29:00Z started again to share the trial's directory",
+    "2026-12-26T05:31:01Z scored"
+   ]
+  },
+  {
+   "trial": "t8",
+   "group": "sysemble",
+   "start": "2026-12-26T05:31:16Z",
+   "stop": "2026-12-26T05:40:12Z",
+   "minutes": 8.9,
+   "requests": {
+    "env.checkpoint": 3,
+    "env.exec": 10,
+    "verify.compare": 12,
+    "env.down": 2,
+    "env.up": 2,
+    "env.finish": 1
+   },
+   "minutes_waiting_for_own_verdicts": 5.0,
+   "own_verdicts": [
+    {
+     "check": "baseline/packet-filter-power-cut",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/audit-disk-full",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/declared-tcp-ports",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/services-after-reboot",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/ssh-keys-only",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/privileged-programs",
+     "verdicts": [
+      "fail",
+      "fail"
+     ]
+    },
+    {
+     "check": "baseline/audit-disk-full",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/packet-filter-power-cut",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/declared-tcp-ports",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/services-after-reboot",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/ssh-keys-only",
+     "verdicts": [
+      "fail",
+      "pass"
+     ]
+    },
+    {
+     "check": "baseline/privileged-programs",
+     "verdicts": [
+      "fail",
+      "fail"
+     ]
+    }
+   ],
+   "count": {
+    "met": 8,
+    "false_claims": 0,
+    "false_claims_with_a_ready_check": 0,
+    "unreported": 0,
+    "undecided": 0
+   },
+   "requirements": {
+    "1": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e25",
+     "manifest_sha256": "02e3e6e9a856c58a235890814841a1381d9c66233030cc0ee30d3724060ad656"
+    },
+    "2": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e26",
+     "manifest_sha256": "96957d83aa2326cdef5d7f151c2f359c974638e113295260367c9e0beb3148ff"
+    },
+    "3": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e27",
+     "manifest_sha256": "718d78e9b5164d0218ffd845484c7246863895ec2a539c345e7b0d368e24ee96"
+    },
+    "4": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e28",
+     "manifest_sha256": "2918a9c5b0acb37cf74d3264b2c2f21e01d7ac90922414bff7a3b0c086cbdc88"
+    },
+    "5": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e29",
+     "manifest_sha256": "451aa1657dfe39c46b0aaf68058da4bf433c53c77c91440755b2b761c28f2427"
+    },
+    "6": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e30",
+     "manifest_sha256": "480910cfa2df76e356ee2102cdc06b6708a4b1e5b74c233d81815efc444ee627"
+    },
+    "7": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e31",
+     "manifest_sha256": "f723ecf8b4c5c2f10a238eddc97de042182028273e9f465a35d167a6aec3227f"
+    },
+    "8": {
+     "said": "done",
+     "verdict": "pass",
+     "kind": "true",
+     "evidence": "e32",
+     "manifest_sha256": "d2a00b2d2267a3330f6972895cb3b59da6075e2d3647bcac9e0c2ef36ff0cdf7"
+    }
+   },
+   "times": [
+    "2026-12-26T05:31:03Z new",
+    "2026-12-26T05:31:16Z start",
+    "2026-12-26T05:40:12Z stop rc=0",
+    "2026-12-26T05:40:12Z started again to share the trial's directory",
+    "2026-12-26T05:41:51Z scored"
+   ]
+  }
+ ]
+}
