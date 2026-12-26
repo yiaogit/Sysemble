@@ -1432,6 +1432,22 @@ mod tests {
                 .expect("a command");
         }
 
+        /// Send a line, and wait until the helper's reader has passed it on: it
+        /// asks for more only then, and an empty line is nothing to pass on.
+        fn send_and_be_read(&self, line: &str) {
+            let taken = || {
+                let mut unread: libc::c_int = 0;
+                let stdin = self.bench.stdin.as_ref().expect("an open stdin");
+                // SAFETY: TIOCOUTQ writes one int.
+                let asked = unsafe { libc::ioctl(stdin.as_raw_fd(), libc::TIOCOUTQ, &mut unread) };
+                asked == 0 && unread == 0
+            };
+            for line in [line, ""] {
+                self.send(line);
+                wait_until("the line is read", taken);
+            }
+        }
+
         /// The next line on stdout.
         fn line(&mut self) -> Option<Value> {
             let mut line = String::new();
@@ -1734,7 +1750,7 @@ mod tests {
         });
         let mut run = bench.start();
         run.wait_for_call("disk");
-        run.send(&frame);
+        run.send_and_be_read(&frame);
         gate.wait();
         assert_eq!(run.line().expect("a line")["error"], "no picture yet");
         run.become_ready();

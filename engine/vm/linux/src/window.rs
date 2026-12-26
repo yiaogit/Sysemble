@@ -669,9 +669,7 @@ mod tests {
                 Some("close") if !has("stays") => std::process::exit(0),
                 _ => continue,
             }
-            if !has("mute") {
-                say(&line, &json!({"said": "shown"}));
-            }
+            say(&line, &json!({"said": "shown"}));
             if let Some(on) = told["fullscreen"].as_bool() {
                 if on != full && !has("small") {
                     full = on;
@@ -693,10 +691,15 @@ mod tests {
     impl Bench {
         fn new(habits: &str) -> Self {
             let directory = TempDir::new("window");
+            let first = match habits {
+                // Without a word, in its log neither.
+                "mute" => "exec sleep 20".into(),
+                _ => format!("export {HABITS}='{habits}'"),
+            };
             let program = pretend(
                 &directory.0,
                 "window::tests::pretend_window_process",
-                &format!("export {HABITS}='{habits}'"),
+                &first,
             );
             let log = directory.0.join("window.log");
             let mut window = Window::new((1280, 800), Some(program), log);
