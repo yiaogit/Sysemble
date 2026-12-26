@@ -80,9 +80,9 @@ impl Supervisor {
                 .map(|resources| resources.join("images").join(&named)),
         );
         dirs.extend(
-            std::env::current_dir()
-                .ok()
-                .map(|here| here.join("engine/vm/checker/build")),
+            self.config
+                .checkout()
+                .map(|checkout| checkout.join("engine/vm/checker/build")),
         );
         image::find(&dirs, self.config.arch).map_err(|reasons| {
             ApiError::new(

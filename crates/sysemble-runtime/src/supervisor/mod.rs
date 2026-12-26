@@ -241,6 +241,17 @@ pub type PeerVerdictHook = Arc<dyn Fn() + Send + Sync>;
 pub type PeerDiskHook = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl SupervisorConfig {
+    /// The checkout a development run stands in: the last place its image,
+    /// its guest tool and its checker are looked for. An app has these with
+    /// it, or in its home, and never takes them from the directory it happens
+    /// to be started in: that may be anybody's repository.
+    pub(crate) fn checkout(&self) -> Option<PathBuf> {
+        match self.app_resources {
+            Some(_) => None,
+            None => std::env::current_dir().ok(),
+        }
+    }
+
     pub fn new(home: impl Into<PathBuf>) -> Self {
         let home = home.into();
         let (helper_program, helper_from_development_override) =
@@ -3660,12 +3671,16 @@ impl Supervisor {
                     .join("../Resources/sysemble-guest"),
             );
         }
-        candidates.push(
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(built_guest_tool()),
-        );
+        if let Some(checkout) = self.config.checkout() {
+            candidates.push(checkout.join(built_guest_tool()));
+        }
         candidates.into_iter().find(|candidate| candidate.is_file())
+    }
+
+    /// Where the guest tool of a packaged app belongs, there or not.
+    pub(crate) fn packaged_guest_tool(&self) -> Option<PathBuf> {
+        let resources = self.config.app_resources.as_ref()?;
+        Some(resources.join("sysemble-guest"))
     }
 
     fn guest_tool(&self) -> Result<PathBuf, ApiError> {
@@ -4732,11 +4747,10 @@ fn resolve_image_with_config(
             }
         }
     }
-    let build = config.repo_image_build.clone().or_else(|| {
-        std::env::current_dir()
-            .ok()
-            .map(|cwd| cwd.join("engine/vm/image/build"))
-    });
+    let build = config
+        .repo_image_build
+        .clone()
+        .or_else(|| Some(config.checkout()?.join("engine/vm/image/build")));
     if let Some(build) = build {
         if let Some(image) = try_dir(&build, ImageSource::CliDir, &mut searched, &mut failures) {
             return Ok(image);

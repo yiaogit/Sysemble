@@ -122,7 +122,11 @@ pub fn run(
             max_memory_mb: settings.max_memory_mb,
         };
         if options.guest_tool.is_none() {
-            options.guest_tool = supervisor.guest_tool_path();
+            // Of an app that lacks its own, the one that is missing is named,
+            // not one that happens to lie in the current directory.
+            options.guest_tool = supervisor
+                .guest_tool_path()
+                .or_else(|| supervisor.packaged_guest_tool());
         }
     }
     let timeout = options.check_timeout;
