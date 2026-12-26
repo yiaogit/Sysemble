@@ -2908,7 +2908,7 @@ check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
 # On a Linux host the segments after R69 run only when asked for, but for
-# those that judge a peer target or the workspace itself, the one about a
+# those that judge a peer target or the workspace itself, the two about a
 # workspace with a display and the one that installs from a disc: the others
 # have not been tried there.
 later_segments() {
@@ -2941,6 +2941,7 @@ if later_segments; then
 elif [ "$ONLY_SET" -eq 0 ]; then
   mh_segment_run
   mp_segment_run
+  mv_segment_run
   ev_segment_run
   bl_segment_run
   sb_segment_run
@@ -2950,7 +2951,7 @@ elif [ "$ONLY_SET" -eq 0 ]; then
   nw_segment_run
   in_segment_run
   ID="R100-R869"
-  skip "of the segments after R69 only MH, MP, EV, BL, SB, CL, BLW, PRB, NW and IN run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
+  skip "of the segments after R69 only MH, MP, MV, EV, BL, SB, CL, BLW, PRB, NW and IN run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
