@@ -255,6 +255,10 @@ fn cancel_build(manager: tauri::State<'_, BuildManager>, id: String) -> Result<(
     cancel_build_command(&manager, id)
 }
 
+/// The name of the app's windows, of its desktop entry and of its icon.
+#[cfg(target_os = "linux")]
+pub(crate) const APP_ID: &str = "tech.sysemble.desktop";
+
 /// Start the desktop application.
 ///
 /// The runtime is assembled before Tauri starts so that a second instance can

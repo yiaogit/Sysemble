@@ -84,7 +84,7 @@ struct Picture {
 /// Reach the desktop of this session; an error in its own words.
 pub fn reach() -> Result<(), String> {
     // Its windows belong to the app in a dock or a list of windows.
-    glib::set_prgname(Some("tech.sysemble.desktop"));
+    glib::set_prgname(Some(crate::APP_ID));
     gtk::init().map_err(|error| error.to_string())
 }
 

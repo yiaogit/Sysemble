@@ -14,6 +14,8 @@ pub mod installs;
 #[cfg(target_os = "macos")]
 pub mod keychain_mac;
 pub mod notices;
+#[cfg(target_os = "linux")]
+pub mod notify_linux;
 #[cfg(target_os = "macos")]
 pub mod notify_mac;
 pub mod offline;

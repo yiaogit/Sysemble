@@ -142,6 +142,10 @@ impl ShellState {
 /// Build and run the window shell. Returns after the event loop exits.
 pub fn run(host: DesktopApp) {
     install_signal_handlers();
+    // A dock or a list of windows finds the desktop entry by this name, and
+    // it has to be there before the first window.
+    #[cfg(target_os = "linux")]
+    gtk::glib::set_prgname(Some(crate::APP_ID));
     let state = Arc::new(ShellState::new(Arc::new(host)));
 
     let menu_event_state = Arc::clone(&state);
@@ -394,10 +398,11 @@ fn start_background_threads(app: AppHandle, state: Arc<ShellState>) {
             .ok();
     }
 
+    let centre = notice_centre(&app, &state);
     let notice_state = Arc::clone(&state);
     std::thread::Builder::new()
         .name("sysemble-notices".to_string())
-        .spawn(move || watch_notices(notice_state, notice_centre()))
+        .spawn(move || watch_notices(notice_state, centre))
         .ok();
 
     let activation_state = Arc::clone(&state);
@@ -433,23 +438,41 @@ fn start_background_threads(app: AppHandle, state: Arc<ShellState>) {
         .ok();
 }
 
-/// Where notices go: the system's centre for the bundled macOS app, nowhere
+/// Where notices go: the system's centre for the app of a package, nowhere
 /// otherwise (a development build, another host, or `SYSEMBLE_NOTICES=off`).
-fn notice_centre() -> Box<dyn crate::host::notices::Deliver> {
+/// To be called on the main thread.
+fn notice_centre(
+    app: &AppHandle,
+    state: &Arc<ShellState>,
+) -> Box<dyn crate::host::notices::Deliver> {
     let off = std::env::var(NOTICES_ENV).ok().as_deref() == Some("off");
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| crate::host::options::resource_dir_for_exe(&exe))
+        .is_some();
     #[cfg(target_os = "macos")]
-    {
-        let bundled = std::env::current_exe()
-            .ok()
-            .and_then(|exe| crate::host::options::resource_dir_for_exe(&exe))
-            .is_some();
-        if !off {
-            if let Some(centre) = crate::host::notify_mac::SystemCentre::for_this_app(bundled) {
-                return Box::new(centre);
-            }
+    if !off {
+        if let Some(centre) = crate::host::notify_mac::SystemCentre::for_this_app(bundled) {
+            return Box::new(centre);
         }
     }
-    let _ = off;
+    #[cfg(target_os = "linux")]
+    if !off && bundled {
+        let window = app.clone();
+        let centre = crate::host::notify_linux::SystemCentre::new(move || {
+            window
+                .get_webview_window("main")
+                .and_then(|window| window.is_focused().ok())
+                .unwrap_or(false)
+        });
+        let (app, state) = (app.clone(), Arc::clone(state));
+        centre.on_click(move || {
+            spawn_show_window(app.clone(), Arc::clone(&state));
+            let _ = app.emit("show-view", "inbox");
+        });
+        return Box::new(centre);
+    }
+    let _ = (off, bundled, app, state);
     Box::new(crate::host::notices::Silent)
 }
 
@@ -908,6 +931,19 @@ fn handle_run_event(_app: &AppHandle, event: RunEvent, state: &Arc<ShellState>) 
                 }
                 state.host.trace("last window closed");
                 api.prevent_exit();
+            }
+        }
+        // The toolkit keeps a window's menu bar under the window's address in
+        // memory. The next window often has the same one, and would be taken
+        // for a window that has its menu bar: no menu, and no way to quit.
+        #[cfg(target_os = "linux")]
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { .. },
+            ..
+        } => {
+            if let Some(window) = _app.get_webview_window(&label) {
+                let _ = window.remove_menu();
             }
         }
         #[cfg(target_os = "macos")]
