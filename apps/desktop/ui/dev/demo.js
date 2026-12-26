@@ -172,6 +172,16 @@
           install("fedora", "finishing", 95, { disk_bytes: 32 * GIB, boots: 2, stopped_at: ago(1), progress: { done_bytes: 9 * GIB, total_bytes: 32 * GIB } }),
         ];
     const images = !full ? [] : [image("debian-12", 60 * 24 * 11, 20, "debian-12.11.0-arm64-DVD-1.iso", "1"), image("ubuntu", 60 * 30, 40, "ubuntu-24.04.3-live-server-arm64.iso", "2")];
+    // One whose record cannot be read, and those whose disc is being read.
+    const unreadable = !full ? [] : [{ name: "void", file: "/Users/demo/.sysemble/installs/void/install.json", why: words("EOF while parsing a value at line 1 column 0", "EOF while parsing a value at line 1 column 0") }];
+    const beginning = [];
+    // Reads `total` bytes for `progress` in about `ms`.
+    async function reading(progress, ms) {
+      for (let step = 1; step <= 10; step += 1) {
+        await wait(ms / 10);
+        progress.done_bytes = Math.round((progress.total_bytes * step) / 10);
+      }
+    }
     let made = 4;
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const find = (name) => installs.find((one) => one.name === name);
@@ -201,7 +211,7 @@
           for (const one of installs) one.window.as_of = ago(0);
           if (!begun) for (const one of installs.filter((each) => each.state === "finishing")) finishing(one);
           begun = true;
-          return ok({ installs });
+          return ok({ installs, beginning, unreadable });
         }
         if (command === "image_list") return ok({ images });
         const method = command.replace("_", ".");
@@ -209,7 +219,11 @@
         const invalid = (zh, en, nextZh, nextEn) => refusal(method, "SYSEMBLE_INVALID_ARGUMENT", words(zh, en), words(nextZh, nextEn));
         if (command === "image_rm" || command === "image_grow") {
           const one = images.find((each) => each.name === name);
-          await wait(command === "image_rm" ? 400 : 2500);
+          if (command === "image_grow") {
+            one.progress = { done_bytes: 0, total_bytes: one.bytes + args.diskGb * GIB };
+            await reading(one.progress, 6000);
+            delete one.progress;
+          } else await wait(400);
           if (command === "image_rm") {
             drop(images, one);
             tell(`image:${name}`, method, words(`删除本机镜像 ${name}`, `delete local image ${name}`));
@@ -221,14 +235,27 @@
         }
         const say = (zh, en) => tell(`install:${name}`, method, words(zh, en));
         if (command === "install_start") {
-          await wait(2500);
           if (/missing/.test(args.iso)) return invalid(`iso：\`${args.iso}\` 不在，或者到不了`, `iso: \`${args.iso}\` is not there or cannot be reached`);
           if (find(name) || images.some((one) => one.name === name)) return invalid(`名字 \`${name}\` 已经有一份本机镜像在用`, `the name \`${name}\` is already used by a local image`, "换一个名字", "use another name");
           const file = args.iso.split("/").pop();
+          const bytes = Math.round(0.6 * GIB);
+          const first = { name, phase: "reading_disc", since: ago(0), cpus: args.cpus || 2, memory_mb: args.memoryMb || 4096, disk_bytes: args.diskGb * GIB, disc: { path: args.iso, file, bytes }, progress: { done_bytes: 0, total_bytes: bytes } };
+          beginning.push(first);
+          await reading(first.progress, 6000);
+          first.phase = "starting";
+          await wait(1500);
+          drop(beginning, first);
           const one = install(name, "running", 0, { cpus: args.cpus || 2, memory_mb: args.memoryMb || 4096, disk_bytes: args.diskGb * GIB, disc: { path: args.iso, file, bytes: Math.round(0.6 * GIB), sha256: sum("e"), attached: true } });
           installs.push(one);
           say(`开始安装 ${name}：安装盘 ${file}，盘 ${args.diskGb} GB`, `start installing ${name}: disc ${file}, disk ${args.diskGb} GB`);
           return ok(one);
+        }
+        const lost = unreadable.find((each) => each.name === name);
+        if (lost && command === "install_abandon") {
+          await wait(500);
+          drop(unreadable, lost);
+          say(`放弃安装 ${name}，全部删掉`, `give up installation ${name} and delete it`);
+          return ok({ name, removed: true });
         }
         const one = find(name);
         if (!one) return refusal(method, "SYSEMBLE_NOT_FOUND", words(`没有叫 \`${name}\` 的安装`, `there is no installation \`${name}\``), null);
