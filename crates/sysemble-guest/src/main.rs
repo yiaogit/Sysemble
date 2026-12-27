@@ -32,6 +32,13 @@ use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// musl has one heap for all threads, and waiting for it took most of the time
+/// of an exam. Only the reader has work for several threads; all else goes on
+/// with the heap of musl.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static HEAP: sysemble_audit::heap::Heap = sysemble_audit::heap::Heap::new();
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let Some(first) = args.next() else {
@@ -51,7 +58,11 @@ fn main() -> ExitCode {
         }
         Some("freeze") => freeze::main(rest),
         Some("diff") => diff::cli(rest),
-        Some("disk") => disk::main(rest),
+        Some("disk") => {
+            #[cfg(target_env = "musl")]
+            HEAP.has_many_threads();
+            disk::main(rest)
+        }
         Some("credential") => credential::main(rest),
         Some("target") => return target::main(rest),
         #[cfg(target_os = "linux")]

@@ -45,7 +45,14 @@ use sysemble_audit::report::{list, Disk, Partition, Report, Took, REPORT_VERSION
 use sysemble_audit::system::SystemDeclaration;
 use sysemble_audit::{draft, examine, look, Draw, Look, PartitionId};
 
+/// As in the reader, which is built like this.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static HEAP: sysemble_audit::heap::Heap = sysemble_audit::heap::Heap::new();
+
 fn main() -> ExitCode {
+    #[cfg(target_env = "musl")]
+    HEAP.has_many_threads();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {

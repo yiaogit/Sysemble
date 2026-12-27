@@ -115,7 +115,10 @@ impl Mounts {
     ) -> io::Result<()> {
         mount(source, target, kind, flags, options)?;
         self.0.push(target.to_path_buf());
-        Ok(())
+        // With systemd whatever is mounted in one of them would turn up in all
+        // others that show the same file system, and hide what is there.
+        let private = libc::MS_PRIVATE | (flags & libc::MS_REC);
+        mount("none", target, "none", private, "")
     }
 
     fn bind(&mut self, source: &Path, target: &Path) -> io::Result<()> {
