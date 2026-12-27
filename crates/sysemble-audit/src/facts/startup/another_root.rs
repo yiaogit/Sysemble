@@ -362,7 +362,7 @@ impl Startup {
     /// starts the same.
     pub(super) fn starts_a_kernel(&mut self) {
         let here = |one: &&Started| {
-            one.when.on_the_way_up() && one.as_root && one.root.is_empty() && one.function.is_none()
+            one.when.on_the_way_up() && one.as_root && one.root.is_empty() && !one.uncalled
         };
         let Some(one) = self
             .started

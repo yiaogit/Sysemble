@@ -796,6 +796,29 @@ fn a_rule_without_an_answer_was_not_examined() {
     assert!(note.contains("it gave no answer"), "{note}");
 }
 
+/// Where nobody can be asked for more accounts than the files have, a number that
+/// is not among them is nobody's: then the rule about owners is examined.
+#[test]
+fn a_source_of_accounts_that_nobody_answers_for_is_none() {
+    const RULE: &str = "every-owner-exists";
+    let little = good();
+    little.file(
+        "/etc/nsswitch.conf",
+        0o644,
+        "passwd: files sss\ngroup: files sss\n",
+    );
+    let exam = |little: &Little| {
+        let (seen, _) = examined_about(&[RULE], little, None);
+        exam_of(&seen, RULE).0.exam
+    };
+    // There is no library for it, and then nobody wrote its settings.
+    assert_eq!(exam(&little), Exam::Noticed);
+    little.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+    assert_eq!(exam(&little), Exam::Noticed);
+    little.file("/etc/sssd/conf.d/a.conf", 0o600, "[sssd]\ndomains = x\n");
+    assert_eq!(exam(&little), Exam::NotExamined);
+}
+
 #[test]
 fn after_an_exam_without_copies_nothing_passes() {
     let (little, system) = rich();
@@ -976,6 +999,18 @@ fn what_makes_up_for_a_kernel_is_taken_back_first() {
             let is = (rule.outcome, rule.exam, rule.planted - rule.noticed);
             assert_eq!(is, (Outcome::Pass, Exam::Noticed, 0), "{list}: {note}");
         }
+    }
+    // What the loader says about the same is taken back in the same way, and
+    // what no file says anything about is not.
+    let (little, system) = rich();
+    let words = "oops=panic panic_on_warn=1 panic=10 module.sig_enforce=1 slab_nomerge";
+    let menu = format!("linux /vmlinuz-6.12.1 root=/dev/vda1 ro {words}\n");
+    little.file("/boot/grub/grub.cfg", 0o644, menu);
+    let (seen, _) = examined_about(&RULES_ABOUT, &little, Some(&system));
+    for id in RULES_ABOUT {
+        let (rule, note) = exam_of(&seen, id);
+        let is = (rule.outcome, rule.exam, rule.planted - rule.noticed);
+        assert_eq!(is, (Outcome::Pass, Exam::Noticed, 0), "{note}");
     }
 }
 

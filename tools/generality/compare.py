@@ -35,7 +35,7 @@ from pathlib import Path
 
 ASKS_FOR_PARTITIONS = "fstab-points-at-this-disk"
 OURS = ("/run/inside", "/tmp/run/inside", "/var/tmp/look", "/tmp/tmp/look",
-        "/etc/local.d/inside.start", "/etc/ssh/ssh_host_ed25519_key")
+        "/etc/local.d/inside.start", "/etc/what-is-there", "/etc/ssh/ssh_host_ed25519_key")
 OUR_UNIT = "what-is-there"
 IN_MEMORY = {"tmpfs", "devtmpfs", "proc", "sysfs", "ramfs", "cgroup2", "cgroup", "devpts",
              "mqueue", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs",

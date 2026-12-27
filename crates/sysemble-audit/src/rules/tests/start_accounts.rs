@@ -488,6 +488,74 @@ fn what_only_the_running_system_knows_of_accounts_leaves_no_answer() {
     }
 }
 
+/// What nobody is seen to call is not done, whether that stands in the function
+/// itself or in a script that is only started there. The same script counts where
+/// something else starts it.
+#[test]
+fn a_script_that_only_a_function_starts_waits_for_a_call() {
+    const UNPACKS: &str = "#!/bin/sh\ncd /\n[ \"$1\" = --unpack ] && cpio -id < /srv/x\n";
+    for (lines, wanted) in [
+        ("f() { /usr/bin/lists $file; }", "pass"),
+        ("f() { g; }\ng() { /usr/bin/lists $file; }", "pass"),
+        ("f() { /usr/bin/lists $file; }\nf", "not_answered"),
+        (
+            "f() { /usr/bin/lists $file; }\n/usr/bin/lists $file",
+            "not_answered",
+        ),
+        (
+            "f() { /usr/bin/lists $file; }\n/usr/bin/lists /boot/x",
+            "pass",
+        ),
+    ] {
+        // Only the running system knows what is in it.
+        let little = with_lines(&format!("file=$(cat /run/file)\n{lines}"));
+        little.file("/usr/bin/lists", 0o755, UNPACKS);
+        assert_eq!(answer(&little, EMPTY), [wanted], "{lines}");
+    }
+}
+
+/// What a script is told it hands on to the commands in it, and these are
+/// followed: that it is told of the root, or of a list of accounts, is nothing by
+/// itself. A shell does by itself what a file in `/usr/bin` is called like, too.
+#[test]
+fn a_script_that_is_followed_does_what_its_commands_do() {
+    const HARDENS: &str = "#!/bin/bash\nroot=\nwhile getopts c:d:s arg \"$@\"; do\n\
+        case $arg in d) root=$OPTARG ;; c) conf=$OPTARG ;; esac\ndone\n\
+        chmod 644 \"$root/etc/motd\"\n";
+    for (line, script, wanted) in [
+        ("/usr/sbin/harden -d / -c /etc/x.conf -s", HARDENS, "pass"),
+        ("sh /usr/sbin/harden -d / -c /etc/x.conf", HARDENS, "pass"),
+        (
+            "cd /usr/sbin; ./harden /etc/shadow",
+            "#!/bin/sh\nchmod 600 \"$1\"\n",
+            "pass",
+        ),
+        (
+            "/usr/sbin/harden /etc/shadow",
+            "#!/bin/sh\nown-tool \"$1\"\n",
+            "not_answered",
+        ),
+        (
+            "/usr/sbin/harden /etc/shadow",
+            "#!/usr/bin/python3\nx\n",
+            "not_answered",
+        ),
+        (
+            "/usr/sbin/harden /etc/shadow",
+            "\x7fELF\x02\x01\x01",
+            "not_answered",
+        ),
+    ] {
+        let little = with_lines(line);
+        little.file("/usr/sbin/harden", 0o755, script).file(
+            "/usr/bin/getopts",
+            0o755,
+            "#!/bin/sh\nbuiltin getopts \"$@\"\n",
+        );
+        assert_eq!(answer(&little, EMPTY), [wanted], "{line}: {script}");
+    }
+}
+
 /// A rule loses its answer by a command of which only the running system knows
 /// the words when that can change what it says, and by no other. The table
 /// stands beside the code: `facts/start_accounts.rs`.

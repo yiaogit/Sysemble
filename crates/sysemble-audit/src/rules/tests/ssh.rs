@@ -594,6 +594,14 @@ fn what_a_script_only_asks_for_is_no_open_question() {
     const READS: &str = "if test -f /etc/default/ssh; then\n    . /etc/default/ssh\nfi";
     assert!(!is_open(READS, None));
     assert!(!is_open(READS, Some("SYSCONFDIR=/etc/ssh\n")));
+    // What stands in a comment is no value.
+    let commented = format!("# /etc/default/ssh may set SYSCONFDIR and SSHD_OPTS\n{READS}");
+    assert!(!is_open(&commented, None));
+    assert!(!is_open(&commented, Some("  # SSHD_OPTS=-4\n")));
+    assert!(is_open(
+        &format!("{commented}\nSSHD_OPTS=$(cat /run/x)"),
+        None
+    ));
     assert!(!is_open("[ -z \"$SSHD_OPTS\" ] || echo ${SSHD_OPTS}", None));
     for head in [
         "read SSHD_OPTS < /run/x",

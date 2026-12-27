@@ -1022,6 +1022,22 @@ impl Build {
         Some(format!("`{by}` sets `{key}` to `{value}`. {why}"))
     }
 
+    /// A word for the kernel holds until a file says something else about the same:
+    /// who does that.
+    fn is_taken_back(&self, facts: &Facts) -> Option<String> {
+        const KEYS: [(&str, &str); 2] = [
+            ("CONFIG_BUG_ON_DATA_CORRUPTION", "kernel/panic_on_warn"),
+            ("CONFIG_PANIC_ON_OOPS", "kernel/panic_on_oops"),
+        ];
+        let (_, key) = KEYS.iter().find(|(row, _)| *row == self.row.id)?;
+        let (value, by) = facts.sysctl.value(key)?;
+        // One that is good has been counted before.
+        let key = key.replace('/', ".");
+        Some(format!(
+            "`{by}` takes that back: it sets `{key}` to `{value}`"
+        ))
+    }
+
     /// From which level on the lockdown forbids this.
     fn is_locked_from(&self) -> Option<&'static str> {
         let one = LOCKED.iter().find(|(row, _)| *row == self.row.id);
@@ -1053,6 +1069,35 @@ impl Build {
     }
 
     fn answer(&self, facts: &Facts, configs: &[&Config], words: &[Word], unknown: bool) -> Answer {
+        let mut answer = self.by_what_is_known(facts, configs, words, unknown);
+        if let (Answer::Fails(wrong), Some(more)) = (&mut answer, self.is_open_later(facts)) {
+            wrong.iter_mut().for_each(|(_, why)| why.push_str(&more));
+        }
+        answer
+    }
+
+    /// Where something sets the same once the system runs, and to what is not on
+    /// the disk.
+    fn is_open_later(&self, facts: &Facts) -> Option<String> {
+        let instead = super::runtime::INSTEAD.iter();
+        let mut keys = instead.filter(|(option, ..)| *option == self.row.id);
+        keys.find_map(|(_, key, _)| {
+            let values = facts.sysctl.values(key);
+            let (_, by) = values.iter().find(|(value, _)| value.is_none())?;
+            let key = key.replace('/', ".");
+            Some(format!(
+                " What `{by}` sets `{key}` to is known only once it runs."
+            ))
+        })
+    }
+
+    fn by_what_is_known(
+        &self,
+        facts: &Facts,
+        configs: &[&Config],
+        words: &[Word],
+        unknown: bool,
+    ) -> Answer {
         let built = self.as_built(configs, words, unknown);
         // A kernel without the setting listens to no word about it.
         if built == Answer::NotHere {
@@ -1098,6 +1143,14 @@ impl Build {
             return named(built);
         };
         let word = told.word;
+        if let Some(by) = self.is_taken_back(facts).filter(|_| told.holds) {
+            let mut answer = named(built);
+            if let Answer::Fails(wrong) = &mut answer {
+                let says = format!(" `{}` tells it `{}`, and {by}.", word.by, word.text);
+                wrong.iter_mut().for_each(|(_, why)| why.push_str(&says));
+            }
+            return answer;
+        }
         named(match (told.holds, &built) {
             (true, Answer::Holds) => built,
             // What it is told only by one of several entries it may not be told.

@@ -198,6 +198,29 @@ fn lent(tree: &Tree) -> Vec<(u32, u32)> {
     lines.flatten().filter_map(one).collect()
 }
 
+/// Whether somebody can be asked there. The C library asks each source by a
+/// library that is called like it, and the one for a domain asks a program that
+/// gives up without settings (`sssd.conf(5)`).
+fn has_somebody_to_ask(tree: &Tree, source: &str) -> bool {
+    let is_any = |pattern: String| {
+        let found = tree.glob(pattern.as_bytes(), &mut Vec::new());
+        !found.is_empty()
+    };
+    let places = [
+        "/lib",
+        "/lib64",
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib/*",
+        "/usr/lib/*",
+    ];
+    let mut libraries = places
+        .map(|at| format!("{at}/libnss_{source}.so.2"))
+        .into_iter();
+    let settings = ["/etc/sssd/sssd.conf", "/etc/sssd/conf.d/*.conf"];
+    libraries.any(is_any) && (source != "sss" || settings.iter().any(|one| is_any(one.to_string())))
+}
+
 /// The accounts of a domain have numbers that stand on no disk of it.
 fn others_have_numbers(tree: &Tree) -> Option<String> {
     const FILES: &[&str] = &["altfiles", "compat", "extrausers", "files", "systemd"];
@@ -212,8 +235,10 @@ fn others_have_numbers(tree: &Tree) -> Option<String> {
             .find_map(|what| line.trim().strip_prefix(what));
         let mut sources = sources.unwrap_or_default().split_whitespace();
         let is_one = |word: &&str| word.starts_with(|c: char| c.is_alphanumeric());
-        let other =
-            sources.find(|word| is_one(word) && !FILES.contains(word) && !word.contains('='));
+        let other = sources.find(|word| {
+            let is_other = is_one(word) && !FILES.contains(word) && !word.contains('=');
+            is_other && has_somebody_to_ask(tree, word)
+        });
         if let Some(other) = other {
             return Some(format!(
                 "`{other}` has accounts too, and which numbers is not on the disk"

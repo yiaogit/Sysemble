@@ -508,6 +508,8 @@ pub(super) struct Work<'t> {
     ways: BTreeMap<Vec<u8>, Way>,
     /// The script that is followed now asks somebody.
     asks: bool,
+    /// Where they really are: those whose own commands are among the others.
+    scripts: Option<&'t BTreeSet<Vec<u8>>>,
     /// How much of [`WORK_MAX`] and [`NAMES_MAX`] is left.
     left: Cell<usize>,
     names: Cell<usize>,
@@ -561,8 +563,8 @@ fn together(lines: Vec<Vec<Vec<u8>>>) -> Vec<u8> {
 }
 
 /// Follow them, and put to the accounts what comes of each.
-pub(super) fn follow(tree: &Tree, started: &[Started], accounts: &mut Accounts) {
-    follow_for(WORK_MAX, tree, started, accounts);
+pub(super) fn follow(tree: &Tree, startup: &Startup, accounts: &mut Accounts) {
+    follow_for(WORK_MAX, tree, startup, accounts);
 }
 
 /// What a first program does that is not known here can be anything: a directory
@@ -577,7 +579,8 @@ pub(super) fn by_the_first(startup: &Startup, accounts: &mut Accounts) {
 /// The same with what it may cost: first only what is run in any case, then once
 /// more with all that hangs on a branch of a script, and at last with what does
 /// so at another time than at the start.
-fn follow_for(most: usize, tree: &Tree, started: &[Started], accounts: &mut Accounts) {
+fn follow_for(most: usize, tree: &Tree, startup: &Startup, accounts: &mut Accounts) {
+    let started = &startup.started;
     let has_branches = started.iter().any(|one| hangs_on(one).is_some());
     let has_others = started.iter().any(|one| !one.when.is_of_the_start());
     let (mut left, mut new) = (most, NewAccounts::default());
@@ -587,7 +590,7 @@ fn follow_for(most: usize, tree: &Tree, started: &[Started], accounts: &mut Acco
         (has_others, Which::ALL),
     ] {
         if is_one {
-            left = follow_these(which, left, tree, started, accounts, &mut new);
+            left = follow_these(which, left, tree, startup, accounts, &mut new);
         }
     }
     for says in new.say() {
@@ -627,22 +630,24 @@ fn follow_these(
     which: Which,
     most: usize,
     tree: &Tree,
-    started: &[Started],
+    startup: &Startup,
     accounts: &mut Accounts,
     new: &mut NewAccounts,
 ) -> usize {
+    let started = &startup.started;
     // Each script of its own is gone through in its order.
     let all_branches = which.all_branches;
     let runs = |one: &Started| {
         let is_certain = hangs_on(one).is_none() || all_branches;
         let is_then = one.when.is_of_the_start() || which.at_any_time;
-        one.as_root && one.root.is_empty() && one.function.is_none() && is_certain && is_then
+        one.as_root && one.root.is_empty() && !one.uncalled && is_certain && is_then
     };
     let of_a_board = |one: &Started| {
         let first = one.words.first();
         runs(one) && first.is_some_and(|word| word.starts_with(b"ucidef_set_root_password"))
     };
     let mut work = Work::of(most, tree);
+    work.scripts = Some(&startup.scripts);
     work.all_branches = all_branches;
     work.of_a_board = started.iter().any(of_a_board);
     // The branch that decided on what the files say by now.
@@ -807,6 +812,7 @@ impl Work<'_> {
             somebody: Vec::new(),
             ways: BTreeMap::new(),
             asks: false,
+            scripts: None,
             left: Cell::new(most),
             names: Cell::new(NAMES_MAX),
         }
@@ -1026,11 +1032,27 @@ impl Work<'_> {
                 unknown.extend(over.then(|| Unknown::of(EVERYTHING)));
             }
             program if OF_OPENWRT.iter().any(|own| own.as_bytes() == program) => {}
-            program if !start_names::is_harmless(program, rest) => {
+            program
+                if !start_names::is_harmless(program, rest)
+                    && !self.is_gone_through(one, program, rest) =>
+            {
                 unknown.extend(self.names(rest, one.went.as_deref()));
             }
             _ => {}
         }
+    }
+
+    /// Whether this starts a script whose own commands are among these: what it
+    /// does with its words these say.
+    fn is_gone_through(&self, one: &Started, program: &[u8], rest: &[Vec<u8>]) -> bool {
+        let is_one = |path: &Vec<u8>| self.scripts.is_some_and(|all| all.contains(path));
+        let of_a_shell = || {
+            let script = rest.iter().find(|word| !word.starts_with(b"-"))?;
+            let path = start_names::path_of(script, one.went.as_deref())?;
+            self.tree.resolve(&path).ok()
+        };
+        one.program.as_ref().is_some_and(is_one)
+            || (start_names::is_a_shell(program) && of_a_shell().as_ref().is_some_and(is_one))
     }
 
     /// What can be another one after a command that names these files and is
@@ -2070,9 +2092,9 @@ mod tests {
             .file("/etc/shadow", 0o600, "root:!:::::::\n")
             .file("/sbin/init", 0o755, format!("#!/bin/sh\n{script}\n"))
             .tools();
-        let started = Startup::read(&little.tree).started;
+        let startup = Startup::read(&little.tree);
         let mut accounts = Accounts::with(&little.tree, &Default::default());
-        follow_for(most, &little.tree, &started, &mut accounts);
+        follow_for(most, &little.tree, &startup, &mut accounts);
         let said = accounts.no_answer.iter().map(|(_, says)| says);
         let said = accounts.elsewhere.iter().chain(said);
         (accounts.after.len(), said.cloned().collect())

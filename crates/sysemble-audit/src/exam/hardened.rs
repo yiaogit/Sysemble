@@ -213,9 +213,15 @@ impl Examiner<'_> {
     /// The loader makes up for how any kernel was built, and no file can take
     /// that back: how one was built is no defect then.
     pub(super) fn is_for_the_loader(&self, row: &str) -> bool {
+        // What a file says about the same setting comes later. This one is about
+        // another.
+        let is_the_same = |(option, key, _): &&(&str, &str, &str)| {
+            *option == row
+                && !(row == "CONFIG_MODULE_SIG_FORCE" && *key == "kernel.modules_disabled")
+        };
         let mut locked = LOCKED_DOWN.iter().filter(|(option, _)| *option == row);
         locked.any(|(_, begins)| self.loader_says(begins))
-            || !MADE_UP_FOR.iter().any(|(option, ..)| *option == row) && self.loader_makes_up(row)
+            || !MADE_UP_FOR.iter().any(|one| is_the_same(&one)) && self.loader_makes_up(row)
     }
 
     fn loader_makes_up(&self, row: &str) -> bool {

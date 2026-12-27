@@ -332,16 +332,18 @@ fn install_inner(
     }
 
     ensure_space(root, options)?;
-    verify_bundle_files(bundle_dir, &manifest, &mut emit)?;
-    validate_bundle_vm_manifest(bundle_dir, &manifest)?;
-
     fs::create_dir_all(root)
         .map_err(|error| format!("cannot create `{}`: {error}", root.display()))?;
     // Another app instance may have crashed; remove only genuinely old
     // temporaries so a concurrent install is not disturbed.
     let _ = clean_stale_temp_dirs(root, SystemTime::now(), STALE_TEMP_AGE);
 
+    // While this directory is there, whoever asks the runtime for the image
+    // hears that it is being installed, and not that there is none: so it is
+    // made before the seconds that checking the bundle takes.
     let temp = TempGuard::create(root, &installed_dir_name(&image_name, &manifest.vm_version))?;
+    verify_bundle_files(bundle_dir, &manifest, &mut emit)?;
+    validate_bundle_vm_manifest(bundle_dir, &manifest)?;
     emit(InstallPhase::Installing, 40);
 
     let copy_work: u64 = [VM_MANIFEST_FILE, "vmlinuz", "initrd.img", ENGINE_IMAGE_FILE]
@@ -1599,6 +1601,31 @@ mod tests {
             leftovers.is_empty(),
             "failed install must remove its temporary directories: {leftovers:?}"
         );
+    }
+
+    /// The runtime tells by this directory that an image is on its way.
+    #[test]
+    fn the_image_is_on_its_way_while_the_bundle_is_checked() {
+        let temp = TempDir::new("on-its-way");
+        let bundle = write_synthetic_bundle(&temp.path().join("bundle"));
+        let root = temp.path().join("engine-vm");
+        let name = installed_dir_name("sysemble-vm", "0.2.0");
+        let is_on_its_way = || {
+            let entries = fs::read_dir(&root).into_iter().flatten().flatten();
+            let mut names = entries.map(|entry| entry.file_name());
+            let begins = format!("{TEMP_PREFIX}{name}-");
+            names.any(|name| name.to_string_lossy().starts_with(&begins))
+        };
+        let seen = RefCell::new(Vec::new());
+        install_from(&bundle.dir, &root, &test_options(), &|phase, percent| {
+            if phase == InstallPhase::Verifying && percent > 5 {
+                seen.borrow_mut().push(is_on_its_way());
+            }
+        })
+        .expect("synthetic bundle should install");
+        let seen = seen.into_inner();
+        assert!(!seen.is_empty() && seen.iter().all(|one| *one), "{seen:?}");
+        assert_no_temp_dirs(&root);
     }
 
     #[test]

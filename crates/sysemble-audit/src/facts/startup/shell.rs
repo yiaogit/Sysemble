@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 pub(crate) use self::line::{FIPS, LINE};
 use self::run::Runner;
-pub(crate) use self::run::{is_of_the_shell, Disk};
+pub(crate) use self::run::{is_of_the_shell, is_only_of_the_shell, Disk};
 pub(crate) use self::twice::first_and_last;
 pub(crate) use self::variables::{Variables, Words, UNKNOWN};
 use crate::facts::start_names::plain;
@@ -984,6 +984,20 @@ mod tests {
             ("d=$(mktemp -d)/x; cd $d/y; a", "/tmp/$(mktemp -d)/x/y"),
             ("d=$(mktemp -d); cd $d; cd /etc; a", "/etc"),
             ("cd /srv/$X; a", "?"),
+            ("cd /srv/x.$X; a", "/srv/x.$X"),
+            ("cd /srv; cd $X.d; a", "/tmp/$X.d"),
+            ("cd /srv; cd x-$X/y$Y; a", "/srv/x-$X/y$Y"),
+            ("cd $X/etc; a", "?"),
+            ("cd $X/a.$(date +%s)/; a", "?"),
+            ("builtin cd /srv; a", "/srv"),
+            (
+                "cd() { command cd \"$@\" > /dev/null; }; cd /srv; a",
+                "/srv",
+            ),
+            (
+                "pushd() { builtin pushd \"$@\"; }; pushd /srv/x.$(date); a",
+                "/srv/x.$(date)",
+            ),
             ("cd /etc; cd -; a", "?"),
             ("b && cd /etc; a", "?"),
         ] {

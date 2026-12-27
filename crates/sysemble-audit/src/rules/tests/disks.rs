@@ -785,6 +785,32 @@ fn the_number_of_a_disk_with_hashes_is_not_known() {
 }
 
 /// What is below a mount of its own can only be missed where that was looked at.
+/// What a script puts together out of what a command says is no name yet: whether
+/// this disk has it only the running system knows.
+#[test]
+fn a_source_that_a_script_puts_together_is_not_missing() {
+    let mounts = |line: &str| {
+        let little = good();
+        let start = "/etc/init.d/rcS";
+        let before = std::fs::read_to_string(little.path(start)).unwrap();
+        little.file(start, 0o755, format!("{before}{line}\n"));
+        little.dir("/srv/there", 0o755).tools();
+        let rule = fstab_of(&little, "");
+        let why = rule.findings.iter().map(|one| one.why.clone());
+        why.collect::<Vec<_>>()
+    };
+    for line in [
+        "mount UUID=$(blkid -o value -s UUID $mapped) /srv/there",
+        "mount -U \"$(grub-probe --target=fs_uuid --device ${x%@*})\" /srv/there",
+        "mount LABEL=`cut -d: -f2 /run/x` /srv/there",
+        "for one in $(cat /run/all); do mount /dev/$one /srv/there; done",
+    ] {
+        assert_eq!(mounts(line), [""; 0], "{line}");
+    }
+    let gone = mounts("mount UUID=ffff-0000 /srv/there");
+    assert!(gone[0].contains("has the UUID `ffff-0000`"), "{gone:?}");
+}
+
 #[test]
 fn a_file_below_another_mount_is_missing_when_that_is_seen() {
     let little = good();

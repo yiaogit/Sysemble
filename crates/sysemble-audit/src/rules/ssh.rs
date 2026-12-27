@@ -22,7 +22,7 @@ use crate::facts::Facts;
 use crate::report::Outcome;
 use crate::system::Login;
 use crate::text::{fits, listed, sentence, shown};
-use crate::tree::Found;
+use crate::tree::{within, Found};
 
 enum Wanted {
     /// One of these values; the last word is what holds without a line.
@@ -1052,7 +1052,12 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
     if let Some(Found::Unread(why)) = open_ssh.as_ref().map(|ssh| &ssh.config) {
         return Verdict::not_answered(why);
     }
-    let more = open_ssh.as_ref().map(when_it_runs).unwrap_or_default();
+    let mut more = open_ssh.as_ref().map(when_it_runs).unwrap_or_default();
+    let of_the_server = |file: &Vec<u8>| within(file, b"/etc/ssh");
+    let mut by_lists = facts.startup.by_lists.iter();
+    if let Some(list) = by_lists.find(|one| one.files.iter().any(of_the_server)) {
+        more.push_str(&list.says_of_a_file());
+    }
     let answers = TABLE.iter().map(|one| {
         let of_open_ssh =
             open_ssh

@@ -1396,9 +1396,10 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
     assert!(!note(&little).contains("Left out"), "{}", note(&little));
     little
         .file("/usr/lib/modules/6.12.1/modules.dep", 0o644, "")
-        .file("/usr/share/icons/hicolor/icon-theme.cache", 0o644, "");
+        .file("/usr/share/icons/hicolor/icon-theme.cache", 0o644, "")
+        .file("/usr/share/gcc-data/16/info/dir", 0o644, "");
     let says_so = note(&little);
-    assert!(says_so.contains("2 files that tools make"), "{says_so}");
+    assert!(says_so.contains("3 files that tools make"), "{says_so}");
     assert!(!says_so.contains("by hand"), "{says_so}");
     let part = Make {
         class: Class::Part,
@@ -1412,7 +1413,7 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
     let says_so = note(&little);
     for part in [
         "Not looked at: links;",
-        "5 files that tools make, 3 in `/boot/efi` and `/boot/grub`",
+        "6 files that tools make, 3 in `/boot/efi` and `/boot/grub`",
         "by hand",
         "nobody loads or starts",
         "5 files are only registered",

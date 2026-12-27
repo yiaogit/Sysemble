@@ -83,8 +83,9 @@ fn made_from_others(path: &[u8]) -> bool {
         b".compiled",
         b"locale-archive",
         b"hwdb.bin",
-        b"/usr/share/info/dir",
-        b"/usr/share/info/dir.old",
+        // The list of manuals in each directory that has some: `install-info`.
+        b"/info/dir",
+        b"/info/dir.old",
         b"fonts.dir",
         b"fonts.scale",
         b"/.uuid",

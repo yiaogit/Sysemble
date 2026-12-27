@@ -63,7 +63,7 @@ pub(super) fn written(
     started: &[Started],
     wanted: impl Fn(&[u8]) -> bool,
 ) -> Vec<Written> {
-    let runs = |one: &Started| one.root.is_empty() && one.function.is_none();
+    let runs = |one: &Started| one.root.is_empty() && !one.uncalled;
     let can = |one: &Started| {
         runs(one) && (!one.to.is_empty() || one.words.iter().any(|word| puts(word)))
     };
@@ -127,7 +127,7 @@ pub(super) struct Targets {
 /// put into a directory has a name that is known.
 pub(super) fn targets(started: &[Started]) -> Targets {
     let mut all = Targets::default();
-    for one in started.iter().filter(|one| one.function.is_none()) {
+    for one in started.iter().filter(|one| !one.uncalled) {
         let went = one.went.as_deref();
         let place = |word: &[u8]| path_of(word, went).map(|path| with_stars(&path));
         for into in &one.into {

@@ -2214,6 +2214,46 @@ fn every_program_that_a_script_of_openrc_may_name_is_told() {
     assert_eq!(own, ["/etc/init.d/x: /usr/sbin/plain -f x"]);
 }
 
+/// Alpine's script for the SSH server starts it each time, and tells it more
+/// where a name is another; what it does when it is told to `reload` comes too
+/// late to say anything of that.
+#[test]
+fn a_service_of_openrc_that_is_not_told_the_same_each_time_is_started_each_time() {
+    let little = ways::with_first("openrc-init");
+    little
+        .file("/usr/sbin/sshd", 0o755, server("9.9p1"))
+        .file("/etc/ssh/sshd_config", 0o600, "StrictModes no\n")
+        .file(
+            "/etc/init.d/sshd",
+            0o755,
+            "#!/sbin/openrc-run\ncommand=/usr/sbin/sshd\npidfile=\"${OWN:-/run/a.pid}\"\n\
+             checkconfig() {\n\t[ \"$pidfile\" != /run/a.pid ] \\\n\t\t&& \
+             command_args=\"$command_args -o PidFile=$pidfile\"\n\
+             \t\"$command\" -t $command_args || return 1\n}\nstart_pre() {\n\tcheckconfig\n}\n\
+             reload() {\n\tcheckconfig\n}\n",
+        )
+        .link("/etc/runlevels/default/sshd", "/etc/init.d/sshd");
+    let rules = little.look(None);
+    let rule = of(&rules, "ssh-server-settings");
+    let one = rule.findings.iter().find(|one| one.what == "StrictModes");
+    let why = &one.unwrap().why;
+    assert!(why.ends_with(").") && !why.contains("only"), "{why}");
+    let all = crate::what_starts(little.path("/").as_path());
+    let starts = |line: &&String| {
+        let its = line.strip_prefix("/etc/init.d/sshd: /usr/sbin/sshd");
+        its.is_some_and(|words| !words.starts_with(" -t"))
+    };
+    let own: Vec<&str> = all.iter().filter(starts).map(String::as_str).collect();
+    let lines = [
+        "/etc/init.d/sshd: /usr/sbin/sshd",
+        "/etc/init.d/sshd: /usr/sbin/sshd $command_args -o PidFile=/run/a.pid",
+    ];
+    assert!(
+        own.len() == 2 && lines.iter().all(|line| own.contains(line)),
+        "{own:#?}"
+    );
+}
+
 /// A script is read with the word that the start gives it, however long it is
 /// and whatever else it is told at other times: what it does for a word that it
 /// never gets is not done.
@@ -2408,4 +2448,107 @@ fn a_function_that_returns_in_two_places_says_one_of_both() {
         "want() {{\n [ -e /run/x ] && return 0\n return 1\n}}\nwont() {{ return 1; }}\nwant\nwont || {DO}"
     );
     assert_eq!(started(&body), "each time");
+}
+
+/// openEuler's first start goes through a list of settings, and which file each
+/// is for stands there: nothing is said for sure of a file that such a list
+/// names, and nothing at all of a setting in it.
+#[test]
+fn what_a_script_changes_by_a_list_is_not_taken_for_what_is_there() {
+    const HARDENS: &str = "#!/bin/bash\n\
+        while getopts c: arg \"$@\"; do case $arg in c) list=$OPTARG ;; esac; done\n\
+        grep -v '^#' $list | while read line; do\n\
+        file=$(echo \"$line\" | cut -d@ -f3)\n\
+        sed -i \"\\$a $(echo \"$line\" | cut -d@ -f4-)\" $file\ndone\n";
+    const LIST: &str = "# not /etc/hosts\n1@m@/etc/ssh/sshd_config@StrictModes yes\n\
+        2@m@/etc/sysctl.conf@net.ipv4.conf.all.accept_redirects@=0\n";
+    let system = |script: &str, called: &str| {
+        let little = with_ssh("StrictModes no\n");
+        let start = "/etc/init.d/rcS";
+        let before = std::fs::read_to_string(little.path(start)).unwrap();
+        little
+            .file(start, 0o755, format!("{before}{called}\n/usr/sbin/sshd\n"))
+            .file("/usr/sbin/harden", 0o755, script)
+            .file("/etc/harden.conf", 0o644, LIST)
+            .file("/etc/sysctl.conf", 0o644, "# nothing\n")
+            .file("/etc/hosts", 0o644, "")
+            .file(
+                "/boot/vmlinuz-6.12.1",
+                0o644,
+                crate::facts::kernel::make("6.12.1"),
+            )
+            .tools();
+        little
+    };
+    let says = "`/usr/sbin/harden` changes files when the system starts by the list in \
+                `/etc/harden.conf`, and that was not followed; it names `/etc/ssh/sshd_config` \
+                and `/etc/sysctl.conf`.";
+    let of_ssh = |little: &Little| {
+        let rules = little.look(None);
+        let rule = of(&rules, "ssh-server-settings");
+        let one = rule.findings.iter().find(|one| one.what == "StrictModes");
+        one.unwrap().why.clone()
+    };
+    let redirects = |little: &Little| {
+        let rule = "kernel-runtime-settings";
+        with(little, rule).contains(&"net.ipv4.conf.all.accept_redirects".to_string())
+    };
+    let called = "/usr/sbin/harden -c /etc/harden.conf";
+    let little = system(HARDENS, called);
+    assert!(
+        little.limits().contains(&says.to_string()),
+        "{:?}",
+        little.limits()
+    );
+    assert!(of_ssh(&little).ends_with(
+        "`/usr/sbin/harden` changes that file at the start, by a list that was not followed."
+    ));
+    assert!(!redirects(&little));
+    // It only reads the list, it changes one file whose name it has, and nobody
+    // starts it.
+    for (script, called) in [
+        ("#!/bin/sh\ngrep -v '^#' $2\n", called),
+        ("#!/bin/sh\ngrep -v '^#' $2\necho x >> /etc/motd\n", called),
+        (HARDENS, "true"),
+    ] {
+        let little = system(script, called);
+        assert!(
+            !little.limits().join(" ").contains("by the list"),
+            "{script}"
+        );
+        assert!(!of_ssh(&little).contains("by a list"), "{script}");
+        assert!(redirects(&little), "{script}");
+    }
+}
+
+/// Dracut looks for each of its parts by a pattern, in a directory with some
+/// hundred of them, and a system may start it in many ways.
+#[test]
+fn a_script_may_look_through_a_directory_for_each_of_many_names() {
+    let little = good();
+    let start = "/etc/init.d/rcS";
+    let before = std::fs::read_to_string(little.path(start)).unwrap();
+    for number in 0..200 {
+        little.file(&format!("/usr/lib/parts/{number:03}part"), 0o644, "");
+    }
+    let lines: String = (0..700)
+        .map(|number| format!("for x in /usr/lib/parts/???own-{number}; do sync; done\n"))
+        .collect();
+    little
+        .file(
+            start,
+            0o755,
+            format!("{before}{lines}chmod 0666 /etc/passwd\n"),
+        )
+        .tools();
+    let rules = little.look(None);
+    let limits = little.limits().join(" ");
+    assert!(!limits.contains("oo many files"), "{limits}");
+    let found = &of(&rules, "account-files-protected").findings;
+    assert!(
+        found
+            .iter()
+            .any(|one| one.what == "/etc/init.d/rcS: /etc/passwd"),
+        "{found:#?}"
+    );
 }

@@ -425,12 +425,18 @@ impl Variables {
             && self.functions.iter().all(is_one)
     }
 
-    /// All that one can have in it in the end: one for each branch that gives
-    /// it something else.
+    /// All that one can have in it in the end, with marks: one for each branch
+    /// that gives it something else.
     pub fn each(&self, name: &[u8]) -> Vec<Vec<u8>> {
-        let own = self.values.get(name).into_iter();
-        let all = own.flat_map(|value| [value.text()].into_iter().chain(&value.others));
-        all.map(|text| unmarked(text)).collect()
+        let Some(value) = self.values.get(name) else {
+            return Vec::new();
+        };
+        let all = [value.text()].into_iter().chain(&value.others);
+        let mut all: Vec<Vec<u8>> = all.cloned().collect();
+        if value.or_nothing && !all.iter().any(Vec::is_empty) {
+            all.push(Vec::new());
+        }
+        all
     }
 
     /// How many letters there are in all of them.

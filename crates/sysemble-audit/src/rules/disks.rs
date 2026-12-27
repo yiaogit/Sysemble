@@ -963,6 +963,10 @@ pub(crate) fn fstab(facts: &Facts) -> Verdict {
 }
 
 fn source(facts: &Facts, wanted: &[u8]) -> Source {
+    // `UUID=$(blkid -s UUID $x)`: a script puts it together while it runs.
+    if wanted.iter().any(|byte| b"$`".contains(byte)) {
+        return Source::Unknown;
+    }
     let written = shown(wanted);
     let source = written.as_str();
     let ids = facts.look.partition_ids;

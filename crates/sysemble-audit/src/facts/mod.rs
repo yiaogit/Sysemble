@@ -214,7 +214,7 @@ impl<'a> Facts<'a> {
         let programs = programs.map(|(index, _)| &walk.entries[*index].path[..]);
         let programs: Vec<&[u8]> = programs.filter(|path| is_our_own(path)).collect();
         let mut accounts = Accounts::read(tree);
-        start_accounts::follow(tree, &startup.started, &mut accounts);
+        start_accounts::follow(tree, &startup, &mut accounts);
         start_accounts::by_the_first(&startup, &mut accounts);
         if !walk.damaged {
             accounts.go_without(&|source| accounts::lacks(source, tree, &walk, &startup));
@@ -354,6 +354,8 @@ impl<'a> Facts<'a> {
         let faults = self.tree.faults();
         let no_answer = self.accounts.no_answer.iter();
         let no_answer: Vec<String> = no_answer.map(|(_, says)| says.clone()).collect();
+        let by_lists = self.startup.by_lists.iter();
+        let by_lists: Vec<String> = by_lists.map(|one| one.says()).collect();
         let all = [
             &faults,
             &self.startup.another,
@@ -363,6 +365,7 @@ impl<'a> Facts<'a> {
             &no_answer,
             &self.accounts.told,
             &first_start,
+            &by_lists,
             &self.startup.unseen,
             &self.startup.aside,
             &self.ssh.unseen,

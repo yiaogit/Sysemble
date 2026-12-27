@@ -503,6 +503,7 @@ impl<'t> Parser<'t> {
             self.at += usize::from(self.at == from);
         }
         self.ends.pop();
+        all.shrink_to_fit();
         List(all)
     }
 
@@ -1133,7 +1134,9 @@ impl<'t> Parser<'t> {
     }
 
     fn word(&mut self) -> Option<Word> {
-        let parts = self.parts(Until::Blank);
+        let mut parts = self.parts(Until::Blank);
+        // Most words have one part, and there are very many words.
+        parts.shrink_to_fit();
         (!parts.is_empty()).then_some(Word(parts))
     }
 

@@ -8,6 +8,7 @@
 //! what it does stands on no disk.
 
 use super::start_accounts::{is_known, own_word, MARK};
+use super::startup::shell;
 use crate::text::{fits, has_pattern};
 use crate::tree::name;
 
@@ -73,6 +74,10 @@ fn is_listed(word: &[u8], list: &[&str]) -> bool {
     })
 }
 
+pub(super) fn is_a_shell(program: &[u8]) -> bool {
+    SHELLS.iter().any(|shell| shell.as_bytes() == program)
+}
+
 /// Without what says nothing: `/etc//passwd`, `/etc/./passwd`, `/etc/`.
 pub(super) fn plain(path: &[u8]) -> Vec<u8> {
     let (mut parts, mut inside, mut now): (Vec<Vec<u8>>, bool, Vec<u8>) = Default::default();
@@ -128,6 +133,25 @@ fn behind_a_mark(word: &[u8]) -> Option<(&[u8], &[u8])> {
 pub(super) fn can_be_here(path: &[u8]) -> Option<&[u8]> {
     let (mark, rest) = behind_a_mark(path)?;
     (!is_new(mark)).then_some(rest)
+}
+
+/// A directory whose name only the running system knows, and which is none of the
+/// system's all the same: `$(mktemp -d)/x`, or one of a name that is put
+/// together, `$dir/build.$$`.
+pub(super) fn is_of_its_own(path: &[u8]) -> bool {
+    let (mut inside, mut has_letters, mut is_put_together) = (false, false, false);
+    for byte in path {
+        match byte {
+            &MARK => {
+                inside = !inside;
+                is_put_together = true;
+            }
+            b'/' if !inside => (has_letters, is_put_together) = (false, false),
+            _ if !inside => has_letters = true,
+            _ => {}
+        }
+    }
+    (has_letters && is_put_together) || (path.starts_with(&[MARK]) && is_new(path))
 }
 
 /// Whether what is not known in this is a directory that was only made then.
@@ -249,11 +273,14 @@ pub(super) fn by_words(words: &[Vec<u8>], went: Option<&[u8]>) -> Vec<Named> {
 /// Whether a command cannot change a file that it names: it stands in the
 /// table, and is not told to.
 pub(super) fn is_harmless(program: &[u8], words: &[Vec<u8>]) -> bool {
-    if SHELLS.iter().any(|shell| shell.as_bytes() == program) {
+    if is_a_shell(program) {
         // Without a text it is told to read a script, which may do anything.
         return words
             .iter()
             .any(|word| word == b"-c" || (word.starts_with(b"-") && word.ends_with(b"c")));
+    }
+    if shell::is_only_of_the_shell(program) {
+        return true;
     }
     let Some((_, writes)) = HARMLESS
         .iter()

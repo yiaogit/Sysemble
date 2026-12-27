@@ -571,11 +571,37 @@ fn a_word_on_the_line_counts_before_the_build() {
         assert!(why(wrong, row).is_some(), "{row}: {wrong}");
         assert_eq!(why(right, row), None, "{row}: {right}");
     }
-    let why = why("quiet mitigations=off", "CONFIG_CPU_MITIGATIONS").unwrap();
+    let says = why("quiet mitigations=off", "CONFIG_CPU_MITIGATIONS").unwrap();
     assert!(
-        why.contains("`/boot/cmdline.txt` tells the kernel `mitigations=off`"),
-        "{why}"
+        says.contains("`/boot/cmdline.txt` tells the kernel `mitigations=off`"),
+        "{says}"
     );
+    // A file that is read later says something else about the same, or about
+    // something else.
+    for (row, words, key) in [
+        ("CONFIG_PANIC_ON_OOPS", "oops=panic", "panic_on_oops"),
+        (
+            "CONFIG_BUG_ON_DATA_CORRUPTION",
+            "panic_on_warn=1",
+            "panic_on_warn",
+        ),
+        ("CONFIG_PANIC_TIMEOUT", "panic=10", "panic"),
+    ] {
+        const LATER: &str = "/etc/sysctl.d/99-later.conf";
+        assert_eq!(why(words, row), None, "{row}");
+        little.file(LATER, 0o644, format!("kernel.{key} = 0\n"));
+        let says = why(words, row).expect(row);
+        let by = format!("`{LATER}`");
+        assert!(
+            says.contains(&by) && says.contains(&format!("`kernel.{key}` to `0`")),
+            "{says}"
+        );
+        little.file(LATER, 0o644, format!("kernel.{key} = 1\n"));
+        assert_eq!(why(words, row), None, "{row}");
+        little.file(LATER, 0o644, "kernel.modules_disabled = 0\n");
+        assert_eq!(why(words, row), None, "{row}");
+    }
+    assert_eq!(why("module.sig_enforce=1", "CONFIG_MODULE_SIG_FORCE"), None);
 }
 
 /// A command, a line of `tmpfiles.d`, a rule for a device and the profile of

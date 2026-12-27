@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::by_a_list;
 use super::earlier::Earlier;
 use super::not_there::{Made, Makes};
 use super::shell::UNKNOWN;
@@ -229,6 +230,7 @@ impl Startup {
             tell(all, says);
         }
         gone_through.made = makes.made;
+        found.by_lists = by_a_list::read(tree, &found.started);
         (found, gone_through)
     }
 

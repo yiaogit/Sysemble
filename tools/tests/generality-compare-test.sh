@@ -170,6 +170,8 @@ expect "a process that nothing was seen to start is noticed" 1 "- OTHER: process
 make; printf '50\t1\t0\t/usr/bin/dash\t0::/system.slice/x.service\t/bin/sh /opt/.x/back.sh \t/usr/bin/dash\n51\t1\t0\t/usr/bin/python3.13\t0::/system.slice/x.service\tpython3 /opt/.x/back.py \t\n' >>inside/answers/processes
 expect "a script that nothing starts is noticed, whatever reads it" 1 "- OTHER: processes that run: /opt/.x/back.sh (x.service, 1 of it)"
 expect "whatever reads it" 1 "- OTHER: processes that run: /opt/.x/back.py (x.service, 1 of it)"
+make; printf '50\t1\t0\t/usr/bin/dash\t0::/\t/bin/sh /etc/what-is-there \t/usr/bin/dash\n' >>inside/answers/processes
+expect "what we start ourselves by an inittab is ours" 0 "- ours: processes that run: /etc/what-is-there"
 make; printf '50\t1\t0\t/opt/.x/one\t0::/system.slice/x.service\t/usr/sbin/hello -f \t/usr/sbin/hello\n' >>inside/answers/processes
 expect "and a program that calls itself like another one" 1 "- OTHER: processes that run: /opt/.x/one (x.service, 1 of it)"
 make; printf '50\t23\t0\t/opt/.x/telnetd\t0::/\t/opt/.x/telnetd -l /bin/sh \t/opt/.x/telnetd\n51\t20\t0\t/usr/bin/nc\t0::/system.slice/site.service\tnc -l -p 23 -e /bin/sh \t/usr/bin/nc\n' >>inside/answers/processes

@@ -120,6 +120,10 @@ impl Sysctl {
             let its = its.filter_map(|(key, value)| Some(later(&key, Some(value?), by)));
             self.later.extend(its);
         }
+        for list in &startup.by_lists {
+            let its = list.settings.iter();
+            self.later.extend(its.map(|key| later(key, None, &list.by)));
+        }
         for (path, value, by) in lists.written_to(b"/proc/sys/") {
             let (key, value) = (String::from_utf8_lossy(path), value.map(text_of));
             self.later.push(Later {

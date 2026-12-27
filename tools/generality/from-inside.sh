@@ -30,7 +30,9 @@ mkdir -p "$keep"
 keep=$(cd "$keep" && pwd -P)
 # Nothing of an earlier start: it would be taken for what this one told.
 rm -rf "$keep/answers" "$keep/console.txt" "$keep/emulator.txt"
-work=$(mktemp -d "$(dirname "$disk")/.inside.XXXXXX")
+# Not beside the disk: that lies with the repository on the host, and there the
+# empty part of a copy takes as much room as the rest.
+work=$(mktemp -d /var/tmp/inside.XXXXXX)
 emulator=""
 clean() {
   [ -z "$emulator" ] || kill "$emulator" 2>/dev/null || true
@@ -46,8 +48,10 @@ cp "$here/inside.sh" "$work/in/"
 tar -cf "$work/in.raw" -C "$work/in" .
 truncate -s %1M "$work/in.raw"
 truncate -s 96M "$work/out.raw"
-# One line for any shell. The disks are found by their serial numbers.
-enter='sleep 20; for d in /sys/block/*; do case "$(cat $d/serial 2>/dev/null)" in inside-in) i=/dev/${d##*/};; inside-out) o=/dev/${d##*/};; esac; done; mkdir -p /run/inside; cd /run/inside && tar -xf $i && sh inside.sh /run/inside/answers; tar -cf $o -C /run/inside answers; sync; poweroff -f || poweroff'
+# One line for any shell. The disks are found by their serial numbers. A system
+# without tar (openEuler's image for clouds) has cpio, which reads and writes the
+# same.
+enter='sleep 20; for d in /sys/block/*; do case "$(cat $d/serial 2>/dev/null)" in inside-in) i=/dev/${d##*/};; inside-out) o=/dev/${d##*/};; esac; done; mkdir -p /run/inside; cd /run/inside && { tar -xf $i || cpio -id -H ustar <$i; } && sh inside.sh /run/inside/answers; cd /run/inside; tar -cf $o answers || find answers | cpio -o -H ustar >$o; sync; poweroff -f || poweroff'
 
 machine=$(uname -m)
 case "$machine" in

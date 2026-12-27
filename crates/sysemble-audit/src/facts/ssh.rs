@@ -250,9 +250,40 @@ fn is_its_program(one: &Started, called: &str) -> bool {
 /// says so.
 fn only_where(startup: &Startup, called: &str) -> Option<String> {
     let starts = |one: &&Started| is_its_program(one, called) && Told::by(one, called).is_some();
-    let mut all = startup.started.iter().filter(starts).peekable();
-    let first = all.peek()?.only.as_ref()?.to_string();
-    all.all(|one| one.only.is_some()).then_some(first)
+    let all = || startup.started.iter().filter(starts);
+    // One in a function that nobody calls is no reason where there are others.
+    let mut each: Vec<&str> = Vec::new();
+    for one in all().filter(|one| !one.uncalled) {
+        let only = one.only.as_deref()?;
+        if !each.contains(&only) {
+            each.push(only);
+        }
+    }
+    // Both branches of a script start it.
+    let is_other = |only: &&str| {
+        let test = only.strip_suffix(" succeeds");
+        test.is_some_and(|test| each.contains(&&*format!("{test} fails")))
+    };
+    if each.iter().any(is_other) {
+        return None;
+    }
+    match &each[..] {
+        [] => {
+            let one = all().next()?;
+            let called = one
+                .function
+                .as_deref()
+                .map_or_else(String::new, |function| {
+                    format!(" `{}` of `{}`", shown(function), shown(&one.by))
+                });
+            Some(format!(
+                "only by a function{called} that nothing is seen to call"
+            ))
+        }
+        [one] => Some(one.to_string()),
+        [one, other] => Some(format!("{one}, or {other}")),
+        [one, others @ ..] => Some(format!("{one}, or in {} other cases", others.len())),
+    }
 }
 
 /// What a command says to the server that it starts.
@@ -287,9 +318,15 @@ impl Told<'_> {
         {
             return None;
         }
-        // `start-stop-daemon --exec /usr/sbin/sshd --pidfile /run/x -- -D`
+        // `start-stop-daemon --exec /usr/sbin/sshd --pidfile /run/x -- -D`: only
+        // there others stand in between.
+        let starts_others = |word: &Vec<u8>| {
+            let called = name(word);
+            called == b"daemon" || called.ends_with(b"-daemon")
+        };
         let behind = &words[at + 1..];
         let own = behind.iter().position(|word| word == b"--");
+        let own = own.filter(|_| words[..at].iter().any(starts_others));
         let mut words = behind[own.map_or(0, |own| own + 1)..].iter();
         let mut told = Told {
             by: &one.by,
@@ -341,6 +378,13 @@ fn is_set_by_nobody(tree: &Tree, by: &[u8], word: &[u8]) -> bool {
         return false;
     }
     let only_asks = |text: &[u8]| {
+        // What is said about it in a comment gives it nothing.
+        let lines = text.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
+        let text = lines
+            .filter(|line| !line.starts_with(b"#"))
+            .collect::<Vec<_>>()
+            .join(&b'\n');
+        let text = &text[..];
         let mut places = text.windows(own.len()).enumerate();
         places.all(|(at, part)| {
             let (before, behind) = (&text[..at], &text[at + own.len()..]);
@@ -759,6 +803,16 @@ mod tests {
             format!("[ -e /run/x ] || exit 0\nif [ ! -d /run/sshd ]; then\n {its}\nfi\nsshd -D");
         let only = ssh(&lines).open_ssh.unwrap().only.unwrap();
         assert!(only.contains("`[ -e /run/x ]` succeeds"), "{only}");
+        // It is asked for its settings, with a file that a loop over its own
+        // options may have left empty.
+        let asks = "set -- $SSHD_OPTS --\nf=/etc/own\nwhile true; do\n case \"$1\" in\n \
+                    -f) f=$2; shift 2 ;;\n --) break ;;\n *) shift ;;\n esac\ndone\n\
+                    for key in $(sshd -G -f \"$f\" | cut -d' ' -f2); do ls $key; done";
+        for lines in [format!("{asks}\nsshd -D"), "sshd -G -f --\nsshd -D".into()] {
+            let open_ssh = ssh(&lines).open_ssh.unwrap();
+            assert_eq!(open_ssh.only, None, "{lines}");
+            assert!(open_ssh.value("permitrootlogin").unwrap().is("yes"));
+        }
         // Neither is one of these a server, where there is none.
         let little = Little::new();
         little
@@ -766,6 +820,38 @@ mod tests {
             .file("/sbin/init", 0o755, "#!/bin/sh\nsystemctl restart sshd\n")
             .file("/usr/bin/systemctl", 0o755, "\x7fELF");
         assert!(read(&little).open_ssh.is_none());
+    }
+
+    /// Why it is not started each time is only said where that is so.
+    #[test]
+    fn what_starts_it_may_all_be_under_conditions() {
+        let only = |lines: &str| read(&started_by(lines)).open_ssh.unwrap().only;
+        for (lines, wanted) in [
+            // One of the two is run each time.
+            ("if [ -e /run/x ]; then sshd -D; else sshd -D -e; fi", None),
+            (
+                "[ -e /run/x ] && sshd -D",
+                Some("only where `[ -e /run/x ]` succeeds"),
+            ),
+            (
+                "[ -e /run/x ] && sshd -D\n[ -e /run/y ] || sshd",
+                Some("only where `[ -e /run/x ]` succeeds, or only where `[ -e /run/y ]` fails"),
+            ),
+            (
+                "[ -e /run/x ] && sshd\n[ -e /run/y ] && sshd\n[ -e /run/z ] && sshd",
+                Some("only where `[ -e /run/x ]` succeeds, or in 2 other cases"),
+            ),
+            (
+                "own() { sshd -D; }",
+                Some("only by a function `own` of `/sbin/init` that nothing is seen to call"),
+            ),
+            (
+                "own() { sshd -D; }\n[ -e /run/x ] && sshd -D",
+                Some("only where `[ -e /run/x ]` succeeds"),
+            ),
+        ] {
+            assert_eq!(only(lines).as_deref(), wanted, "{lines}");
+        }
     }
 
     /// Alpine has it built in three ways, and starts the one that is there.

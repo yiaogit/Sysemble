@@ -731,7 +731,7 @@ else
     WINDOW_PROBE_OUT=$("$TMP/window-probe" 2>&1)
     WINDOW_PROBE_RC=$?
     if [ "$WINDOW_PROBE_RC" -eq 0 ] &&
-        printf '%s\n' "$WINDOW_PROBE_OUT" | grep -q 'window-probe: [0-9][0-9]* passed, 0 failed'; then
+        grep -q 'window-probe: [0-9][0-9]* passed, 0 failed' <<<"$WINDOW_PROBE_OUT"; then
       pass "window probe: geometry table, seq/debounce, frame seed, pointer conversion and key-up guard pass"
     else
       fail "window probe failed: $(printf '%s\n' "$WINDOW_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
@@ -757,7 +757,7 @@ else
     TYPING_PROBE_OUT=$("$TMP/typing-probe" "$KEYMAP_JSON" 2>&1)
     TYPING_PROBE_RC=$?
     if [ "$TYPING_PROBE_RC" -eq 0 ] &&
-        printf '%s\n' "$TYPING_PROBE_OUT" | grep -q 'typing-probe: [0-9][0-9]* passed, 0 failed'; then
+        grep -q 'typing-probe: [0-9][0-9]* passed, 0 failed' <<<"$TYPING_PROBE_OUT"; then
       pass "typing probe: text checks, confirmation, key events, pace, cancelling, counts and key table pass"
     else
       fail "typing probe failed: $(printf '%s\n' "$TYPING_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
@@ -785,7 +785,7 @@ else
     STORAGE_PROBE_OUT=$("$TMP/storage-probe" "$TMP/storage" 2>&1)
     STORAGE_PROBE_RC=$?
     if [ "$STORAGE_PROBE_RC" -eq 0 ] &&
-        printf '%s\n' "$STORAGE_PROBE_OUT" | grep -q 'storage-probe: [0-9][0-9]* passed, 0 failed'; then
+        grep -q 'storage-probe: [0-9][0-9]* passed, 0 failed' <<<"$STORAGE_PROBE_OUT"; then
       pass "storage probe: the four options, the order of the devices and every refusal pass"
     else
       fail "storage probe failed: $(printf '%s\n' "$STORAGE_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
@@ -1362,7 +1362,7 @@ check_peer_bad() {
   label=$1; want=$2; shift 2
   out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin "$@" 2>&1)
   rc=$?
-  if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$want"; then
+  if [ "$rc" -eq 2 ] && grep -qF -- "$want" <<<"$out"; then
     pass "serve --mode target: $label is a usage error (exit 2)"
   else
     fail "serve --mode target: $label (exit $rc): $out"
@@ -1388,7 +1388,7 @@ for disk_option in --disc --data-disk --usb-disk --usb-disk-ro; do
   check_peer_bad "$disk_option without a value" "$disk_option requires a value" "$disk_option"
   for other_mode in env runner; do
     out=$("$BIN" serve --mode "$other_mode" --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo "$disk_option" "$PEER_T/d.img" 2>&1); rc=$?
-    if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$disk_option is only for --mode target"; then pass "serve --mode $other_mode with $disk_option is a usage error (exit 2)"; else fail "serve --mode $other_mode with $disk_option (exit $rc): $out"; fi
+    if [ "$rc" -eq 2 ] && grep -qF -- "$disk_option is only for --mode target" <<<"$out"; then pass "serve --mode $other_mode with $disk_option is a usage error (exit 2)"; else fail "serve --mode $other_mode with $disk_option (exit $rc): $out"; fi
   done
 done
 # The files are looked at before anything is made: the state directory stays
@@ -1408,7 +1408,7 @@ check_peer_disks() {
   out=$("$BIN" serve --mode target --state-dir "$PEER_D/state" --name t --disk "$PEER_D/main.img" --control-stdin "$@" 2>&1 </dev/null)
   rc=$?
   made=$(ls -A "$PEER_D/state")
-  if [ "$rc" -eq "$code" ] && [ -z "$made" ] && printf '%s' "$out" | grep -qF -- "$want"; then
+  if [ "$rc" -eq "$code" ] && [ -z "$made" ] && grep -qF -- "$want" <<<"$out"; then
     pass "serve --mode target: $label is refused before anything is made (exit $code)"
   else
     fail "serve --mode target: $label (exit $rc, made: $made): $out"
@@ -1426,20 +1426,20 @@ check_peer_disks "one file under two names" 2 "is given already, as --data-disk"
 check_peer_disks "a link to the disc's file" 2 "is given already, as --disc" --disc "$PEER_D/disc.img" --usb-disk-ro "$PEER_D/disc-link.iso"
 check_peer_disks "the main disk's file again" 2 "is given already, as --disk" --data-disk "$PEER_D/main.img"
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin --net-fd 3 --mac 02:33:00:00:00:02 3<"$0" 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode target: a file as --net-fd is a usage error (exit 2)"; else fail "serve --mode target: a file as --net-fd (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF 'is not a datagram socket' <<<"$out"; then pass "serve --mode target: a file as --net-fd is a usage error (exit 2)"; else fail "serve --mode target: a file as --net-fd (exit $rc): $out"; fi
 check_peer_bad "--image-dir" "--image-dir is not available" --image-dir "$IMAGE_DIR"
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'needs --control-stdin'; then pass "serve --mode target without --control-stdin is a usage error (exit 2)"; else fail "serve --mode target without --control-stdin (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF 'needs --control-stdin' <<<"$out"; then pass "serve --mode target without --control-stdin is a usage error (exit 2)"; else fail "serve --mode target without --control-stdin (exit $rc): $out"; fi
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --control-stdin 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'missing required option --disk'; then pass "serve --mode target without --disk is a usage error (exit 2)"; else fail "serve --mode target without --disk (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF 'missing required option --disk' <<<"$out"; then pass "serve --mode target without --disk is a usage error (exit 2)"; else fail "serve --mode target without --disk (exit $rc): $out"; fi
 out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --disk "$PEER_T/d.img" 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--disk is only for --mode target'; then pass "serve env mode with --disk is a usage error (exit 2)"; else fail "serve env mode with --disk (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF -- '--disk is only for --mode target' <<<"$out"; then pass "serve env mode with --disk is a usage error (exit 2)"; else fail "serve env mode with --disk (exit $rc): $out"; fi
 out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 3 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd is only for --mode target and --mode runner'; then pass "serve env mode with --net-fd is a usage error (exit 2)"; else fail "serve env mode with --net-fd (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF -- '--net-fd is only for --mode target and --mode runner' <<<"$out"; then pass "serve env mode with --net-fd is a usage error (exit 2)"; else fail "serve env mode with --net-fd (exit $rc): $out"; fi
 out=$("$BIN" serve --mode runner --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 3 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd and --mac go together'; then pass "serve --mode runner: --net-fd alone"; else fail "serve --mode runner: --net-fd alone: rc=$rc $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF -- '--net-fd and --mac go together' <<<"$out"; then pass "serve --mode runner: --net-fd alone"; else fail "serve --mode runner: --net-fd alone: rc=$rc $out"; fi
 out=$("$BIN" serve --mode runner --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 9 --mac 02:33:00:00:00:02 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode runner: a closed --net-fd"; else fail "serve --mode runner: a closed --net-fd: rc=$rc $out"; fi
+if [ "$rc" -eq 2 ] && grep -qF 'is not a datagram socket' <<<"$out"; then pass "serve --mode runner: a closed --net-fd"; else fail "serve --mode runner: a closed --net-fd: rc=$rc $out"; fi
 
 
 # MARK: - Summary

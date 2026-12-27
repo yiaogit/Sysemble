@@ -11,6 +11,7 @@
 //! says so, and nobody takes silence for an answer.
 
 pub(crate) mod another_root;
+pub(crate) mod by_a_list;
 mod cloud;
 mod credentials;
 pub(crate) mod decides;
@@ -38,6 +39,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use self::by_a_list::ByAList;
 use self::credentials::Closed;
 pub(crate) use self::credentials::Holds;
 use self::decides::Decides;
@@ -49,7 +51,7 @@ use self::first_start::FirstStart;
 use self::libraries::InFront;
 use self::made::{What, Written};
 use self::not_there::{Asked, Makes};
-use self::shell::{whole, At, Command, Goes, Joint, Variables, Words, MARK};
+use self::shell::{unmarked, whole, At, Command, Goes, Joint, Variables, Words, MARK};
 use self::systemd::{with_kind, Units, Walk};
 pub(crate) use self::told::waits_for_a_word;
 use self::yaml::Node;
@@ -195,8 +197,9 @@ const SCRIPT: usize = 64;
 const TEXT_MAX: usize = 32 * 1024 * 1024;
 const COMMANDS_MAX: usize = 200_000;
 /// And so many names of files are looked at for all patterns together, where a
-/// large system needs some ten thousand.
-const NAMES_MAX: usize = 100_000;
+/// large system needs some hundred thousand: a loop over the parts of dracut
+/// goes through its directory for each of them.
+const NAMES_MAX: usize = 1_000_000;
 /// What going through all scripts may cost, in letters: loops and functions are
 /// gone through again and again. A large system needs some million.
 const STEPS_MAX: usize = 200_000_000;
@@ -447,6 +450,9 @@ pub(crate) struct How {
     /// The program that would have to read the file first, when nothing was
     /// found that starts it.
     pub only_if: Option<&'static str>,
+    /// It stands in a function that nobody is seen to call, or in a script that
+    /// is only started there.
+    pub uncalled: bool,
 }
 
 impl How {
@@ -474,6 +480,7 @@ impl How {
             self.only.is_none(),
             self.when.is_of_the_start(),
             self.when.on_the_way_up(),
+            !self.uncalled,
         ];
         has.iter()
             .rev()
@@ -506,6 +513,9 @@ pub(crate) struct Started {
     pub as_root: bool,
     pub when: Happens,
     pub only_if: Option<&'static str>,
+    /// Nobody is seen to call the function that it stands in, or the one that
+    /// its script is started in.
+    pub uncalled: bool,
 }
 
 impl Deref for Started {
@@ -551,6 +561,8 @@ pub(crate) struct Startup {
     pub started: Vec<Started>,
     /// What files say that nobody was found to read: [`Started::only_if`].
     pub perhaps: Vec<Started>,
+    /// Scripts among them that change files by a list.
+    pub by_lists: Vec<ByAList>,
     /// The scripts that run at boot, where they really are.
     pub scripts: BTreeSet<Vec<u8>>,
     /// The programs and scripts among them that root runs, and the first one.
@@ -1389,7 +1401,8 @@ impl<'a> Reader<'a> {
             let (real, meta) = self.stat(path)?;
             meta.starts().then_some(real)
         };
-        let found = if word.is_empty() || word.starts_with(b"-") {
+        let is_none = word.is_empty() || word.starts_with(b"-");
+        let found = if is_none || shell::is_only_of_the_shell(word) {
             None
         } else if word.starts_with(b"/") {
             starts(word)
@@ -1472,6 +1485,7 @@ impl<'a> Reader<'a> {
             as_root,
             when: how.when,
             only_if: how.only_if,
+            uncalled: how.uncalled,
         };
         if how.only_if.is_some() {
             self.found.perhaps.push(one);
@@ -1535,8 +1549,33 @@ impl<'a> Reader<'a> {
 
     /// Everything a line of shell starts.
     fn line(&mut self, by: &[u8], line: &[u8], how: How, known: &mut Variables, deep: usize) {
+        self.line_told(by, line, None, how, known, deep);
+    }
+
+    /// The same for one that is run each time, and `so` says why it is not told
+    /// the same: [`Command::only_so`].
+    fn line_told(
+        &mut self,
+        by: &[u8],
+        line: &[u8],
+        so: Option<Arc<str>>,
+        how: How,
+        known: &mut Variables,
+        deep: usize,
+    ) {
         self.at(how.when, |reader| {
-            let said = reader.commands_in(by, line, known);
+            let mut said = reader.commands_in(by, line, known);
+            if let Some(so) = so {
+                let commands = said.done.commands.iter().map(|command| {
+                    let mut command = Command::clone(command);
+                    command.only_so.get_or_insert_with(|| Arc::clone(&so));
+                    Arc::new(command)
+                });
+                said.done = Arc::new(Done {
+                    commands: commands.collect(),
+                    ..Done::default()
+                });
+            }
             reader.all(by, &said, how, known, deep);
         });
     }
@@ -1617,6 +1656,10 @@ impl<'a> Reader<'a> {
 
     /// The same for something in a branch of its script.
     fn in_a_branch(&mut self, how: How, command: &Command) -> How {
+        let how = How {
+            uncalled: how.uncalled || command.function.is_some(),
+            ..how
+        };
         let Some(only) = &command.only else {
             return how;
         };
@@ -2054,13 +2097,14 @@ impl<'a> Reader<'a> {
         self.set_in_front(&real, &known, given);
         self.all(&real, &said, how, &mut known, deep);
         // OpenRC's scripts only name the program. Branches of them can name
-        // others, and give others to it.
-        let mut lines: Vec<(Vec<u8>, Option<String>)> = Vec::new();
-        let programs = known.each(b"command");
+        // others, and tell it something else.
+        let mut lines: Vec<(Vec<u8>, Option<String>, Option<String>)> = Vec::new();
+        let mut programs = known.each(b"command");
+        programs.retain(|program| !program.is_empty());
         for program in &programs {
             let is_one = programs.len() < 2;
-            let only = || format!("only where `$command` is `{}`", shown(program));
-            lines.push((program.clone(), (!is_one).then(only)));
+            let only = || format!("only where `$command` is `{}`", shown(&unmarked(program)));
+            lines.push((program.clone(), (!is_one).then(only), None));
         }
         for more in [&b"command_args"[..], b"command_args_background"] {
             /// Nobody has more ways to start one service.
@@ -2070,11 +2114,12 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let is_one = values.len() < 2;
-            let with = |(line, only): &(Vec<u8>, Option<String>)| {
+            let with = |(line, only, so): &(Vec<u8>, Option<String>, Option<String>)| {
                 let all = values.iter().map(|value| {
-                    let says = || format!("only where `${}` is `{}`", shown(more), shown(value));
-                    let only = only.clone().or_else(|| (!is_one).then(says));
-                    ([&line[..], b" ", value].concat(), only)
+                    let value_is = shown(&unmarked(value));
+                    let says = || format!("only where `${}` is `{value_is}`", shown(more));
+                    let so = so.clone().or_else(|| (!is_one).then(says));
+                    ([&line[..], b" ", value].concat(), only.clone(), so)
                 });
                 all.collect::<Vec<_>>()
             };
@@ -2087,13 +2132,14 @@ impl<'a> Reader<'a> {
             as_root: how.as_root && !user,
             ..how
         };
-        for (line, only) in lines {
+        for (line, only, so) in lines {
             let branch = Command {
                 only: only.map(Arc::from),
                 ..Command::default()
             };
             let how = self.in_a_branch(how, &branch);
-            self.line(&real, &line, how, &mut known, deep + 1);
+            let so = so.map(Arc::from);
+            self.line_told(&real, &line, so, how, &mut known, deep + 1);
         }
     }
 
@@ -2362,6 +2408,7 @@ impl<'a> Reader<'a> {
                 when: exec.when,
                 only_if,
                 only: unit.only,
+                uncalled: false,
             };
             if how.as_root && only_if.is_none() {
                 self.around(unit);

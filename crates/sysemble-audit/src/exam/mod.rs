@@ -65,7 +65,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::iter::repeat;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use self::again::Again;
 use self::answer::{noticed, Of, Written};
@@ -456,7 +456,9 @@ pub(crate) fn examine<C: Fresh>(
     };
     let questions: Vec<Questions> = RULES.iter().map(ask).collect();
 
-    let ask = |copies: &[InOneCopy]| ask_all(copies, &before, &again, fresh);
+    let ask = |copies: &[InOneCopy], first: &(dyn Fn() + Sync)| {
+        ask_all(copies, &before, &again, fresh, first)
+    };
     let first: Vec<InOneCopy> = questions
         .iter()
         .enumerate()
@@ -467,18 +469,17 @@ pub(crate) fn examine<C: Fresh>(
         })
         .collect();
     // What a copy shows is worth something only while one into which nothing was
-    // put reads like the disk itself.
-    let untouched = || -> Result<Of, String> {
-        let copy = fresh()?;
-        Of::rules(&crate::rules::all(&Facts::gather(copy.tree(), look)))
+    // put reads like the disk itself. This look is the largest of all, and one
+    // more beside the others would be one too many for a small machine.
+    let untouched: OnceLock<Result<Of, String>> = OnceLock::new();
+    let look_at_it = || {
+        let copy = fresh();
+        let rules = |copy: C| crate::rules::all(&Facts::gather(copy.tree(), look));
+        let answers = copy.map(rules).and_then(|rules| Of::rules(&rules));
+        let _ = untouched.set(answers);
     };
-    let (untouched, came) = std::thread::scope(|scope| {
-        let untouched = scope.spawn(untouched);
-        let came = ask(&first);
-        (untouched.join(), came)
-    });
-    let untouched = untouched.map_err(|_| "a look at a copy gave up")?;
-    let mut came = came?.into_iter();
+    let mut came = ask(&first, &look_at_it)?.into_iter();
+    let untouched = untouched.into_inner().ok_or("a look at a copy gave up")?;
     let mut results: Vec<Results> = questions
         .iter()
         .map(|of_it| Results {
@@ -502,7 +503,7 @@ pub(crate) fn examine<C: Fresh>(
             .enumerate()
             .flat_map(|(rule, missed)| missed.iter().map(move |one| (rule, from_ref(one))))
             .collect();
-        for ((rule, _), came) in once_more.iter().zip(ask(&once_more)?) {
+        for ((rule, _), came) in once_more.iter().zip(ask(&once_more, &|| {})?) {
             results[*rule].once_more.push(came);
         }
     }
@@ -559,12 +560,13 @@ fn drawn(ground: &Ground, draw: &crate::look::Draw) -> Drawn {
 type InOneCopy<'a> = (usize, &'a [Choice]);
 
 /// Ask about one copy after the other, on every processor; the answers in the
-/// same order.
+/// same order. One of them does something else first.
 fn ask_all<C: Fresh>(
     copies: &[InOneCopy],
     before: &Of,
     again: &Again<'_>,
     fresh: &(impl Fn() -> Result<C, String> + Sync),
+    first: &(dyn Fn() + Sync),
 ) -> Result<Vec<Came>, String> {
     let next = AtomicUsize::new(0);
     let came: Mutex<Vec<(usize, Came)>> = Mutex::default();
@@ -579,9 +581,14 @@ fn ask_all<C: Fresh>(
         }
     };
     std::thread::scope(|scope| {
-        for _ in 0..workers().min(copies.len()) {
-            scope.spawn(ask);
-        }
+        let with_the_first = || {
+            first();
+            ask();
+        };
+        let mut all = vec![scope.spawn(with_the_first)];
+        all.extend((1..workers().min(copies.len())).map(|_| scope.spawn(ask)));
+        // One that gave up leaves a gap, which is asked for below.
+        all.into_iter().for_each(|one| drop(one.join()));
     });
     let mut came = came.into_inner().map_err(|_| "a look at a copy gave up")?;
     if came.len() < copies.len() {

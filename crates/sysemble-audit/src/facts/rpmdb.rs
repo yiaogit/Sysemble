@@ -1,10 +1,11 @@
 //! rpm's database: which packages it has, and what each says of its files.
 //!
-//! It is an SQLite file with one table that matters, `Packages`. Each row is
-//! the head of one package: two lengths, a list of what is in it, and the
-//! values. Two other forms are only seen. An empty database is no database:
-//! `rpm` makes one wherever it is started, also when it only looks at somebody
-//! else's system.
+//! Most of them are an SQLite file with one table that matters, `Packages`.
+//! Each row is the head of one package: two lengths, a list of what is in it,
+//! and the values. Others have the same heads in blocks of a file of rpm's own,
+//! `Packages.db`. The form that all had before is only seen. An empty database
+//! is no database: `rpm` makes one wherever it is started, also when it only
+//! looks at somebody else's system.
 
 use crate::text::shown;
 use crate::tree::{join, Found, Reading, Tree};
@@ -12,8 +13,8 @@ use crate::tree::{join, Found, Reading, Tree};
 /// Where rpm has kept it, newest first.
 const PLACES: &[&[u8]] = &[b"/usr/lib/sysimage/rpm", b"/usr/share/rpm", b"/var/lib/rpm"];
 
-/// The other forms: SUSE's of today, and the one that all had before.
-const OTHER_FORMS: &[&[u8]] = &[b"Packages.db", b"Packages"];
+/// What the file with the blocks begins with.
+const OF_BLOCKS: &[u8] = b"RpmP";
 
 /// No head of a package is longer, and no system has more paths.
 const HEAD_MAX: usize = 64 * 1024 * 1024;
@@ -58,11 +59,27 @@ pub(crate) fn read(tree: &Tree) -> Found<Vec<Head>> {
                 Some(heads) => return Found::There(heads),
                 None => return unread("its database is damaged"),
             }
-        } else if let Some(name) = OTHER_FORMS.iter().find(|name| there(name).is_some()) {
-            return unread(&format!(
-                "its database (`{}`) has a form that is not read here",
-                shown(&join(place, name))
-            ));
+            continue;
+        }
+        for name in [&b"Packages.db"[..], b"Packages"] {
+            let Some((real, size)) = there(name) else {
+                continue;
+            };
+            let Ok(file) = tree.open(&real) else {
+                return unread("its database cannot be opened");
+            };
+            let mut begin = [0; OF_BLOCKS.len()];
+            if file.read_exact_at(&mut begin, 0).is_err() || begin != OF_BLOCKS {
+                return unread(&format!(
+                    "its database (`{}`) has a form that is not read here",
+                    shown(&join(place, name))
+                ));
+            }
+            match in_blocks(&file, size) {
+                Some(heads) if heads.is_empty() => break,
+                Some(heads) => return Found::There(heads),
+                None => return unread("its database is damaged"),
+            }
         }
     }
     Found::Absent
@@ -205,6 +222,59 @@ impl Database<'_> {
         })?;
         Some(heads)
     }
+}
+
+/// The heads in a file of blocks. In front stand some pages with a line of
+/// sixteen bytes for each package: a word, its number, its first block and how
+/// many these are. Between two words of their own stand there the number once
+/// more, how long the head is, and the head. The numbers of this file have
+/// their lowest byte in front, those of a head the highest one.
+fn in_blocks(file: &Reading, size: u64) -> Option<Vec<Head>> {
+    const PAGE: usize = 4096;
+    const LINE: usize = 16;
+    // What the file says of itself takes the place of two lines.
+    const OF_ITSELF: usize = 2;
+    let number = |bytes: &[u8], at: usize| {
+        let four = bytes.get(at..at + 4)?;
+        Some(u32::from_le_bytes(four.try_into().ok()?) as usize)
+    };
+    let part = |from: u64, length: usize| {
+        let end = from.checked_add(length as u64)?;
+        let mut bytes = (length <= HEAD_MAX && end <= size).then(|| vec![0; length])?;
+        file.read_exact_at(&mut bytes, from).ok()?;
+        Some(bytes)
+    };
+    let head_of_all = part(0, OF_ITSELF * LINE)?;
+    if number(&head_of_all, 4)? != 0 {
+        return None;
+    }
+    let lines = part(0, number(&head_of_all, 12)?.checked_mul(PAGE)?)?;
+    let (mut heads, mut room) = (Vec::new(), PATHS_MAX);
+    // Each block is there for one package only.
+    let mut left = size;
+    for line in lines.chunks_exact(LINE).skip(OF_ITSELF) {
+        if !line.starts_with(b"Slot") {
+            return None;
+        }
+        let (own, first, count) = (number(line, 4)?, number(line, 8)?, number(line, 12)?);
+        if first == 0 {
+            continue;
+        }
+        let length = count.checked_mul(LINE)?;
+        left = left.checked_sub(length as u64)?;
+        let bytes = part(first as u64 * LINE as u64, length)?;
+        let is_it =
+            bytes.starts_with(b"BlbS") && bytes.ends_with(b"BlbE") && number(&bytes, 4)? == own;
+        if !is_it {
+            return None;
+        }
+        let end = LINE.checked_add(number(&bytes, 12)?)?;
+        let head = head(bytes.get(LINE..end)?, &mut room)?;
+        if head.name != "gpg-pubkey" {
+            heads.push(head);
+        }
+    }
+    Some(heads)
 }
 
 /// The values of a row. In front of them stands how long each is.
@@ -512,6 +582,41 @@ pub(crate) mod tests {
         bytes
     }
 
+    /// The same in blocks: a line that is free stands between the others, and
+    /// behind the last one what was there of a package that is gone.
+    pub fn blocks(rows: &[Vec<u8>]) -> Vec<u8> {
+        const PAGE: usize = 4096;
+        let words = |four: [u32; 4]| four.map(u32::to_le_bytes).concat();
+        let word = |text: &[u8; 4]| u32::from_le_bytes(*text);
+        let mut lines = words([word(b"RpmP"), 0, 7, 1]);
+        lines.extend(words([rows.len() as u32 + 1, 0, 0, 0]));
+        let mut behind = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let own = index as u32 + 1;
+            let mut one = words([word(b"BlbS"), own, 7, row.len() as u32]);
+            one.extend_from_slice(row);
+            while !(one.len() + 12).is_multiple_of(16) {
+                one.push(0);
+            }
+            one.extend([0; 4]);
+            one.extend((row.len() as u32).to_le_bytes());
+            one.extend(b"BlbE");
+            let first = (PAGE + behind.len()) / 16;
+            lines.extend(words([
+                word(b"Slot"),
+                own,
+                first as u32,
+                one.len() as u32 / 16,
+            ]));
+            lines.extend(words([word(b"Slot"), 0, 0, 0]));
+            behind.extend(one);
+        }
+        while lines.len() < PAGE {
+            lines.extend(words([word(b"Slot"), 0, 0, 0]));
+        }
+        [lines, behind, b"BlbSgone".to_vec()].concat()
+    }
+
     const DATABASE: &str = "/usr/lib/sysimage/rpm/rpmdb.sqlite";
 
     fn read_of(bytes: &[u8]) -> Found<Vec<Head>> {
@@ -549,6 +654,51 @@ pub(crate) mod tests {
         assert_eq!(heads[1].files.len(), 200);
         assert_eq!(heads[1].files[199].path, b"/usr/share/many/199");
         assert_eq!(heads[2].files[0].rights, None);
+    }
+
+    /// The same packages, whichever of the two forms they stand in.
+    #[test]
+    fn a_database_in_blocks_says_the_same() {
+        const PLACE: &str = "/var/lib/rpm/Packages.db";
+        let rows = [
+            package("sudo", &[("/usr/bin/sudo", 0o4755, "root", "wheel")]),
+            package("gpg-pubkey", &[]),
+            package("iputils", &[("/usr/bin/ping", 0o755, "root", "root")]),
+            package("none", &[]),
+        ];
+        let read_of_blocks = |bytes: &[u8]| {
+            let little = Little::new();
+            little.file(PLACE, 0o644, bytes);
+            read(&little.tree)
+        };
+        let whole = blocks(&rows);
+        let found = read_of_blocks(&whole);
+        assert_eq!(found, read_of(&database(&rows)));
+        assert!(matches!(&found, Found::There(heads) if heads.len() == 3));
+        assert_eq!(read_of_blocks(&blocks(&[])), Found::Absent);
+        // What is cut off is not taken for fewer packages.
+        for end in (4..whole.len() - 8).step_by(37) {
+            let found = read_of_blocks(&whole[..end]);
+            assert!(matches!(found, Found::Unread(_)), "{end}: {found:?}");
+        }
+        for at in (0..200).chain(4096..whole.len()) {
+            for byte in [0, 1, 0x7f, 0xff] {
+                let mut other = whole.clone();
+                other[at] = byte;
+                let _ = read_of_blocks(&other);
+            }
+        }
+        // Two lines for the same blocks many times over.
+        let mut often = whole.clone();
+        let line = often[32..48].to_vec();
+        for at in (48..4096).step_by(16) {
+            often[at..at + 16].copy_from_slice(&line);
+        }
+        assert!(matches!(read_of_blocks(&often), Found::Unread(_)));
+        assert!(matches!(
+            read_of_blocks(b"something else"),
+            Found::Unread(why) if why.contains("a form that is not read here")
+        ));
     }
 
     #[test]

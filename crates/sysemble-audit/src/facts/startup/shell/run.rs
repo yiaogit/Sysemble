@@ -20,7 +20,7 @@ use super::syntax::{number, Arm, Document, How, Joined, Kind, List, Loop, Node, 
 use super::syntax::{Parser, Part, Pipe, Seen, Set, Statement, Word};
 use super::variables::{Changed, Function, Value, Variables, Words};
 use super::{assigned, unmarked, whole, Command, Joint, COMMANDS_MAX, MARK};
-use crate::facts::start_names::is_new;
+use crate::facts::start_names::is_of_its_own;
 use crate::text::{has_pattern, shown};
 use crate::tree::{name, split};
 
@@ -185,6 +185,16 @@ pub(crate) fn is_of_the_shell(word: &[u8]) -> bool {
     let all = [SAYS, SILENT, OTHERS].into_iter().flatten();
     all.clone()
         .any(|own| own.as_bytes() == word && *own != "logger")
+}
+
+/// The same, and a program of that name is no other thing: `/usr/bin/getopts` is
+/// there because a standard asks for a file, and no shell starts it.
+pub(crate) fn is_only_of_the_shell(word: &[u8]) -> bool {
+    const PROGRAMS_TOO: &[&str] = &[
+        "echo", "printf", "[", "test", "true", "false", "sleep", "kill", "pwd", "logger", "help",
+        "let", "bind", "history", "enable", "suspend", "logout",
+    ];
+    is_of_the_shell(word) && !PROGRAMS_TOO.iter().any(|own| own.as_bytes() == word)
 }
 
 /// Why something is not run each time, and what is so where it is not.
@@ -502,7 +512,10 @@ impl<'a> Runner<'a> {
             for name in at_other_times.iter().map(|name| name.as_bytes()) {
                 if self.is_a_function(name) && !self.called.contains(name) {
                     let says = format!("only when it is told to `{}`", shown(name));
-                    self.call_by_itself(name, &Runs::only(says.clone(), says));
+                    let runs = Runs::only(says.clone(), says);
+                    // What it leaves is nothing to the program that was started
+                    // long before.
+                    self.apart(|it| it.call_by_itself(name, &runs));
                 }
             }
         }
@@ -1455,6 +1468,18 @@ impl<'a> Runner<'a> {
                 of_the_program.get_or_insert(self.unsure.len());
             }
         }
+        // `builtin cd x`: what the shell does by itself, whichever function is
+        // called like that.
+        let by_itself = match &fields[..] {
+            [first, second, ..] => {
+                [&b"builtin"[..], b"command"].contains(&&first.text[..])
+                    && is_only_of_the_shell(&second.text)
+            }
+            _ => false,
+        };
+        if by_itself {
+            fields.remove(0);
+        }
         let letters: usize = fields.iter().map(|field| field.text.len()).sum();
         self.spend(letters / LETTERS);
         if fields.is_empty() {
@@ -1499,7 +1524,7 @@ impl<'a> Runner<'a> {
         let mut unsure = std::mem::take(&mut self.unsure);
         let is_known = !first.contains(&MARK);
         self.known.asks_function(&first);
-        let status = match is_known && self.is_a_function(&first) {
+        let status = match is_known && !by_itself && self.is_a_function(&first) {
             true => self.where_it_is(&so, |it| it.call(&fields, joined, is_piped)),
             false => {
                 if !self.only_says(&first) {
@@ -1874,10 +1899,9 @@ impl<'a> Runner<'a> {
         let to = to.and_then(|to| match to.text.contains(&MARK) {
             // A directory that was only made for this is no other one, and
             // where it is not said it lies with what is kept for a while.
-            true => {
-                let is_new = to.text.starts_with(&[MARK]) && is_new(&to.text);
-                is_new.then(|| [b"/tmp/", &to.text[..]].concat())
-            }
+            true if !is_of_its_own(&to.text) => None,
+            true if to.text.starts_with(&[MARK]) => Some([b"/tmp/", &to.text[..]].concat()),
+            true => whole(&to.text, self.known.went.as_deref()),
             false => whole(&to.text, self.known.went.as_deref()),
         });
         let is_there = to.as_ref().and_then(|to| self.disk?.is(b'd', to));
