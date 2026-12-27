@@ -127,6 +127,7 @@ has_loader() {
     for one in "$BESIDE"/*/efi/boot/boot*.efi; do exit 0; done
     exit 1'
 }
+ours=""
 if [ -n "${DIRECT:-}" ] || ! has_loader; then
   [ ! -s "$disk.kernel" ] || cp "$disk.kernel" "$work/kernel"
   # shellcheck disable=SC2016 # ROOT is for the command, not for here
@@ -150,7 +151,9 @@ if [ -n "${DIRECT:-}" ] || ! has_loader; then
     exit 1
   fi
   number=$(jq -r '.root // ""' "$about")
-  set -- "$@" -kernel "$work/kernel" -append "root=/dev/vda${number#0} rw console=tty0 console=ttyS0 console=ttyAMA0"
+  # No boot loader says anything to it: compare.py has to know that this is ours.
+  ours="root=/dev/vda${number#0} rw console=tty0 console=ttyS0 console=ttyAMA0"
+  set -- "$@" -kernel "$work/kernel" -append "$ours"
   [ ! -s "$work/first-files" ] || set -- "$@" -initrd "$work/first-files"
   # The emulator can start one for this processor by itself. With the firmware
   # in between that of the reference of OpenEmbedded says nothing at all.
@@ -208,6 +211,7 @@ kill "$emulator" 2>/dev/null || true
 wait "$emulator" 2>/dev/null || true
 emulator=""
 if tar -tf "$work/out.raw" >/dev/null 2>&1 && tar -xf "$work/out.raw" -C "$keep" --no-same-owner && [ -s "$keep/answers/finished" ]; then
+  [ -z "$ours" ] || printf '%s\n' "$ours" >"$keep/answers/our-line"
   echo "from-inside: $system told what is there after $waited s: $(wc -l <"$keep/answers/processes") processes"
 else
   echo "from-inside: $system did not tell what is there in $waited s; the end of its console:"

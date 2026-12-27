@@ -58,9 +58,10 @@ said=$(ask greeted); rc=$?
 program unsteady 'extra=$(date +%N)'
 said=$(ask unsteady); rc=$?
 [ "$rc" = 1 ] && printf '%s' "$said" | grep -q '^FAIL again' && good "a report that is another each time is noticed" || bad "unsteady rc=$rc: $said"
-program seldom 'echo x >>"'"$TMP"'/looks"; [ "$(wc -l <"'"$TMP"'/looks")" != 6 ] || extra=fail'
+# The looks run side by side: which of them is the sixth is another matter each time.
+program seldom 'exec 9>>"'"$TMP"'/looks"; flock 9; echo x >&9; [ "$(wc -l <"'"$TMP"'/looks")" != 6 ] || extra=fail; exec 9>&-'
 said=$(ask seldom); rc=$?
-[ "$rc" = 1 ] && printf '%s' "$said" | grep -q '^FAIL again: look 6' && good "one that is another only once in a while is noticed" || bad "seldom rc=$rc: $said"
+[ "$rc" = 1 ] && printf '%s' "$said" | grep -q '^FAIL again: look [0-9]' && good "one that is another only once in a while is noticed" || bad "seldom rc=$rc: $said"
 program longer 'list=$(date +%N)'
 said=$(ask longer); rc=$?
 [ "$rc" = 1 ] && printf '%s' "$said" | grep -q '^FAIL again' && good "findings that are only in the list count as well" || bad "longer rc=$rc: $said"

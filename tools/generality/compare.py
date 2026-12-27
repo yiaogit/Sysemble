@@ -37,6 +37,9 @@ ASKS_FOR_PARTITIONS = "fstab-points-at-this-disk"
 OURS = ("/run/inside", "/tmp/run/inside", "/var/tmp/look", "/tmp/tmp/look",
         "/etc/local.d/inside.start", "/etc/what-is-there", "/etc/ssh/ssh_host_ed25519_key")
 OUR_UNIT = "what-is-there"
+# With this a finding goes on where something makes another thing of it when the
+# system starts. What it says of the disk alone stands in front.
+IS_CHANGED = re.compile(r" `[^`]+` changes that file at the start, by a list| What `[^`]+` sets `[^`]+` to is known only once it runs\.")
 IN_MEMORY = {"tmpfs", "devtmpfs", "proc", "sysfs", "ramfs", "cgroup2", "cgroup", "devpts",
              "mqueue", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs",
              "fusectl", "hugetlbfs", "autofs", "binfmt_misc", "nsfs", "selinuxfs"}
@@ -167,6 +170,14 @@ def text(path):
 
 def lines(path):
     return [line for line in (text(path) or "").splitlines() if line.strip()]
+
+
+def announced(sentence):
+    """What a finding says of the disk alone, where it goes on to say that
+    something makes another thing of that when the system starts; `None` when it
+    does not say so."""
+    found = IS_CHANGED.search(sentence)
+    return sentence[:found.start()] if found else None
 
 
 def is_below(path, place):
@@ -323,7 +334,8 @@ class Comparison:
                 found.append((self.of_a_finding(row, what, own, its), f"{name}: only outside: {row} {what}: {own[row, what]}"))
             for row, what in sorted(own.keys() & its.keys()):
                 if own[row, what] != its[row, what]:
-                    found.append((self.why("files", what.split(" ")[0]), f"{name}: {row} {what}: outside {own[row, what]!r}, inside {its[row, what]!r}"))
+                    kind = "said" if announced(own[row, what]) == its[row, what] else self.why("files", what.split(" ")[0])
+                    found.append((kind, f"{name}: {row} {what}: outside {own[row, what]!r}, inside {its[row, what]!r}"))
             for side, left in (("outside", not_listed[name]), ("inside", not_listed_inside[name])):
                 if left:
                     found.append(("OTHER", f"{name}: {left} findings {side} are not listed, so nobody compared them"))
@@ -337,6 +349,8 @@ class Comparison:
 
     def of_a_finding(self, row, what, own, its):
         """The kind of a finding that only one side has."""
+        if announced(own.get((row, what), "")) is not None:
+            return "said"
         path = what.split(" ")[0].rstrip("/") or "/"
         above = self.beneath(path)
         if above:
@@ -358,6 +372,8 @@ class Comparison:
         words = [word for word in words if not word.startswith(("BOOT_IMAGE=", "initrd="))]
         told = [json.loads(line) for line in lines(self.outside / "kernel-lines")]
         told = [one for one in told if one["default"]]
+        if words and words == (text(self.inside / "our-line") or "").split():
+            return self.add("what the kernel is told", 0, [("ours", "it was started without its boot loader, with a line of ours")])
         known = "said" if any(re.search(ABOUT["the kernel's line"], one) for one in self.sentences) else "OTHER"
         if not told:
             return self.add("what the kernel is told", 0, [(known, "nothing is known of it from outside")])
@@ -626,7 +642,7 @@ class Comparison:
                 row: ([server[name]] if name in server else [], good) for row, (name, good) in SSH.items()})
 
     def table_of(self, what, rule, rows):
-        fails = {finding.get("row") for finding in rule["findings"]}
+        fails = {finding.get("row"): finding["why"] for finding in rule["findings"]}
         same, differences = 0, []
         for row, (values, good) in rows.items():
             says = "good" if row in (rule.get("held") or []) else "bad" if row in fails else None
@@ -636,7 +652,8 @@ class Comparison:
             if says == runs:
                 same += 1
             else:
-                differences.append(("OTHER", f"{row}: {says} outside, {runs} inside ({', '.join(values)[:120]})"))
+                kind = "said" if says == "bad" and announced(fails[row]) is not None else "OTHER"
+                differences.append((kind, f"{row}: {says} outside, {runs} inside ({', '.join(values)[:120]})"))
         self.add(what, same, differences)
 
     def all(self):

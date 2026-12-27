@@ -25,13 +25,15 @@ TRIED="amazon gentoo"
 # Two more for after that: whether what was mended by those holds on systems it
 # was not mended by.
 AFTER="yocto openeuler"
+# One more, looked at for the first time when all was mended that those showed.
+LAST="photon"
 HELD="arch opensuse void haos nixos"
 # In no result of the test: the last Ubuntu that ready-made rules are written
 # for (ready-made.sh).
 OTHER="talos ubuntu-noble"
 
 die() { printf 'fetch: %s\n' "$*" >&2; exit 1; }
-[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$HELD" "$OTHER"; exit 0; }
+[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nlast: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$LAST" "$HELD" "$OTHER"; exit 0; }
 [ $# -eq 2 ] || { sed -n 2,19p "$0" >&2; exit 2; }
 system=$1 out=$2
 [ ! -e "$out" ] || die "$out is there already"
@@ -92,7 +94,7 @@ whole() { # url file
 last() { page "$1" | grep -oE "$2" | sort -uV | tail -1; }
 need() { command -v "$1" >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$2" >/dev/null; }; }
 
-url="" version="" expected="" kernel=""
+url="" version="" expected="" long="" kernel=""
 case "$system" in
   debian)
     base=https://cloud.debian.org/images/cloud/trixie/latest
@@ -161,6 +163,14 @@ case "$system" in
     version=$(page "$top/" | grep -oE 'openEuler-[0-9.]+-LTS(-SP[0-9]+)?/' | sed -E 's|^openEuler-(.*)/$|\1|' | sort -uV | tail -1)
     url=$top/openEuler-$version/virtual_machine_img/$machine/openEuler-$version-$machine.qcow2.xz
     expected=$(page "$url.sha256sum" | cut -c1-64) ;;
+  photon)
+    # A small one that is there to carry containers, by yet other people. The
+    # SHA-512 stands on its page for downloads, and in no file beside it.
+    version=5.0 url=https://packages.vmware.com/photon/5.0/GA/ami/photon-ami-5.0-dde71ec57.$machine.tar.gz
+    case "$machine" in
+      aarch64) long=038d0932ac231f1c729e9fb3d900a0894b0c7f3cd132a9b22519784dd79a4c1148cb7117a398eb59cf82fcfcf22b7cecf4b77e8824acdc8c16ac7a6f28278e42 ;;
+      x86_64) long=73f3e96922d6f6d7c279b99f1842893b89bdf9d2a3a13bea0c2fdb682b3290e54078d3f142b07c8b713a2302b8a76d6400dc32a3d0e5fd2da44b94043d9df152 ;;
+    esac ;;
   openwrt)
     version=$(page https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
     case "$machine" in
@@ -210,6 +220,7 @@ printf 'fetch: %s %s: %s\n' "$system" "$version" "$url"
 whole "$url" "$file"
 download=$(sha256sum "$file" | cut -c1-64)
 [ -z "$expected" ] || [ "$download" = "$expected" ] || die "the download is not what the index says it is"
+[ -z "$long" ] || [ "$(sha512sum "$file" | cut -c1-128)" = "$long" ] || die "the download is not what its page says it is"
 
 case "$file" in
   *.qcow2|*.img) qemu-img convert -O raw "$file" "$work/disk" ;;
@@ -220,6 +231,9 @@ case "$file" in
   *.img.xz) need xz xz-utils; xz -dc "$file" >"$work/disk" ;;
   *.img.bz2) need bzip2 bzip2; bzip2 -dc "$file" >"$work/packed" && qemu-img convert -O raw "$work/packed" "$work/disk" && rm "$work/packed" ;;
   *.raw.zst|*.ext4.zst) need zstd zstd; zstd -q -d "$file" -o "$work/disk" ;;
+  */photon-ami-*.tar.gz)
+    # The disk itself, packed.
+    tar --wildcards -xzOf "$file" '*.raw' | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
   *.tar.gz|*.tar.xz)
     # Only the files: a partition of their own, unpacked with owners, rights,
     # capabilities and ACLs, as its maker's instructions for a disk say.

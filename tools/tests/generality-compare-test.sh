@@ -97,6 +97,43 @@ make
 expect "a system that runs as its disk says has no other difference" 0 ", 0 other"
 expect "a question without an answer outside, with its reason, is said" 0 "- said: what the rules say: who-starts: not_answered outside, pass inside"
 
+# A finding that says itself what becomes of it at the start.
+later() { # what it says of the disk, what it says inside or nothing, the setting inside
+  python3 -I - "$@" <<'P'
+import json, sys
+outside, inside, runs = sys.argv[1:4]
+def put(name, why):
+    report = json.load(open(name))
+    rules = report["data"]["report"]["rules"] if "data" in report else report["rules"]
+    rule = next(rule for rule in rules if rule["id"] == "ssh-server-settings")
+    one = {"row": "MaxAuthTries", "what": "MaxAuthTries", "why": why}
+    rule.update(outcome="fail" if why else "pass", findings=[one] if why else [], count=int(bool(why)))
+    json.dump(report, open(name, "w"))
+put("first.json", outside)
+put("inside/answers/look.json", inside)
+says = open("inside/answers/sshd").read().replace("maxauthtries 6", "maxauthtries " + runs)
+open("inside/answers/sshd", "w").write(says)
+P
+}
+BY_A_LIST=' `/usr/sbin/harden` changes that file at the start, by a list that was not followed.'
+make; later "Six tries.$BY_A_LIST" "Six tries." 6
+expect "what a finding says of the start besides is said" 0 "- said: what the rules say: ssh-server-settings: MaxAuthTries"
+make; later "Six tries.$BY_A_LIST" "Four are too many." 6
+expect "another sentence is still another" 1 "- OTHER: what the rules say: ssh-server-settings: MaxAuthTries"
+make; later "Six tries.$BY_A_LIST" "" 3
+expect "one that is gone once the system runs was said to be changed" 0 "- said: what the rules say: ssh-server-settings: only outside: MaxAuthTries"
+expect "and so was the setting itself" 0 "- said: settings of the SSH server: MaxAuthTries: bad outside, good inside"
+make; later "Six tries." "" 3
+expect "without a word about it nothing was said" 1 ", 2 other"
+make; later 'It is not set. What `/usr/sbin/harden` sets `kernel.x` to is known only once it runs.' "" 3
+expect "a value that is known only once it runs was said to be" 0 ", 0 other"
+
+# Where the test starts the kernel itself, what it is told comes from the test.
+make; printf 'root=/dev/vda2 rw\n' | tee inside/answers/our-line >inside/answers/kernel-line
+expect "a line of ours is ours" 0 "- ours: what the kernel is told"
+make; printf 'root=/dev/vda2 rw\n' >inside/answers/our-line; printf 'root=/dev/vda2 rw init=/x\n' >inside/answers/kernel-line
+expect "one that is not quite ours is another" 1 "- OTHER: what the kernel is told"
+
 # Findings of the running system alone.
 finding() { # path...
   python3 -I - "$@" <<'P'

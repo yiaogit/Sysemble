@@ -252,7 +252,7 @@ fn in_blocks(file: &Reading, size: u64) -> Option<Vec<Head>> {
     let (mut heads, mut room) = (Vec::new(), PATHS_MAX);
     // Each block is there for one package only.
     let mut left = size;
-    for line in lines.chunks_exact(LINE).skip(OF_ITSELF) {
+    for line in lines.as_chunks::<LINE>().0.iter().skip(OF_ITSELF) {
         if !line.starts_with(b"Slot") {
             return None;
         }
