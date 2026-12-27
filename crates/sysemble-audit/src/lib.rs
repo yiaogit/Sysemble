@@ -36,6 +36,7 @@ mod elf;
 mod exam;
 #[cfg(unix)]
 mod facts;
+pub mod heap;
 pub mod job;
 #[cfg(all(test, unix))]
 mod little;
