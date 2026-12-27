@@ -615,9 +615,26 @@ fn what_the_start_puts_right_counts_only_until_then() {
         0o755,
         "#!/bin/sh\nmount -t tmpfs tmpfs /tmp\n",
     );
+    // It looks first whether that is so already.
+    let once = little.copy();
+    once.file(
+        "/etc/init.d/rcS",
+        0o755,
+        "#!/bin/sh\nmountpoint -q /tmp || mount -t tmpfs tmpfs /tmp\n",
+    );
+    // Where that may not come, all of it may count.
+    let perhaps = little.copy();
+    perhaps.file(
+        "/etc/init.d/rcS",
+        0o755,
+        "#!/bin/sh\n[ -b /dev/sdz ] && mount -t tmpfs tmpfs /tmp\n",
+    );
+    perhaps.tools();
+    assert_eq!(told(&perhaps, rule)[0].1, None);
     for (little, by) in [
         (by_a_list, "tmp.conf` makes it otherwise"),
         (in_memory, "rcS` mounts a tmpfs over `/tmp`"),
+        (once, "rcS` mounts a tmpfs over `/tmp`"),
     ] {
         let (_, severity, why) = told(&little, rule).remove(0);
         assert!(why.contains(by), "{why}");
@@ -976,9 +993,13 @@ fn what_others_account_for_is_not_said_to_be_nobodys() {
     little.file("/var/db/xbps/pkgdb-0.38.plist", 0o644, "x");
     let says = note(&little, rule);
     assert!(
-        says.contains("none of the package databases that are read here is on the disk"),
+        says.contains("no package database was found where they usually are"),
         "{says}"
     );
+    // A manager without what it wrote down has that somewhere, or lost it.
+    little.file("/usr/bin/apk", 0o755, linked().bytes());
+    let says = "`apk` is on the disk, and where what it installed is written down is not known";
+    assert!(note(&little, rule).contains(says));
     little.file("/usr/lib/sysimage/rpm/Packages.db", 0o644, "x");
     assert!(note(&little, rule)
         .contains("`/usr/lib/sysimage/rpm/Packages.db`) has a form that is not read here"));
@@ -1083,7 +1104,29 @@ fn a_key_that_was_made_here_is_not_everybodys() {
         0o600,
         format!("070701{}", "0".repeat(200)),
     );
-    assert!(note(&little, rule).contains("What is compressed inside of 1 file was not searched"));
+    assert!(note(&little, rule).contains("was not searched either: 1 file has something in it"));
+    // With the head that U-Boot wants in front of it, however it is packed.
+    let with_a_head =
+        |below: &[u8]| [&[0x27, 5, 0x19, 0x56][..], &[7; 60], below, &[7; 99]].concat();
+    for (number, below) in [
+        &b"070701"[..],
+        b"\xfd7zXZ\0",
+        &[0x1f, 0x8b, 8],
+        &[0x5d, 0, 0, 0x80, 0, 255, 255, 255, 255, 255, 255, 255, 255],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        little.file(&format!("/boot/uInit-{number}"), 0o600, with_a_head(below));
+        let says = format!(
+            "was not searched either: {} files have something in",
+            number + 2
+        );
+        assert!(note(&little, rule).contains(&says), "{below:?}");
+    }
+    // Its scripts are text.
+    little.file("/boot/boot.scr", 0o644, with_a_head(b"echo hello\n"));
+    assert!(note(&little, rule).contains("was not searched either: 5 files have something in"));
 }
 
 /// Found by the exam on a real system: one directory was left out by its name.
@@ -1160,6 +1203,19 @@ fn a_private_key_is_found_in_the_settings_that_hold_it() {
         (
             "/etc/netplan/61-w.yaml",
             format!("tunnels:\n  w:\n    mode: wireguard\n    keys:\n      private: \"{one}\"\n"),
+        ),
+        // One program takes all files here, and they can be another one's.
+        (
+            "/etc/NetworkManager/system-connections/62-w.yaml",
+            format!("tunnels:\n  w:\n    mode: wireguard\n    key: {one}\n"),
+        ),
+        (
+            "/etc/NetworkManager/system-connections/w.conf",
+            format!("[wireguard]\nlisten-port=1\nprivate-key={one}\n"),
+        ),
+        (
+            "/etc/NetworkManager/system-connections/w.netdev",
+            format!("[NetDev]\nKind=wireguard\n[WireGuard]\nPrivateKey={one}\n"),
         ),
         (
             "/etc/letsencrypt/accounts/a/private_key.json",
@@ -1417,7 +1473,7 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
         "Not looked at: links;",
         "8 files that tools make, 3 in `/boot/efi` and `/boot/grub`",
         "by hand",
-        "nobody loads or starts",
+        "the start goes by among it",
         "5 files are only registered",
         "whoever can write to the disk",
         // The end of it: a note has room for 400 letters.
@@ -1526,12 +1582,6 @@ fn what_a_program_that_is_there_makes_needs_no_package() {
             "/lib/modules/6.12.1/other",
         ),
         (
-            "/usr/lib/modules/6.12.1/updates/dkms/own.ko.zst",
-            "/usr/sbin/dkms",
-            true,
-            "/usr/lib/modules/6.12.1/updates/dkms/other",
-        ),
-        (
             "/boot/vmlinuz-0-rescue-0123",
             "/usr/bin/dracut",
             true,
@@ -1570,33 +1620,329 @@ fn what_a_program_that_is_there_makes_needs_no_package() {
     }
 }
 
-/// What a tool writes down about the image it put together, whatever it is
-/// called. It makes no programs.
+/// A system on which one package has these files besides those of [`good`].
+fn with_a_package(files: &str) -> Little {
+    let little = good();
+    let list = format!(
+        "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
+         /etc/init.d/rcS\n{files}"
+    );
+    little
+        .file(
+            "/var/lib/dpkg/status",
+            0o644,
+            "Package: all\nStatus: install ok installed\nVersion: 1\n",
+        )
+        .file("/var/lib/dpkg/info/all.list", 0o644, list);
+    little
+}
+
+const ORIGIN: &str = "every-file-has-an-origin";
+
+/// `dkms` keeps one of each module that it has built, and in which directory of
+/// the kernel it puts another one goes by the distribution. One that it does not
+/// know is somebody's, wherever that lies.
 #[test]
-fn what_a_tool_writes_down_about_the_image_needs_no_package() {
-    let rule = "every-file-has-an-origin";
-    let with_a_package = |files: &str| {
-        let little = good();
-        let list = format!(
-            "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
-             /etc/init.d/rcS\n{files}"
+fn a_module_is_of_dkms_when_that_has_it() {
+    const KERNEL: &str = "/usr/lib/modules/6.12.1";
+    let kept = |module: &str| format!("wifi/1.2/6.12.1/x86_64/module/{module}");
+    for place in ["extra", "updates", "updates/dkms", "kernel/net"] {
+        let path = format!("{KERNEL}/{place}/wifi.ko.zst");
+        let little = with_a_package("");
+        little.file(&path, 0o644, "x");
+        assert_eq!(says(&little, None, ORIGIN), [&path[..]]);
+        let of_dkms = format!("/var/lib/dkms/{}", kept("wifi.ko.xz"));
+        little.file(&of_dkms, 0o644, "x");
+        assert_eq!(says(&little, None, ORIGIN), ["pass"], "{place}");
+        let another = format!("{KERNEL}/{place}/wifi-more.ko");
+        little.file(&another, 0o644, "x");
+        assert_eq!(says(&little, None, ORIGIN), [&another[..]]);
+        // Built for this kernel, and not for that one.
+        little
+            .remove(&another)
+            .file("/usr/lib/modules/6.12.2/extra/wifi.ko", 0o644, "x");
+        assert_eq!(
+            says(&little, None, ORIGIN),
+            ["/usr/lib/modules/6.12.2/extra/wifi.ko"]
         );
+    }
+    let little = with_a_package("");
+    little
+        .file(
+            "/etc/dkms/framework.conf",
+            0o644,
+            "# x\ndkms_tree=\"/srv/dkms\"\n",
+        )
+        .file(&format!("/srv/dkms/{}", kept("wifi.ko")), 0o644, "x")
+        .file(&format!("{KERNEL}/extra/wifi.ko"), 0o644, "x");
+    assert_eq!(says(&little, None, ORIGIN), ["pass"]);
+}
+
+/// Many files are compiled from others when a package is installed: each has the
+/// name of its source and one more letter, or lies in a directory for these.
+#[test]
+fn what_is_compiled_from_a_packaged_file_has_its_origin() {
+    for (source, compiled, stray) in [
+        (
+            "/usr/lib/python2.7/ast.py",
+            "/usr/lib/python2.7/ast.pyc",
+            "ast2.pyc",
+        ),
+        (
+            "/usr/lib/python2.7/ast.py",
+            "/usr/lib/python2.7/ast.pyo",
+            "ast.pyx",
+        ),
+        (
+            "/usr/share/emacs/site-lisp/s.el",
+            "/usr/share/emacs/site-lisp/s.elc",
+            "t.elc",
+        ),
+        (
+            "/usr/share/lua/5.4/x.lua",
+            "/usr/share/lua/5.4/x.luac",
+            "y.luac",
+        ),
+    ] {
+        let little = with_a_package(&format!("{source}\n"));
+        little.file(source, 0o644, "x").file(compiled, 0o644, "y");
+        assert_eq!(says(&little, None, ORIGIN), ["pass"], "{compiled}");
+        let stray = format!("{}/{stray}", compiled.rsplit_once('/').unwrap().0);
+        little.file(&stray, 0o644, "y");
+        assert_eq!(says(&little, None, ORIGIN), [&stray[..]]);
+    }
+    // The source is there by a link, which no package has.
+    let little = with_a_package("/usr/share/el-src/s.el\n");
+    little
+        .file("/usr/share/el-src/s.el", 0o644, "x")
+        .link("/usr/share/el/s.el", "../el-src/s.el")
+        .file("/usr/share/el/s.elc", 0o644, "y");
+    assert_eq!(says(&little, None, ORIGIN), ["pass"]);
+}
+
+/// What a script of a package makes is in no list, and the script that takes the
+/// package away names it.
+#[test]
+fn what_a_script_of_a_package_names_is_made_by_it() {
+    let script = "#!/bin/sh\nset -e\n# not /usr/share/x/said.idx\n\
+                  if [ \"$1\" = remove ]; then\n\trm -f \"/usr/lib/$ARCH/player/plugins.idx\"\n\
+                  \tINDEX=/usr/share/x/all.idx; rm -f $INDEX\nfi\n";
+    let with = |path: &str| {
+        let little = with_a_package("/usr/share/x/one\n");
+        little
+            .file("/usr/share/x/one", 0o644, "x")
+            .file("/var/lib/dpkg/info/all.prerm", 0o755, script)
+            .file(path, 0o644, "y");
+        little
+    };
+    for path in [
+        "/usr/lib/x86_64-linux-gnu/player/plugins.idx",
+        "/usr/share/x/all.idx",
+    ] {
+        assert_eq!(says(&with(path), None, ORIGIN), ["pass"], "{path}");
+        // It makes no programs.
+        let little = with(path);
+        little.file(path, 0o755, linked().bytes());
+        assert_eq!(says(&little, None, ORIGIN), [path]);
+    }
+    for path in [
+        "/usr/share/x/said.idx",
+        "/usr/share/y/all.idx",
+        "/usr/share/x/two",
+    ] {
+        assert_eq!(says(&with(path), None, ORIGIN), [path]);
+    }
+}
+
+/// A package can move a file of another one aside, and so can whoever keeps the
+/// machine: what he puts there is his, and what was there is the package's still.
+#[test]
+fn what_is_in_the_place_of_a_file_that_was_moved_is_whose_who_moved_it() {
+    const PLACE: &str = "/usr/sbin/notify";
+    const MOVED: &str = "/usr/sbin/notify.orig";
+    for (by, wanted) in [(":", PLACE), ("another", "pass"), ("gone", PLACE)] {
+        let little = with_a_package(&format!("{PLACE}\n"));
         little
             .file(
                 "/var/lib/dpkg/status",
                 0o644,
-                "Package: all\nStatus: install ok installed\nVersion: 1\n",
+                "Package: all\nStatus: install ok installed\nVersion: 1\n\n\
+                 Package: another\nStatus: install ok installed\nVersion: 1\n",
             )
-            .file("/var/lib/dpkg/info/all.list", 0o644, list)
-            .file("/usr/lib/sysimage/any-tool/past.db", 0o644, "x");
+            .file(
+                "/var/lib/dpkg/info/another.list",
+                0o644,
+                format!("{PLACE}\n"),
+            )
+            .file(
+                "/var/lib/dpkg/diversions",
+                0o644,
+                format!("{PLACE}\n{MOVED}\n{by}\n"),
+            )
+            .file(PLACE, 0o755, "#!/bin/sh\ntrue\n")
+            .file(MOVED, 0o755, linked().bytes());
+        if by != "another" {
+            little.remove("/var/lib/dpkg/info/another.list");
+        }
+        assert_eq!(says(&little, None, ORIGIN), [wanted], "{by}");
+    }
+}
+
+/// An interpreter reads whatever it is given: that has no mark, and need not
+/// begin like a script. It runs all the same, wherever it is and whoever starts
+/// it. What a script reads in is a setting.
+#[test]
+fn what_an_interpreter_is_given_at_boot_needs_an_origin() {
+    for (line, path, wanted) in [
+        (
+            "/usr/bin/perl /var/lib/job/run.pl",
+            "/var/lib/job/run.pl",
+            true,
+        ),
+        ("/bin/sh -e /etc/job/run", "/etc/job/run", true),
+        (
+            "/usr/bin/node --title=x /srv/job/run.js",
+            "/srv/job/run.js",
+            true,
+        ),
+        ("/bin/sh -c 'echo /etc/job/run'", "/etc/job/run", false),
+        (". /etc/job/run", "/etc/job/run", false),
+        (
+            "/usr/bin/perl -e 1 /var/lib/job/run.pl",
+            "/var/lib/job/run.pl",
+            false,
+        ),
+    ] {
+        let little = with_a_package("/usr/bin/perl\n/usr/bin/node\n");
+        little
+            .file("/usr/bin/perl", 0o755, linked().bytes())
+            .file("/usr/bin/node", 0o755, linked().bytes())
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{line}\n"))
+            .file(path, 0o644, "a = 1\n");
+        let wanted = if wanted { path } else { "pass" };
+        assert_eq!(says(&little, None, ORIGIN), [wanted], "{line}");
+    }
+}
+
+/// Each boot loader has its menu somewhere else, and some have a directory of
+/// their own. What was read as a menu is one; what lies beside it is asked.
+#[test]
+fn a_menu_of_any_boot_loader_is_its_own() {
+    let menu = "default a\nlabel a\n linux /boot/vmlinuz\n append root=/dev/sda1 ro\n";
+    for (path, its_own, beside) in [
+        (
+            "/boot/extlinux/extlinux.conf",
+            "/boot/extlinux/menu.c32",
+            "/boot/more.cfg",
+        ),
+        (
+            "/boot/extlinux.conf",
+            "/boot/ldlinux.sys",
+            "/boot/ldlinux.txt",
+        ),
+        (
+            "/boot/syslinux/syslinux.cfg",
+            "/boot/syslinux/syslinux.cfg",
+            "/boot/syslinux.old",
+        ),
+    ] {
+        let little = with_a_package("");
+        little.file(path, 0o644, menu).file(its_own, 0o644, menu);
+        assert_eq!(says(&little, None, ORIGIN), ["pass"], "{path}");
+        little.file(beside, 0o644, "x");
+        assert_eq!(says(&little, None, ORIGIN), [beside]);
+    }
+    // What was made for U-Boot has a head that says so, and an initial memory disk
+    // a name, wherever its kernel is.
+    let head = [crate::facts::kernel::UBOOT, &[0; 80]].concat();
+    for (path, says_so) in [
+        ("/boot/start.scr", &head[..]),
+        ("/boot/uInitramfs-6.6", b"x"),
+        ("/usr/lib/modules/6.12.1/initrd", b"x"),
+    ] {
+        let little = with_a_package("");
+        little.file(path, 0o644, says_so);
+        assert_eq!(says(&little, None, ORIGIN), ["pass"], "{path}");
+        let other = format!("{}/start", path.rsplit_once('/').unwrap().0);
+        little.file(&other, 0o644, "x");
+        assert_eq!(says(&little, None, ORIGIN), [&other[..]]);
+    }
+}
+
+/// Whoever keeps whole systems writes something down about each: that lies beside
+/// it. Where there is something else, too, each file is asked.
+#[test]
+fn what_describes_a_system_inside_of_this_one_is_not_asked() {
+    let little = with_a_package("");
+    little
+        .file("/.states/7/tree/usr/bin/x", 0o755, "x")
+        .file("/.states/7/tree/etc/passwd", 0o644, "x")
+        .file("/.states/7/about.xml", 0o644, "<x/>\n");
+    assert_eq!(says(&little, None, ORIGIN), ["pass"]);
+    little.dir("/.states/7/more", 0o755);
+    assert_eq!(says(&little, None, ORIGIN), ["/.states/7/about.xml"]);
+}
+
+/// Two managers can have been at work here. That one's database is not read says
+/// nothing of the files that the other one accounts for.
+#[test]
+fn a_database_that_is_not_read_hides_only_what_nobody_else_has() {
+    let little = with_a_package("");
+    little.file("/var/lib/rpm/Packages", 0o644, "an older form");
+    assert_eq!(says(&little, None, ORIGIN), ["pass"]);
+    little.file("/usr/share/x/one", 0o644, "x");
+    assert_eq!(says(&little, None, ORIGIN), ["not_answered"]);
+    let why = "a package brought `/usr/share/x/one` cannot be said";
+    assert!(note(&little, ORIGIN).contains(why));
+}
+
+/// Whether a program of a package made a file that it names, or only reads it,
+/// nobody can say. So that is said, and weighs less. That a directory is called
+/// like a program says nothing yet: `python3` makes no module.
+#[test]
+fn a_file_that_a_program_may_have_made_weighs_little() {
+    let program = [&linked().bytes()[..], b"\0/usr/share/composer/state.json"].concat();
+    let little = with_a_package("/usr/bin/composer\n/usr/share/composer\n/usr/share/composer/a\n");
+    little
+        .file("/usr/bin/composer", 0o755, program)
+        .file("/usr/share/composer/a", 0o644, "x")
+        .file("/usr/share/composer/state.json", 0o644, "{}")
+        .file("/usr/share/composer/more.json", 0o644, "{}")
+        .file("/usr/share/other/state.json", 0o644, "{}");
+    let found = told(&little, ORIGIN);
+    let one = |path: &str| found.iter().find(|one| one.0 == path).unwrap();
+    let (_, weight, why) = one("/usr/share/composer/state.json");
+    assert_eq!(*weight, Some(Severity::Low), "{found:?}");
+    assert!(why.contains("`composer`, a program of a package, names this file itself"));
+    for path in [
+        "/usr/share/composer/more.json",
+        "/usr/share/other/state.json",
+    ] {
+        let (_, weight, why) = one(path);
+        assert_eq!(*weight, None, "{found:?}");
+        assert!(!why.contains("composer`"), "{why}");
+    }
+}
+
+/// What a tool writes down about the image it put together, whatever it is
+/// called. It makes no programs.
+#[test]
+fn what_a_tool_writes_down_about_the_image_needs_no_package() {
+    let rule = ORIGIN;
+    let with = |files: &str, place: &str| {
+        let little = with_a_package(files);
+        little.file(&format!("/usr/lib/sysimage/{place}/past.db"), 0o644, "x");
         little
     };
-    let little = with_a_package("");
     assert_eq!(
-        says(&little, None, rule),
+        says(&with("", "any-tool"), None, rule),
         ["/usr/lib/sysimage/any-tool/past.db"]
     );
-    let little = with_a_package("/usr/bin/any-tool\n");
+    // A directory can be called after its tool and what is in it.
+    let little = with("/usr/bin/any-tool\n", "any-tool-of-the-start");
+    little.file("/usr/bin/any-tool", 0o755, linked().bytes());
+    assert_eq!(says(&little, None, rule), ["pass"]);
+    let little = with("/usr/bin/any-tool\n", "any-tool");
     little.file("/usr/bin/any-tool", 0o755, linked().bytes());
     assert_eq!(says(&little, None, rule), ["pass"]);
     little.file("/usr/lib/sysimage/any-tool/x", 0o755, linked().bytes());
@@ -1684,4 +2030,267 @@ fn the_path_of_a_service_of_roots_leads_to_what_root_starts() {
             .link(link, "../x.service");
         assert_eq!(with(&little, rule), [wanted], "{setting}, {first}");
     }
+}
+
+/// An image for many machines has what makes one of them out of it: the first
+/// start takes away what every copy has, and makes it anew.
+#[test]
+fn what_the_first_start_takes_away_is_only_there_until_then() {
+    let rule = "no-secrets-on-disk";
+    let key = format!(
+        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n",
+        "PRIVATE"
+    );
+    let system = |lines: &str| {
+        let little = super::startup::a_service_with("", lines);
+        little
+            .file("/etc/ssh/ssh_host_ed25519_key", 0o600, &key)
+            .file(
+                "/etc/machine-id",
+                0o444,
+                "0123456789abcdef0123456789abcdef\n",
+            );
+        little
+    };
+    let told = |little: &Little| -> Vec<(String, bool, bool)> {
+        let rules = little.look(None);
+        let findings = of(&rules, rule).findings.iter();
+        let one = |one: &crate::report::Finding| {
+            let is_told = one
+                .why
+                .contains("When the system starts, `/usr/bin/own` takes it away");
+            let is_sure = one.severity == Some(crate::catalogue::Severity::Low);
+            (one.what.clone(), is_told, is_sure)
+        };
+        findings.map(one).collect()
+    };
+    let both = |number: (bool, bool), key: (bool, bool)| {
+        vec![
+            ("/etc/machine-id".to_string(), number.0, number.1),
+            ("/etc/ssh/ssh_host_ed25519_key".to_string(), key.0, key.1),
+        ]
+    };
+    for (lines, number, key) in [
+        ("true", (false, false), (false, false)),
+        (
+            "rm -f /etc/ssh/ssh_host_* /etc/machine-id",
+            (true, true),
+            (true, true),
+        ),
+        (
+            "cd /etc/ssh && rm ssh_host_*\n: > /etc/machine-id",
+            (true, true),
+            (true, true),
+        ),
+        ("rm -rf /etc/ssh", (false, false), (true, true)),
+        ("rm /etc/ssh", (false, false), (false, false)),
+        (
+            "[ -e /run/x ] && rm -v /etc/machine-id",
+            (true, false),
+            (false, false),
+        ),
+        (
+            "[ -e /run/x ] && rm -v /etc/machine-id\nrm /etc/machine-id",
+            (true, true),
+            (false, false),
+        ),
+        (
+            "echo x >> /etc/machine-id\nrm -f /etc/ssh/$(cat /run/x)",
+            (false, false),
+            (false, false),
+        ),
+    ] {
+        let mut found = told(&system(lines));
+        found.sort();
+        assert_eq!(found, both(number, key), "{lines}");
+    }
+}
+
+/// Why this file has a finding, when it has one.
+fn why_of(little: &Little, rule: &str, what: &str) -> Option<String> {
+    let rules = little.look(None);
+    let mut findings = of(&rules, rule).findings.iter();
+    let one = findings.find(|one| one.what == what);
+    one.map(|one| one.why.clone())
+}
+
+/// A package knows a file by one name, and a script of its own gave it another
+/// one: it is the same file.
+#[test]
+fn another_name_of_a_packaged_file_has_its_origin() {
+    const NAME: &str = "/usr/lib/cups/backend/usb";
+    const OF: &str = "/usr/lib/cups/backend-available/usb";
+    let little = with_a_package(&format!("{OF}\n"));
+    little.file(OF, 0o755, linked().bytes()).also(NAME, OF);
+    assert_eq!(says(&little, None, ORIGIN), ["pass"]);
+    // Nobody has either of these.
+    let little = with_a_package("");
+    little.file(OF, 0o755, linked().bytes()).also(NAME, OF);
+    assert_eq!(says(&little, None, ORIGIN), ["/usr/lib/cups/"]);
+    // One with the same in it is another file.
+    let little = with_a_package(&format!("{OF}\n"));
+    little
+        .file(OF, 0o755, linked().bytes())
+        .file(NAME, 0o755, linked().bytes());
+    let why = why_of(&little, ORIGIN, NAME).unwrap();
+    assert!(why.ends_with(&format!("It is a copy of `{OF}`.")), "{why}");
+}
+
+/// What `git` keeps of a repository is one thing, and says from where it is. That
+/// some of it are copies of what the package of `git` brings changes nothing.
+#[test]
+fn a_repository_is_one_finding_and_says_from_where_it_is() {
+    const PLACE: &str = "/usr/lib/firmware/updates";
+    let little = with_a_package(
+        "/usr/lib/firmware/one.bin\n/usr/share/git-core/templates/hooks/a.sample\n\
+         /usr/share/git-core/templates/description\n",
+    );
+    little
+        .file("/usr/lib/firmware/one.bin", 0o644, "one")
+        .file(
+            "/usr/share/git-core/templates/hooks/a.sample",
+            0o755,
+            "#!/bin/sh\ntrue a\n",
+        )
+        .file(
+            "/usr/share/git-core/templates/description",
+            0o644,
+            "Unnamed\n",
+        )
+        .file(&format!("{PLACE}/two.bin"), 0o644, "two")
+        .file(&format!("{PLACE}/.git/description"), 0o644, "Unnamed\n")
+        .file(&format!("{PLACE}/.git/HEAD"), 0o644, "ref: refs/heads/x\n")
+        .file(
+            &format!("{PLACE}/.git/hooks/a.sample"),
+            0o755,
+            "#!/bin/sh\ntrue a\n",
+        )
+        .file(
+            &format!("{PLACE}/.git/config"),
+            0o644,
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://example.org/fw.git\n",
+        );
+    assert_eq!(says(&little, None, ORIGIN), [format!("{PLACE}/")]);
+    let why = why_of(&little, ORIGIN, &format!("{PLACE}/")).unwrap();
+    for says in [
+        "any of the 4 files below it: `two.bin`, ",
+        "1 more there is a copy of packaged files.",
+        "1 of them is a copy of programs of packages, as `.git/hooks/a.sample` is of \
+         `/usr/share/git-core/templates/hooks/a.sample`.",
+        "They are what `git` got from `https://example.org/fw.git`, by what \
+         `/usr/lib/firmware/updates/.git/config` says.",
+    ] {
+        assert!(why.contains(says), "{why}");
+    }
+    // Among files that a package has only its own directory is one.
+    let little = little.copy();
+    little.file(
+        "/var/lib/dpkg/info/all.list",
+        0o644,
+        format!(
+            "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
+             /etc/init.d/rcS\n/usr/lib/firmware/one.bin\n{PLACE}/two.bin\n\
+             /usr/share/git-core/templates/hooks/a.sample\n\
+             /usr/share/git-core/templates/description\n"
+        ),
+    );
+    let own = format!("{PLACE}/.git/");
+    assert_eq!(says(&little, None, ORIGIN), [&own[..]]);
+    let why = why_of(&little, ORIGIN, &own).unwrap();
+    assert!(
+        why.contains("`git` got from `https://example.org/fw.git`"),
+        "{why}"
+    );
+}
+
+/// What a script of a package makes is in no list. Where it names a program, or
+/// goes to a directory and makes something there, the sentence says which package
+/// that is: somebody has to account for it all the same.
+#[test]
+fn a_script_of_a_package_that_may_have_made_it_is_named() {
+    let script = "#!/bin/sh\ncd /usr/src/all-headers-1\nmake scripts\n\
+                  echo '#!/bin/sh' > /usr/share/setup.sh; mkdir -p /usr/local/bin\n";
+    let with = |more: &str| {
+        let little = with_a_package("/usr/src/all-headers-1/Makefile\n/usr/share/x/one\n");
+        little
+            .file("/usr/src/all-headers-1/Makefile", 0o644, "x")
+            .file("/usr/share/x/one", 0o644, "x")
+            .file("/var/lib/dpkg/info/all:arm64.postinst", 0o755, script)
+            .file("/usr/src/all-headers-1/include/config/RELR", 0o644, "")
+            .file("/usr/share/setup.sh", 0o755, "#!/bin/sh\n")
+            .file("/usr/share/other.sh", 0o755, "#!/bin/sh\n")
+            .file("/usr/local/bin/two", 0o755, linked().bytes())
+            .file("/usr/local/bin/three", 0o755, linked().bytes());
+        if !more.is_empty() {
+            little.file("/var/lib/dpkg/info/more.postinst", 0o755, more);
+        }
+        little
+    };
+    let little = with("");
+    for (what, named) in [
+        (
+            "/usr/src/all-headers-1/include/config/RELR",
+            "`/usr/src/all-headers-1`",
+        ),
+        ("/usr/share/setup.sh", "this"),
+    ] {
+        let why = why_of(&little, ORIGIN, what).unwrap();
+        let says = format!("A script of the package `all` names {named}: that may have made it.");
+        assert!(why.ends_with(&says), "{what}: {why}");
+    }
+    // Nobody names this one, and a directory for all is no sign.
+    for what in ["/usr/share/other.sh", "/usr/local/bin/"] {
+        let why = why_of(&little, ORIGIN, what).unwrap();
+        assert!(!why.contains("may have made it"), "{what}: {why}");
+    }
+    // Which one of two, nobody knows.
+    let little = with("#!/bin/sh\nrm -f /usr/share/setup.sh\n");
+    let why = why_of(&little, ORIGIN, "/usr/share/setup.sh").unwrap();
+    assert!(!why.contains("may have made it"), "{why}");
+}
+
+/// A library brings keys to try itself out with: by the name of the place. What
+/// Python made of such a file is the same key once more. Where somebody else put
+/// one, the name says nothing.
+#[test]
+fn a_packaged_key_for_tests_weighs_little_and_counts_once() {
+    let rule = "no-secrets-on-disk";
+    let key = format!(
+        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n",
+        "PRIVATE"
+    );
+    const BELOW: &str = "/usr/lib/python3/dist-packages/x/SelfTest";
+    let little = with_a_package(&format!("{BELOW}/a.py\n/usr/lib/python3/b.py\n"));
+    little
+        .file(&format!("{BELOW}/a.py"), 0o644, &key)
+        .file(
+            &format!("{BELOW}/__pycache__/a.cpython-313.pyc"),
+            0o644,
+            &key,
+        )
+        .file("/usr/lib/python3/b.py", 0o644, &key)
+        .file("/srv/tests/c.pem", 0o644, &key);
+    let rules = little.look(None);
+    let found = &of(&rules, rule).findings;
+    let all: Vec<(&str, bool)> = found
+        .iter()
+        .map(|one| (&one.what[..], one.severity == Some(Severity::Low)))
+        .collect();
+    let first = format!("{BELOW}/a.py");
+    assert_eq!(
+        all,
+        [
+            ("/srv/tests/c.pem", false),
+            ("/usr/lib/python3/b.py", false),
+            (&first[..], true),
+        ]
+    );
+    assert!(
+        found[2].why.contains("one to try something out with")
+            && found[2].why.ends_with(&format!(
+                "So has what was made of it: `{BELOW}/__pycache__/a.cpython-313.pyc`."
+            )),
+        "{}",
+        found[2].why
+    );
 }

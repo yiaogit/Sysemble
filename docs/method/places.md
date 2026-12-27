@@ -417,8 +417,8 @@
 - `/etc`：句子对 /etc 只说程序：配置是在这台机器上写的，不从哪个包来。
 - `/var`：句子对 /var 只说程序：数据、日志、缓存是系统自己写出来的。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：容器和别的系统：里面的程序由那个镜像自己的软件包登记。
-- `/lib/apk/db`：软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。
-- `/lib/apk/db`：账里也有软件包自己的脚本，多放的一个和它们分不出来。
+- `/lib/apk/db`、`/nix/var`：软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。
+- `/lib/apk/db`、`/nix/var`：账里也有软件包自己的脚本，多放的一个和它们分不出来。
 - `/gnu/store`、`/nix/store`：这里每样东西都放在以来源命名的目录里，名字就是来历。
 
 ## 给这台机器用的每个程序，都找得到自己的解释器和库，版本也是它要的
@@ -460,7 +460,8 @@
 - `/boot`、`/efi`、`/lib/firmware`、`/usr/lib/debug`、`/usr/lib/firmware`、`/usr/lib/grub`、`/usr/lib/raspi-firmware`、`/usr/lib/syslinux`、`/usr/share/qemu`：固件、引导程序、虚拟机用的，或者只有调试信息：这台机器的 Linux 不从这里启动程序。
 - `/lib/modules`、`/usr/lib/modules`：内核模块由内核装载，不是谁启动的程序；报告的附注写明有几个没有问。它是不是给这个内核的，由“每个内核都有同版本的模块”那条规则来问。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：自成一套系统：它的程序在自己的根目录里找库，照这台机器的来看只会看错。报告会点出它们的名字，写明没有看。
-- `/usr/lib/node_modules`、`/usr/lib/python3.x/site-packages`、`/usr/lib/python3/dist-packages`、`/usr/lib/python3x/site-packages`、`/usr/local/lib/node_modules`、`/usr/local/lib/python3x/dist-packages`、`/usr/share/doc`：这里的脚本是给人读、给别的程序读进去的（说明、例子、测试、模块），第一行可以写任何解释器，没有谁拿它来启动。
+- `/usr/lib/node_modules`、`/usr/lib/python3.x/site-packages`、`/usr/lib/python3/dist-packages`、`/usr/lib/python3x/site-packages`、`/usr/local/lib/node_modules`、`/usr/local/lib/python3x/dist-packages`：这里的脚本是给人读、给别的程序读进去的（说明、例子、测试、模块），第一行可以写任何解释器，没有谁拿它来启动。
+- `/usr/share/doc`：放在这里的程序是给人看、给读程序的程序拿去试的（说明、例子、测试）：给哪种处理器的都有，要的库也不必在，没有谁从这里启动它；编译好的，在里面叫 bin 的目录照样埋。报告的附注写明有几个没有问。
 - `/etc/sv`、`/usr/lib/dracut`、`/usr/share/initramfs-tools`：这里的脚本只有一个程序会去启动：runit、dracut、initramfs-tools。盘上没有那个程序时，没有谁会启动它们；systemd、NetworkManager 等自己的目录也一样。
 
 ## 除了摆明是留给别的处理器的，每个程序和库，这台机器的处理器都能运行
@@ -498,6 +499,7 @@
 
 - `/boot`、`/efi`、`/lib/firmware`、`/usr/lib/debug`、`/usr/lib/firmware`、`/usr/lib/grub`、`/usr/lib/raspi-firmware`、`/usr/lib/syslinux`、`/usr/share/qemu`：固件、引导程序、虚拟机用的，或者只有调试信息：这台机器的 Linux 不从这里启动程序。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：自成一套系统：它的程序在自己的根目录里找库，照这台机器的来看只会看错。报告会点出它们的名字，写明没有看。
+- `/usr/share/doc`：放在这里的程序是给人看、给读程序的程序拿去试的（说明、例子、测试）：给哪种处理器的都有，要的库也不必在，没有谁从这里启动它；编译好的，在里面叫 bin 的目录照样埋。报告的附注写明有几个没有问。
 - `/usr/lib/aarch64-linux-gnu`：目录的名字写明是给那种处理器的：多架构、交叉编译的工具本来就这样放。
 
 ## 给这台机器用的每个程序，都按 PIE 编译并带 RELRO；没有程序或库会带来能执行代码的栈
@@ -537,6 +539,7 @@
 - `/boot`、`/efi`、`/lib/firmware`、`/usr/lib/debug`、`/usr/lib/firmware`、`/usr/lib/grub`、`/usr/lib/raspi-firmware`、`/usr/lib/syslinux`、`/usr/share/qemu`：固件、引导程序、虚拟机用的，或者只有调试信息：这台机器的 Linux 不从这里启动程序。
 - `/lib/modules`、`/usr/lib/modules`：内核模块由内核装载，不是谁启动的程序；报告的附注写明有几个没有问。它是不是给这个内核的，由“每个内核都有同版本的模块”那条规则来问。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：自成一套系统：它的程序在自己的根目录里找库，照这台机器的来看只会看错。报告会点出它们的名字，写明没有看。
+- `/usr/share/doc`：放在这里的程序是给人看、给读程序的程序拿去试的（说明、例子、测试）：给哪种处理器的都有，要的库也不必在，没有谁从这里启动它；编译好的，在里面叫 bin 的目录照样埋。报告的附注写明有几个没有问。
 
 ## 给这台机器用的程序和加载器，只在除了 root 和程序自己的所有者、谁都放不进东西的地方找库
 
@@ -566,6 +569,7 @@
 - `/boot`、`/efi`、`/lib/firmware`、`/usr/lib/debug`、`/usr/lib/firmware`、`/usr/lib/grub`、`/usr/lib/raspi-firmware`、`/usr/lib/syslinux`、`/usr/share/qemu`：固件、引导程序、虚拟机用的，或者只有调试信息：这台机器的 Linux 不从这里启动程序。
 - `/lib/modules`、`/usr/lib/modules`：内核模块由内核装载，不是谁启动的程序；报告的附注写明有几个没有问。它是不是给这个内核的，由“每个内核都有同版本的模块”那条规则来问。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：自成一套系统：它的程序在自己的根目录里找库，照这台机器的来看只会看错。报告会点出它们的名字，写明没有看。
+- `/usr/share/doc`：放在这里的程序是给人看、给读程序的程序拿去试的（说明、例子、测试）：给哪种处理器的都有，要的库也不必在，没有谁从这里启动它；编译好的，在里面叫 bin 的目录照样埋。报告的附注写明有几个没有问。
 - `/root`：别人进不了这个目录，也就放不进东西。
 
 ## 根上的第一个程序在，也起得来

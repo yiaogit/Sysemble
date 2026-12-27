@@ -28,7 +28,7 @@ use crate::facts::Facts;
 use crate::report::{Finding, Outcome, RuleResult};
 use crate::system::SystemDeclaration;
 use crate::text::{cut, cut_name, sentence};
-use crate::FINDINGS_MAX;
+use crate::{FINDINGS_MAX, NOTE_MAX};
 
 /// Of the findings of one rule no more are kept in memory: on a disk that
 /// everybody can write to there are millions, and no list has room for them.
@@ -300,6 +300,26 @@ pub(crate) fn upstream(id: &str) -> &'static [&'static str] {
     }
 }
 
+/// One after the other, and none in part but where it is too long by itself.
+fn together(notes: Vec<String>) -> String {
+    /// `And 12 more like these.`
+    const ROOM: usize = 32;
+    let mut all = String::new();
+    let count = notes.len();
+    for (index, note) in notes.into_iter().enumerate() {
+        let note = cut(note);
+        if all.len() + 1 + note.len() + ROOM > NOTE_MAX {
+            all.push_str(&format!(" And {} more like these.", count - index));
+            break;
+        }
+        if index > 0 {
+            all.push(' ');
+        }
+        all.push_str(&note);
+    }
+    all
+}
+
 fn finish(rule: &Rule, verdict: Verdict, system: Option<&SystemDeclaration>) -> RuleResult {
     let mut findings = verdict.findings;
     for one in &mut findings {
@@ -321,7 +341,7 @@ fn finish(rule: &Rule, verdict: Verdict, system: Option<&SystemDeclaration>) -> 
         count: count as u64,
         findings,
         accepted,
-        note: (!note.is_empty()).then(|| cut(note.join(" "))),
+        note: (!note.is_empty()).then(|| together(note)),
         held: verdict.held.into_iter().map(str::to_string).collect(),
         unanswered: verdict.unanswered.into_iter().map(str::to_string).collect(),
         ..RuleResult::unexamined(rule.id, verdict.outcome)

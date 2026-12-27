@@ -759,6 +759,15 @@ impl Examiner<'_> {
         }
     }
 
+    /// Whether this service is one of those that start by themselves. Where nobody
+    /// knows what the first program goes by, that a link stands in a list of
+    /// services says nothing: a mistake in what it reads may be none.
+    pub(super) fn is_started(&self, service: &str) -> bool {
+        let first = self.system.first.as_ref();
+        let is_known = first.is_none_or(|first| first.goes_on != GoesOn::NotKnown);
+        is_known && self.system.services.contains(service)
+    }
+
     fn fits(&self, row: &Row, goes_on: GoesOn) -> bool {
         let is_known = goes_on != GoesOn::NotKnown;
         let loader = self.system.interpreter.as_deref().unwrap_or_default();
@@ -771,7 +780,7 @@ impl Examiner<'_> {
             "APT_UPDATES" => self.apt_does_by_itself("Update-Package-Lists"),
             "APT_UPGRADES" => self.apt_does_by_itself("Unattended-Upgrade"),
             path if path.starts_with('/') => self.is_there(path.as_bytes()),
-            service => self.system.services.contains(service),
+            service => self.is_started(service),
         };
         let mut needs = row.needs.iter();
         let mut files = row.files.iter();
@@ -1064,8 +1073,9 @@ impl Examiner<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::super::fixtures::{not_noticed, systems};
+    use super::super::fixtures::{another, not_noticed, systems};
     use super::*;
+    use crate::rules::tests::linked;
 
     /// Each place of the table on a system that goes by it, with everything
     /// started that starts others: the rule sees every one.
@@ -1086,5 +1096,34 @@ mod tests {
         assert_eq!(all.find(|says| !tried.contains(says)), None);
         let mut later = NOT_BY_ROOT_AT_BOOT.iter();
         assert_eq!(later.find(|says| !tried.contains(*says)), None);
+    }
+
+    /// A link in a runlevel starts a service where the first program goes through
+    /// that directory. Where nobody knows what it does none counts as started, and
+    /// nothing is planted in what one of them reads: the rule would be right to say
+    /// nothing of it.
+    #[test]
+    fn a_service_counts_where_somebody_knows_what_the_first_program_does() {
+        for (first, is_known) in [("sysvinit", true), ("firstborn", false)] {
+            let little = another(first);
+            little
+                .file(
+                    "/etc/inittab",
+                    0o644,
+                    "id:3:initdefault:\nl3:3:wait:/etc/init.d/rc 3\n",
+                )
+                .file("/etc/init.d/rc", 0o755, "#!/bin/sh\ntrue\n")
+                .file("/etc/init.d/udev", 0o755, "#!/bin/sh\n/sbin/udevd -d\n")
+                .file("/sbin/udevd", 0o755, linked().bytes())
+                .link("/etc/rc3.d/S04udev", "../init.d/udev");
+            for (rule, says) in [
+                ("kernel-runtime-settings", "in a rule for a device"),
+                ("no-remote-shell-at-boot", "in a rule about devices"),
+            ] {
+                let (kinds, missed) = not_noticed(&little, None, rule);
+                assert_eq!(kinds.contains(says), is_known, "{first}: {rule}");
+                assert!(missed.is_empty(), "{first}:\n{}", missed.join("\n"));
+            }
+        }
     }
 }

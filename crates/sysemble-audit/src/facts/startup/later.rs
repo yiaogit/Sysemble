@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::hooks::plain_lines;
 use super::shell::{Command, Variables, Words};
+use super::starts::is_many_in_one;
 use super::systemd::words;
 use super::{Happens, How, Reader};
 use crate::tree::name;
@@ -150,7 +151,8 @@ impl Reader<'_> {
                 let mut command = vec![words[5].clone()];
                 // What it is told that it is called says nothing new, but to
                 // those that start another one or are many in one.
-                let several = [&b"tcpd"[..], b"busybox", b"toybox"].contains(&name(&words[5]));
+                let server = name(&words[5]);
+                let several = server == b"tcpd" || is_many_in_one(server);
                 command.extend(words.iter().skip(if several { 6 } else { 7 }).cloned());
                 self.for_a_connection(&path, command, index, &words[4], how);
             }

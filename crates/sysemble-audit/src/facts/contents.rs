@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::access::List;
 use super::kernel::built_for;
 use super::search::{self, WINDOW};
-use super::secrets::{is_an_archive, is_packed, private_key};
+use super::secrets::{is_a_public_key, is_an_archive, is_like_noise, is_packed, private_key, PART};
 use crate::elf::{Elf, OnDisk, MAGIC};
 use crate::text::{counted, shown};
 use crate::tree::{name, Entry, Kind, Reading, Tree};
@@ -44,7 +44,8 @@ pub(crate) struct Contents {
     pub modules: Vec<(usize, String)>,
     /// Files that were not searched for keys, for they are compressed.
     pub packed: Vec<usize>,
-    /// Files with others in them, which can be compressed there.
+    /// Files with something in them that was not searched because it is compressed
+    /// or encrypted there: they begin like an archive, or look so further in.
     pub archives: Vec<usize>,
     /// Why some that had to be searched were not, in words.
     pub not_searched: Vec<String>,
@@ -283,6 +284,8 @@ impl Contents {
 
     /// What came of the search through one file.
     fn found(&mut self, index: usize, sought: Sought) {
+        self.archives
+            .extend(sought.is_packed_inside().then_some(index));
         self.modules
             .extend(sought.built_for.map(|version| (index, version)));
         self.keys.extend(sought.key.map(|kind| (index, kind)));
@@ -359,6 +362,7 @@ impl Contents {
     fn in_order(&mut self) {
         self.packed.sort_unstable();
         self.archives.sort_unstable();
+        self.archives.dedup();
         self.keys.sort_unstable();
         self.modules.sort_unstable();
         self.unread.sort_unstable();
@@ -372,7 +376,17 @@ struct Sought<'a> {
     a_module: bool,
     key: Option<&'static str>,
     built_for: Option<String>,
+    /// It says what it is, and has nothing packed in it: a program is searched as
+    /// it is.
+    is_plain: bool,
+    /// How many parts were looked at to see what they are like, and how many of
+    /// them are like nothing.
+    parts: usize,
+    noise: usize,
 }
+
+/// One part is looked at in each of these.
+const EACH: usize = 16 * 1024;
 
 impl<'a> Sought<'a> {
     fn new(entry: &'a Entry) -> Sought<'a> {
@@ -382,7 +396,17 @@ impl<'a> Sought<'a> {
             a_module: entry.path.ends_with(b".ko"),
             key: None,
             built_for: None,
+            is_plain: false,
+            parts: 0,
+            noise: 0,
         }
+    }
+
+    /// Whether something in it is compressed or encrypted: a quarter of it looks
+    /// so, or as much as nobody has by chance.
+    fn is_packed_inside(&self) -> bool {
+        const MANY: usize = 8;
+        self.noise >= MANY || self.noise > 0 && self.noise * 4 >= self.parts
     }
 
     fn anything(&self) -> bool {
@@ -391,6 +415,14 @@ impl<'a> Sought<'a> {
 
     /// A part of the file; `Some` when nothing is left to look for.
     fn look_at(&mut self, bytes: &[u8], first: bool) -> Option<()> {
+        self.is_plain |= first && (bytes.starts_with(MAGIC) || is_a_public_key(bytes));
+        if !self.is_plain {
+            for part in bytes.chunks(EACH) {
+                let part = &part[..part.len().min(PART)];
+                self.parts += 1;
+                self.noise += usize::from(is_like_noise(part));
+            }
+        }
         if self.a_key && self.key.is_none() {
             self.key = private_key(self.path, bytes, first);
         }
@@ -432,6 +464,43 @@ mod tests {
     use super::*;
     use crate::little::Little;
     use crate::tree::walk;
+
+    /// Bytes that nothing but chance puts one behind the other.
+    fn noise(length: usize) -> Vec<u8> {
+        let mut state = 88_172_645_463_325_252_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        (0..length).map(|_| next()).collect()
+    }
+
+    /// Something packed is counted by what it looks like, wherever it begins; a
+    /// little of that in a large file is no more than a table.
+    #[test]
+    fn what_is_packed_inside_is_counted_whatever_it_is_called() {
+        let text = |length: usize| b"plain words of somebody\n".repeat(length / 24);
+        let program = crate::elf::make::Make::program(62).bytes();
+        for (says, counts) in [
+            (noise(3000), 1),
+            ([&b"own format 1.0\n"[..], &noise(300_000)].concat(), 1),
+            ([text(200_000), noise(100_000)].concat(), 1),
+            ([text(3 << 20), noise(2 << 20)].concat(), 1),
+            (text(300_000), 0),
+            ([text(900_000), noise(3000)].concat(), 0),
+            ([program, noise(300_000)].concat(), 0),
+            (noise(500), 0),
+        ] {
+            let little = Little::new();
+            little.file("/usr/share/x/blob", 0o644, &says);
+            let entries = walk(&little.tree).entries;
+            let found = read(&little.tree, &entries);
+            assert_eq!(found.archives.len(), counts, "{}", says.len());
+            assert!(found.packed.is_empty());
+        }
+    }
 
     fn key(behind: usize) -> Vec<u8> {
         let mut bytes = vec![b'x'; behind];

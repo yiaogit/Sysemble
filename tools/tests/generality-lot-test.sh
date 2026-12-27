@@ -45,4 +45,12 @@ expect "each can come, and each release of it" test "$(printf '%s\n' "$drawn" | 
 expect "more can be asked for" test "$(draw "$(commit 1)" 5 | wc -l)" -eq 5
 expect "too few are said to be" bash -c "! LOT_INDEX='$work/index' bash '$lot' '$(commit 1)' '$work/list' 6 2>/dev/null"
 expect "half a number is none" bash -c "! LOT_INDEX='$work/index' bash '$lot' 0123abc '$work/list' 2>/dev/null"
+# The whole disks that fetch.sh has for this.
+known=$(bash "$here/../generality/fetch.sh" --list | sed -n 's/^draw: //p' | tr ' ' '\n' | sort)
+disks() { bash "$lot" --disks "$@"; }
+expect "all disks are put into an order" test "$(disks "$(commit 1)" | sort)" = "$known"
+expect "the same tree has the same order" test "$(disks "$(commit 1)")" = "$(disks "$(commit 1)")"
+expect "so many of the first" test "$(disks "$(commit 1)" 2)" = "$(disks "$(commit 1)" | head -n 2)"
+expect "each of them can be the first" test "$(for n in $(seq 1 60); do disks "$(commit "$n")" 1; done | sort -u)" = "$known"
+expect "half a number is none here either" bash -c "! bash '$lot' --disks 0123abc 2>/dev/null"
 exit "$failed"

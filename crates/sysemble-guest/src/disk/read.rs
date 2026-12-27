@@ -1,9 +1,10 @@
 //! One look at one disk, from the job to the answer.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sysemble_audit::job::{AnswerFile, Job, DRAFT_FILE, FINDINGS_FILE, REPORT_FILE};
 use sysemble_audit::report::{self, Openscap, Outcome, Report, RuleResult, Took, REPORT_VERSION};
@@ -19,6 +20,11 @@ use crate::exit;
 /// So many limits are written out. The system's own fstab can bring any
 /// number of them.
 const LIMITS_MAX: usize = 60;
+/// After so much time since the beginning no more copies are made for the exam:
+/// who waits for the answer gives up after ten minutes, and what was found until
+/// then is worth more than nothing. OpenSCAP comes after it, and needs some too.
+const EXAM_UNTIL: Duration = Duration::from_secs(480);
+const WITH_OPENSCAP: Duration = Duration::from_secs(330);
 
 pub struct Options {
     judged: PathBuf,
@@ -108,7 +114,7 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
     let wanted = job.system.as_ref().and_then(|system| system.root_partition);
     let mut limits = Vec::new();
     let mounted = Mounted::find(&device, work.path(), wanted, &mut limits)?;
-    let unlike = mounted.unlike();
+    let (unlike, perhaps) = (mounted.unlike(), mounted.perhaps);
     let (tree, mut disk, left_out) = (mounted.tree, mounted.disk, mounted.left_out);
     let mut took = Took {
         mount: millis(started),
@@ -132,7 +138,7 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
         partition_ids: &mounted.ids,
         beside: &mounted.beside,
     };
-    let mut seen = sysemble_audit::look(&look);
+    let mut seen = sysemble_audit::look_with(&look, mounted.starts);
     let draft = job.draft.then(|| sysemble_audit::draft(&look));
     took.rules = millis(at);
 
@@ -144,7 +150,18 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
         let examined = attempt(|| {
             let (draw, mut own) = (draw.as_ref().map_err(String::clone)?, tree.copies()?);
             limits.append(&mut own.limits);
-            let drawn = sysemble_audit::examine(&mut seen, &look, draw, || own.fresh())?;
+            let until = match job.openscap {
+                Some(_) => WITH_OPENSCAP,
+                None => EXAM_UNTIL,
+            };
+            let fresh = || match started.elapsed() < until {
+                true => own.fresh(),
+                false => Err(format!(
+                    "there was no time left after {} s",
+                    until.as_secs()
+                )),
+            };
+            let drawn = sysemble_audit::examine(&mut seen, &look, draw, fresh)?;
             Ok((own, drawn))
         });
         match examined.and_then(|done| done) {
@@ -189,15 +206,17 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
     }
     let (mut openscap, more) = openscap.unzip();
 
-    if !unlike.is_empty() {
-        nothing_passes(&mut seen.rules, openscap.as_mut());
+    if !unlike.is_empty() || !perhaps.is_empty() {
+        nothing_passes(&mut seen.rules, openscap.as_mut(), !unlike.is_empty());
     }
-    for why in unlike.iter().rev() {
-        let more = format!(
-            "at its next start the system finds other files than were looked at, so no rule passes: {why}"
-        );
-        limits.insert(0, more);
-    }
+    let unlike = unlike.iter().map(|why| ("finds", why));
+    let perhaps = perhaps.iter().map(|why| ("may find", why));
+    let first = unlike.chain(perhaps).map(|(finds, why)| {
+        format!(
+            "at its next start the system {finds} other files than were looked at, so no rule passes: {why}"
+        )
+    });
+    limits.splice(0..0, first);
 
     disk.files = seen.files;
     disk.directories = seen.directories;
@@ -215,6 +234,9 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
         count(Outcome::NotAnswered),
         millis(started)
     ));
+    // Two scripts can do the same, and one can do it twice.
+    let mut said = HashSet::new();
+    limits.retain(|limit| said.insert(limit.clone()));
     let mut limits = in_bounds(limits);
     limits.extend(seen.limits);
     let list = report::list(&seen.rules);
@@ -242,17 +264,19 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
 }
 
 /// The files that were looked at are not those the system finds at its next
-/// start. That nothing was found in them says nothing.
-fn nothing_passes(rules: &mut [RuleResult], openscap: Option<&mut Openscap>) {
-    const WHY: &str =
-        "The system finds other files when it starts than were looked at; the first limit says why.";
+/// start, or may not be. That nothing was found in them says nothing.
+fn nothing_passes(rules: &mut [RuleResult], openscap: Option<&mut Openscap>, is_sure: bool) {
+    let why = format!(
+        "The system {} other files when it starts than were looked at; the first limit says why.",
+        if is_sure { "finds" } else { "may find" }
+    );
     for rule in rules {
         rule.unanswered.append(&mut rule.held);
         if rule.outcome == Outcome::Pass {
             rule.outcome = Outcome::NotAnswered;
             rule.note = Some(match rule.note.take() {
-                Some(note) => one_line(&format!("{WHY} {note}")),
-                None => WHY.to_string(),
+                Some(note) => one_line(&format!("{why} {note}")),
+                None => why.clone(),
             });
         }
     }
@@ -346,7 +370,7 @@ mod tests {
             rule(Outcome::Fail, &["a row"], None),
             rule(Outcome::NotApplicable, &[], None),
         ];
-        nothing_passes(&mut rules, None);
+        nothing_passes(&mut rules, None, true);
         let outcomes: Vec<Outcome> = rules.iter().map(|rule| rule.outcome).collect();
         assert_eq!(
             outcomes,

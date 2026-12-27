@@ -186,7 +186,13 @@ pub(super) fn named(path: &[u8]) -> Option<Named> {
             && part.iter().filter(|b| **b == MARK).count() == 2
     };
     let rest = path.strip_prefix(b"/")?;
-    let (first, more) = match rest.iter().position(|b| *b == b'/') {
+    // What stands between marks is no part of the path: `/$(cat /run/x)`.
+    let mut inside = false;
+    let end = rest.iter().position(|b| {
+        inside ^= *b == MARK;
+        *b == b'/' && !inside
+    });
+    let (first, more) = match end {
         Some(at) => (&rest[..at], Some(&rest[at + 1..])),
         None => (rest, None),
     };

@@ -281,6 +281,9 @@ pub(super) struct Script<'r> {
     pub missing: BTreeSet<String>,
     /// Blocks of the disk that it reads instead of a file.
     pub blocks: BTreeSet<String>,
+    /// Files with a menu that it goes on with instead of its own, and whether it
+    /// surely does: `configfile`.
+    pub goes_on: Vec<(String, bool)>,
     /// The file U-Boot has in its memory.
     loaded: String,
     /// Those among them that look like an initial memory disk.
@@ -334,8 +337,8 @@ impl<'r> Script<'r> {
         nodes
     }
 
-    /// The kernel an entry starts; `None` when it starts something else.
-    pub fn chosen(&self, body: &Body) -> Option<Start> {
+    /// What an entry does when it is chosen.
+    pub fn chosen(&self, body: &Body) -> Script<'r> {
         let mut inner = Script {
             variables: self.variables.clone(),
             functions: self.functions.clone(),
@@ -345,11 +348,7 @@ impl<'r> Script<'r> {
             ..Script::default()
         };
         inner.go(&body.0, true, &mut Vec::new(), 1);
-        let start = inner.starts.pop()?;
-        Some(Start {
-            searches: inner.searches,
-            ..start
-        })
+        inner
     }
 
     fn value(&self, name: &str) -> Option<String> {
@@ -677,11 +676,36 @@ impl<'r> Script<'r> {
                 }
             }
             "source" | "." => {
-                let file = rest.first().map(String::as_str).unwrap_or_default();
-                if let Some(text) = self.asked_for(file, certain) {
+                // U-Boot has only the place in its memory where a file is.
+                let named = rest.first().cloned().unwrap_or_default();
+                let file = Some(&self.loaded).filter(|loaded| !loaded.is_empty());
+                let file = file.cloned().unwrap_or(named);
+                if let Some(text) = self.asked_for(&file, certain) {
                     let nodes = self.parsed(&text);
                     self.go(&nodes, certain, menu, deep + 1);
                 }
+            }
+            // U-Boot: the commands are what these variables hold. What it has of
+            // its own is on no disk, and may tell the kernel anything.
+            "run" => {
+                for name in rest {
+                    let others = self.several.get(name).cloned().unwrap_or_default();
+                    let own = self.value(name).unwrap_or_default();
+                    let is_sure = certain && known && others.is_empty();
+                    if own.is_empty() && others.is_empty() {
+                        let told = self.value("bootargs").unwrap_or_default();
+                        self.several
+                            .insert("bootargs".to_string(), BTreeSet::from([told]));
+                    }
+                    for text in others.into_iter().chain([own]) {
+                        let nodes = self.parsed(&text);
+                        self.go(&nodes, is_sure, menu, deep + 1);
+                    }
+                }
+            }
+            "eval" => {
+                let nodes = self.parsed(&rest.join(" "));
+                self.go(&nodes, certain && known, menu, deep + 1);
             }
             name if name.ends_with("load") && !rest.is_empty() => {
                 self.loaded.clone_from(&rest[rest.len() - 1]);
@@ -695,6 +719,11 @@ impl<'r> Script<'r> {
                 }
             }
             "blscfg" => menu.push(Entry::default()),
+            "configfile" | "normal" => {
+                let file = rest.last().filter(|word| !word.starts_with("--"));
+                self.goes_on
+                    .extend(file.map(|file| (file.clone(), certain)));
+            }
             "search" | "search.fs_uuid" | "search.fs_label" if certain && known => {
                 self.searches.extend(looked_for(words));
             }
@@ -842,7 +871,7 @@ mod tests {
         let Inside::Body(body) = &script.menu[0].inside else {
             panic!("an entry")
         };
-        let start = script.chosen(body).unwrap();
+        let start = script.chosen(body).starts.pop().unwrap();
         assert_eq!(start.kernel, "/k1");
         assert_eq!(start.words, ["root=/a", "quiet", "x=y z", "vt=7"]);
     }

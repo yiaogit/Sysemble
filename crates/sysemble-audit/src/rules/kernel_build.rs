@@ -16,10 +16,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::kernel::without_a_kernel;
 use super::table::{row, verdict, Answer, Row};
 use super::Verdict;
 use crate::catalogue::Severity;
-use crate::facts::kernel::{Config, Modules, NO_KERNEL};
+use crate::facts::kernel::{Config, Modules};
 use crate::facts::kernel_line::Word;
 use crate::facts::modprobe::{asked, Asked, Driver};
 use crate::facts::startup::by_a_list::ByAList;
@@ -128,7 +129,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_STRICT_MODULE_RWX", "CONFIG_DEBUG_SET_MODULE_RONX"]), (4, 6), All).with_modules(),
     build(row!("CONFIG_DEBUG_WX", Medium,
         "The kernel looks for memory that is both written to and run when it starts",
-        "Memory that the kernel leaves open in that way when it starts goes unseen.",
+        "Memory that can be both written to and run, and that the kernel left so when it started, goes unseen.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R15"], ["kernel_config_debug_wx"]),
         Wanted::On(&["CONFIG_CHECK_WX", "CONFIG_DEBUG_WX"]), (4, 10), Wide),
     build(row!("CONFIG_VMAP_STACK", Medium,
@@ -138,7 +139,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_VMAP_STACK"]), (4, 14), Wide),
     build(row!("CONFIG_SCHED_STACK_END_CHECK", Medium,
         "The kernel notices when a stack has grown over its end",
-        "It goes on with other data than its own.",
+        "A stack of the kernel that has grown over its end goes unseen, and the kernel goes on with other data than its own.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R15"], ["kernel_config_sched_stack_end_check"]),
         // With a gap behind the stack the processor notices it.
         Wanted::On(&["CONFIG_SCHED_STACK_END_CHECK", "CONFIG_VMAP_STACK"]), (3, 18), All),
@@ -149,7 +150,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_STACKPROTECTOR_STRONG", "CONFIG_CC_STACKPROTECTOR_STRONG", "CONFIG_CC_STACKPROTECTOR_AUTO"]), (3, 14), All),
     build(row!("CONFIG_FORTIFY_SOURCE", Medium,
         "The kernel checks the length of what it copies where it knows it",
-        "A copy that is too long goes through.",
+        "A copy inside the kernel that is too long goes through, also where the length is known.",
         [etsi "MI-ISO-7", nist "SI-16", anssi "R15"], ["kernel_config_fortify_source"]),
         Wanted::On(&["CONFIG_FORTIFY_SOURCE"]), (4, 13), Wide),
     build(row!("CONFIG_HARDENED_USERCOPY", Medium,
@@ -159,12 +160,12 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_HARDENED_USERCOPY"]), (4, 8), All),
     build(row!("CONFIG_HARDENED_USERCOPY_FALLBACK", Medium,
         "Copies to and from programs that fail the check are stopped, not only written down",
-        "A copy of something that was never meant for programs is written down and goes through.",
+        "A copy of something in the kernel that was never meant for programs is only written down, and goes through.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R15"], ["kernel_config_hardened_usercopy_fallback"]),
         Off(&["CONFIG_HARDENED_USERCOPY_FALLBACK"]), EVER, All),
     build(row!("CONFIG_INIT_ON_ALLOC_DEFAULT_ON", Medium,
         "Memory is empty when the kernel hands it out",
-        "What was in it before can get out where the kernel forgets to fill what it hands on.",
+        "What was in a piece of memory before can get out where the kernel forgets to fill what it hands on.",
         [etsi "MI-ISO-2", nist "SC-4"], []),
         // What is emptied when it comes back is empty when it goes out.
         Wanted::On(&["CONFIG_INIT_ON_ALLOC_DEFAULT_ON", "CONFIG_INIT_ON_FREE_DEFAULT_ON"]), (5, 3), All),
@@ -178,18 +179,18 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_INIT_ON_FREE_DEFAULT_ON"]), (5, 3), All),
     build(row!("CONFIG_INIT_STACK_ALL_ZERO", Medium,
         "Variables on the kernel's stack are empty when a function begins",
-        "What another function left there can get out, or be taken for a value.",
+        "What another function of the kernel left on the stack can get out, or be taken for a value.",
         [etsi "MI-ISO-7", nist "SI-16", anssi "R21"], ["kernel_config_gcc_plugin_structleak", "kernel_config_gcc_plugin_structleak_byref_all"]),
         Wanted::On(&["CONFIG_INIT_STACK_ALL_ZERO", "CONFIG_INIT_STACK_ALL_PATTERN", "CONFIG_INIT_STACK_ALL",
                      "CONFIG_GCC_PLUGIN_STRUCTLEAK_BYREF_ALL"]), (4, 14), All),
     build(row!("CONFIG_KSTACK_ERASE", Low,
         "The kernel's stack is emptied after every call",
-        "What a call leaves there stays until something else is written over it.",
+        "What a call of the kernel leaves on its stack stays there until something else is written over it.",
         [etsi "MI-ISO-7", nist "SI-16", anssi "R21"], ["kernel_config_gcc_plugin_stackleak"]),
         Wanted::On(&["CONFIG_KSTACK_ERASE", "CONFIG_GCC_PLUGIN_STACKLEAK"]), (4, 20), Wide),
     build(row!("CONFIG_ZERO_CALL_USED_REGS", Low,
         "Registers are emptied when a function of the kernel returns",
-        "What is left in them helps to put an attack together.",
+        "What a function of the kernel leaves in the registers of the processor helps to put an attack together.",
         [etsi "MI-ISO-7", nist "SI-16"], []),
         Wanted::On(&["CONFIG_ZERO_CALL_USED_REGS"]), (5, 15), Wide),
     build(row!("CONFIG_RANDSTRUCT", Low,
@@ -200,7 +201,7 @@ pub(crate) const TABLE: &[Build] = &[
                      "CONFIG_GCC_PLUGIN_RANDSTRUCT"]), (4, 13), All),
     build(row!("CONFIG_GCC_PLUGIN_LATENT_ENTROPY", Low,
         "The kernel gathers chance from its own start",
-        "Small systems can have little of it at their first start, when they make their keys.",
+        "Small systems can have gathered little chance (entropy) at their first start, when they make their keys.",
         [etsi "MI-CRYP", nist "SC-12", anssi "R21"], ["kernel_config_gcc_plugin_latent_entropy"]),
         // Since 5.4 a kernel makes its own chance when somebody waits for it.
         Wanted::On(&["CONFIG_GCC_PLUGIN_LATENT_ENTROPY"]), (4, 9), All).until((5, 4)),
@@ -213,7 +214,7 @@ pub(crate) const TABLE: &[Build] = &[
     // ---- The kernel's own store of memory.
     build(row!("CONFIG_SLAB_FREELIST_RANDOM", Medium,
         "Pieces of memory are handed out in no order anybody can foresee",
-        "An attack can tell what will lie next to what.",
+        "An attack can tell which piece of the kernel's memory will lie next to which.",
         [etsi "MI-ISO-7", nist "SC-30(2)", anssi "R17"], ["kernel_config_slab_freelist_random"]),
         Wanted::On(&["CONFIG_SLAB_FREELIST_RANDOM"]), (4, 7), All),
     build(row!("CONFIG_SLAB_FREELIST_HARDENED", Medium,
@@ -223,28 +224,28 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_SLAB_FREELIST_HARDENED"]), (4, 14), All),
     build(row!("CONFIG_SLAB_MERGE_DEFAULT", Low,
         "Pieces of memory for different things are kept apart",
-        "A mistake with one kind can reach the others.",
+        "The kernel keeps things of different kinds in one store: a mistake with one kind can reach the others.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R17"], ["kernel_config_slab_merge_default"]),
         Off(&["CONFIG_SLAB_MERGE_DEFAULT"]), (4, 13), All),
     build(row!("CONFIG_SLUB_DEBUG", Low,
         "The kernel can be told to check its store of memory",
-        "These checks against wrong writes cannot be switched on, even when they are needed.",
+        "The kernel's checks of its store of memory against wrong writes cannot be switched on, even when they are needed.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R17"], ["kernel_config_slub_debug"]),
         // The other store of older kernels had checks of its own.
         Wanted::On(&["CONFIG_SLUB_DEBUG", "CONFIG_DEBUG_SLAB"]), EVER, All),
     build(row!("CONFIG_RANDOM_KMALLOC_CACHES", Low,
         "Memory for the same size comes from one of several stores",
-        "An attack can put its own data where it knows other data will be.",
+        "An attack can put its own data into the kernel's memory where it knows that other data of the same size will be.",
         [etsi "MI-ISO-7", nist "SC-30(2)"], []),
         Wanted::On(&["CONFIG_KMALLOC_PARTITION_CACHES", "CONFIG_RANDOM_KMALLOC_CACHES"]), (6, 6), All),
     build(row!("CONFIG_SHUFFLE_PAGE_ALLOCATOR", Low,
         "Pages of memory can be handed out in no order anybody can foresee",
-        "An attack can tell what will lie next to what.",
+        "An attack can tell which pages of memory the kernel hands out next, and what will lie beside them.",
         [etsi "MI-ISO-7", nist "SC-30(2)"], []),
         Wanted::On(&["CONFIG_SHUFFLE_PAGE_ALLOCATOR"]), (5, 2), All),
     build(row!("CONFIG_COMPAT_BRK", Medium,
         "The heap of a program begins at another address each time",
-        "It begins right behind the program, and many old ones always lie at the same address.",
+        "The heap of a program begins right behind it, and many old programs always lie at the same address.",
         [etsi "MI-ISO-7", nist "SC-30(2)", anssi "R17"], ["kernel_config_compat_brk"]),
         Off(&["CONFIG_COMPAT_BRK"]), EVER, All),
     build(row!("CONFIG_DEFAULT_MMAP_MIN_ADDR", Medium,
@@ -265,61 +266,61 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_RANDOMIZE_MEMORY"]), (4, 8), X86With64),
     build(row!("CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT", Low,
         "The kernel's stack begins at another place at every call",
-        "Where things lie on the stack is the same at every call.",
+        "Where things lie on the kernel's stack is the same at every call.",
         [etsi "MI-ISO-7", nist "SC-30(2)"], []),
         Wanted::On(&["CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT"]), (5, 13), Wide),
     build(row!("CONFIG_LEGACY_VSYSCALL_NONE", Low,
         "No code lies at a fixed address in every program",
-        "That page is at the same place everywhere, for programs from before 2012.",
+        "A page with code lies at the same address in every program, for those from before 2012.",
         [etsi "MI-ISO-7", nist "SC-30(2)", anssi "R15"],
         ["kernel_config_legacy_vsyscall_none", "kernel_config_legacy_vsyscall_emulate", "kernel_config_legacy_vsyscall_xonly"]),
         Wanted::On(&["CONFIG_LEGACY_VSYSCALL_NONE"]), (4, 4), X86With64).about("CONFIG_X86_VSYSCALL_EMULATION"),
     build(row!("CONFIG_X86_VSYSCALL_EMULATION", Low,
         "The kernel cannot make a page at a fixed address for old programs",
-        "The page is there, or a start with `vsyscall=` brings it back.",
+        "The page with code at the same address in every program is there, or a start with `vsyscall=` brings it back.",
         [etsi "MI-ISO-7", nist "SC-30(2)", anssi "R15"], ["kernel_config_x86_vsyscall_emulation"]),
         Off(&["CONFIG_X86_VSYSCALL_EMULATION"]), EVER, X86With64),
     build(row!("CONFIG_COMPAT_VDSO", Low,
         "The page the kernel gives to every program lies at another address each time",
-        "It is at a fixed address, for the sake of old C libraries.",
+        "The page that the kernel gives to every program is at a fixed address, for the sake of old C libraries.",
         [etsi "MI-ISO-7", nist "SC-30(2)", anssi "R15"], ["kernel_config_compat_vdso"]),
         // Since 3.15 it takes the page away from 32-bit programs.
         Off(&["CONFIG_COMPAT_VDSO"]), EVER, X86).until((3, 15)),
     build(row!("CONFIG_ARM64_SW_TTBR0_PAN", Low,
         "The kernel cannot reach the memory of programs by accident, on older processors either",
-        "Processors before ARMv8.1 cannot forbid that themselves: an address that leads there makes the kernel work with what a program wrote.",
+        "Processors before ARMv8.1 cannot keep the kernel from the memory of programs by themselves: an address that leads there makes it work with what a program wrote.",
         [etsi "MI-ISO-2", nist "SI-16", anssi "R27"], ["kernel_config_arm64_sw_ttbr0_pan"]),
         Wanted::On(&["CONFIG_ARM64_SW_TTBR0_PAN"]), (4, 10), Arm64),
     // ---- What the processor itself gives away.
     build(row!("CONFIG_MITIGATION_PAGE_TABLE_ISOLATION", Medium,
         "The kernel's memory is taken away while a program runs",
-        "On processors with that fault a program can read the kernel's memory.",
+        "On processors with the fault called Meltdown a program can read the kernel's memory.",
         [etsi "MI-ISO-6", nist "SC-39", anssi "R25"], ["kernel_config_page_table_isolation"]),
         Wanted::On(&["CONFIG_MITIGATION_PAGE_TABLE_ISOLATION", "CONFIG_PAGE_TABLE_ISOLATION"]), (4, 15), X86With64),
     build(row!("CONFIG_UNMAP_KERNEL_AT_EL0", Medium,
         "The kernel's memory is taken away while a program runs",
-        "On processors with that fault a program can read the kernel's memory.",
+        "On processors with the fault called Meltdown a program can read the kernel's memory.",
         [etsi "MI-ISO-6", nist "SC-39", anssi "R27"], ["kernel_config_unmap_kernel_at_el0"]),
         Wanted::On(&["CONFIG_UNMAP_KERNEL_AT_EL0"]), (4, 16), Arm64),
     build(row!("CONFIG_MITIGATION_RETPOLINE", Medium,
         "Jumps of the kernel are built so that a program cannot steer them",
-        "On processors with that fault and no measure of their own, a program can have code of the kernel tried out, and read what that leaves.",
+        "On processors with the fault called Spectre and no measure of their own, a program can have code of the kernel tried out, and read what that leaves.",
         [etsi "MI-ISO-6", nist "SC-39", anssi "R15"], ["kernel_config_retpoline"]),
         Wanted::On(&["CONFIG_MITIGATION_RETPOLINE", "CONFIG_RETPOLINE"]), (4, 15), X86),
     build(row!("CONFIG_CPU_MITIGATIONS", Medium,
         "The kernel works around the known faults of processors",
-        "Measures against them are not built in.",
+        "The kernel has no measures against the known faults of processors built in.",
         [etsi "MI-ISO-6", nist "SC-39"], []),
         Wanted::On(&["CONFIG_CPU_MITIGATIONS", "CONFIG_SPECULATION_MITIGATIONS"]), (5, 19), X86),
     // ---- When something is wrong already.
     build(row!("CONFIG_BUG", Medium,
         "The kernel says where it found itself in the wrong",
-        "It says nothing about smaller mistakes of its own and goes on, and after a big one it does not name the place in its source.",
+        "The kernel says nothing about smaller mistakes of its own and goes on, and after a big one it does not name the place in its source.",
         [etsi "MI-ISO-2", nist "SI-11", anssi "R19"], ["kernel_config_bug"]),
         Wanted::On(&["CONFIG_BUG"]), EVER, All),
     build(row!("CONFIG_BUG_ON_DATA_CORRUPTION", Medium,
         "The kernel stops when it finds its own data broken",
-        "It writes a line about it at most, and goes on.",
+        "Where the kernel finds its own data broken it writes a line about it at most, and goes on.",
         [etsi "MI-ISO-2", nist "SI-7", anssi "R16"], ["kernel_config_bug_on_data_corruption"]),
         Wanted::On(&["CONFIG_BUG_ON_DATA_CORRUPTION"]), (4, 10), All),
     build(row!("CONFIG_LIST_HARDENED", Low,
@@ -334,7 +335,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_DEBUG_CREDENTIALS"]), (2, 6), All).until((6, 7)),
     build(row!("CONFIG_DEBUG_NOTIFIERS", Low,
         "The kernel checks whom it is about to call",
-        "A list that was written over can make it call something else.",
+        "The kernel keeps lists of what it has to call: one that was written over can make it call something else.",
         [etsi "MI-ISO-2", nist "SI-7", anssi "R16"], ["kernel_config_debug_notifiers"]),
         Wanted::On(&["CONFIG_DEBUG_NOTIFIERS"]), (2, 6), All),
     build(row!("CONFIG_DEBUG_SG", Low,
@@ -344,7 +345,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_DEBUG_SG"]), (2, 6), All),
     build(row!("CONFIG_PANIC_ON_OOPS", Low,
         "The kernel starts anew after a mistake of its own",
-        "It goes on in a state nobody has thought of, and an attack gets to try again.",
+        "After a mistake of its own the kernel goes on in a state nobody has thought of, and an attack gets to try again.",
         [etsi "MI-CSFR", nist "SC-24", anssi "R19"], ["kernel_config_panic_on_oops"]),
         Wanted::On(&["CONFIG_PANIC_ON_OOPS"]), (3, 5), All),
     // R19 of ANSSI's guide asks for `-1`, which holds here, and says that it is
@@ -352,7 +353,7 @@ pub(crate) const TABLE: &[Build] = &[
     // that number is not named.
     build(row!("CONFIG_PANIC_TIMEOUT", Low,
         "A kernel that has stopped starts again by itself within ten minutes",
-        "The system stands still until somebody comes, unless the machine has a watchdog that is in use.",
+        "A system whose kernel has stopped stands still until somebody comes, unless the machine has a watchdog that is in use.",
         [etsi "MI-CSFR", nist "SC-24"], ["kernel_config_panic_timeout"]),
         Seconds("CONFIG_PANIC_TIMEOUT", 600), (3, 14), All),
     // ---- What programs may ask of it.
@@ -368,7 +369,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_SECURITY"]), EVER, All),
     build(row!("CONFIG_SECURITY_WRITABLE_HOOKS", Low,
         "Security modules cannot be switched off while the system runs",
-        "One write in the kernel can take away all they forbid.",
+        "One write in the kernel can take away all that its security modules forbid.",
         [etsi "MI-ISO-5", nist "AC-3", anssi "R20"], ["kernel_config_security_writable_hooks"]),
         Off(&["CONFIG_SECURITY_WRITABLE_HOOKS"]), (4, 12), All),
     build(row!("CONFIG_SECURITY_YAMA", Medium,
@@ -388,17 +389,17 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_SECURITY_LOCKDOWN_LSM"]), (5, 4), All).asked_as("lockdown"),
     build(row!("CONFIG_SECURITY_DMESG_RESTRICT", Medium,
         "Only root reads the kernel's messages",
-        "They tell which faults the machine has, and some give away where something lies in the kernel.",
+        "Every account can read the kernel's messages: they tell which faults the machine has, and some give away where something lies in the kernel.",
         [etsi "MI-PDDI-2", nist "SI-11", anssi "R15"], ["kernel_config_security_dmesg_restrict"]),
         Wanted::On(&["CONFIG_SECURITY_DMESG_RESTRICT"]), (2, 6), All).about("CONFIG_PRINTK"),
     build(row!("CONFIG_BPF_UNPRIV_DEFAULT_OFF", Medium,
         "Only root gives the kernel programs to run",
-        "Every program can, and holes in what checks them have been found again and again.",
+        "Every program can give the kernel programs to run, and holes in what checks these have been found again and again.",
         [etsi "MI-PDDI-2", nist "AC-6"], []),
         Wanted::On(&["CONFIG_BPF_UNPRIV_DEFAULT_OFF"]), (5, 13), All).about("CONFIG_BPF_SYSCALL"),
     build(row!("CONFIG_BPF_JIT_ALWAYS_ON", Low,
         "The kernel translates the programs it is given and never interprets them",
-        "On processors that guess what comes next, and where nothing else works around that, the interpreter can be made to read any memory.",
+        "On processors that guess what comes next, and where nothing else works around that, what the kernel interprets such programs with can be made to read any memory.",
         [etsi "MI-ISO-6", nist "SC-39"], []),
         Wanted::On(&["CONFIG_BPF_JIT_ALWAYS_ON"]), (4, 15), Wide),
     build(row!("CONFIG_LDISC_AUTOLOAD", Low,
@@ -408,22 +409,22 @@ pub(crate) const TABLE: &[Build] = &[
         Off(&["CONFIG_LDISC_AUTOLOAD"]), (5, 1), All).with_modules(),
     build(row!("CONFIG_LEGACY_PTYS", Low,
         "Terminals of the old kind are not there",
-        "Their number is fixed, and whoever may open them can take all of them.",
+        "The number of terminals of the old kind is fixed, and whoever may open them can take all of them.",
         [etsi "MI-ISO-4", nist "CM-7", anssi "R23"], ["kernel_config_legacy_ptys"]),
         Off(&["CONFIG_LEGACY_PTYS"]), EVER, All),
     build(row!("CONFIG_MODIFY_LDT_SYSCALL", Low,
         "Programs cannot change the processor's tables of segments",
-        "A call hardly any program needs reaches difficult code of the kernel.",
+        "A call to the kernel that hardly any program needs (`modify_ldt`) reaches difficult code in it.",
         [etsi "MI-ISO-2", nist "CM-7", anssi "R25"], ["kernel_config_modify_ldt_syscall"]),
         Off(&["CONFIG_MODIFY_LDT_SYSCALL"]), EVER, X86),
     build(row!("CONFIG_IA32_EMULATION", Low,
         "The kernel does not run 32-bit programs",
-        "Its second set of calls is there to be attacked, whether it is used or not.",
+        "The kernel's second set of calls, for 32-bit programs, is there to be attacked, whether it is used or not.",
         [etsi "MI-ISO-1", nist "CM-7", anssi "R25"], ["kernel_config_ia32_emulation"]),
         Off(&["CONFIG_IA32_EMULATION"]), EVER, X86With64),
     build(row!("CONFIG_BINFMT_MISC", Low,
         "The kernel cannot be taught to start other kinds of files",
-        "Whoever may write there decides which program starts for a file.",
+        "Whoever may write to `/proc/sys/fs/binfmt_misc` decides which program starts for a file.",
         [etsi "MI-ISO-1", nist "CM-7", anssi "R23"], ["kernel_config_binfmt_misc"]),
         Off(&["CONFIG_BINFMT_MISC"]), EVER, All),
     // ---- Ways around it.
@@ -444,12 +445,12 @@ pub(crate) const TABLE: &[Build] = &[
         Off(&["CONFIG_PROC_KCORE"]), EVER, All),
     build(row!("CONFIG_ACPI_CUSTOM_METHOD", Low,
         "The firmware's code cannot be replaced while the system runs",
-        "Whoever becomes root can write anywhere in the kernel with it.",
+        "Whoever becomes root can replace code of the firmware, and write anywhere in the kernel with it.",
         [etsi "MI-PDDI-2", nist "CM-7", anssi "R15"], ["kernel_config_acpi_custom_method"]),
         Off(&["CONFIG_ACPI_CUSTOM_METHOD"]), EVER, All),
     build(row!("CONFIG_DEBUG_FS", Low,
         "The kernel's files for its developers are not there",
-        "Drivers show and take there what nobody has checked for safety.",
+        "In the kernel's files for its developers drivers show and take what nobody has checked for safety.",
         [etsi "MI-PDDI-2", nist "CM-7", anssi "R15"], ["kernel_config_debug_fs"]),
         Off(&["CONFIG_DEBUG_FS"]), EVER, All),
     build(row!("CONFIG_KEXEC", Low,
@@ -459,23 +460,23 @@ pub(crate) const TABLE: &[Build] = &[
         Off(&["CONFIG_KEXEC"]), EVER, All),
     build(row!("CONFIG_HIBERNATION", Low,
         "The memory is never written to the disk as a whole",
-        "Where there is space for it that is not encrypted, keys and passwords can be written to the disk as they are, and what is read back can be changed there.",
+        "Where there is swap space that is not encrypted, the whole memory can be written to it with the keys and passwords in it, and what is read back can be changed there.",
         [etsi "MI-ACSD", nist "CM-7", anssi "R23"], ["kernel_config_hibernation"]),
         Off(&["CONFIG_HIBERNATION"]), EVER, All),
     // ---- Modules.
     build(row!("CONFIG_MODULE_SIG", Medium,
         "The kernel can check who made a module",
-        "Any module fits, also one that hides itself.",
+        "The kernel cannot tell who made a module: any one fits, also one that hides itself.",
         [etsi "MI-SUVI", nist "SI-7(15)", anssi "R18"], ["kernel_config_module_sig"]),
         Wanted::On(&["CONFIG_MODULE_SIG"]), (3, 7), All).with_modules(),
     build(row!("CONFIG_MODULE_SIG_ALL", Low,
         "The build of the kernel signs its modules",
-        "The build itself signs none: whether all have a signature goes by who puts them together.",
+        "The build of the kernel signs no module by itself: whether all have a signature goes by who puts them together.",
         [etsi "MI-SUVI", nist "SI-7(15)", anssi "R18"], ["kernel_config_module_sig_all"]),
         Wanted::On(&["CONFIG_MODULE_SIG_ALL"]), (3, 8), All).with_modules().about("CONFIG_MODULE_SIG"),
     build(row!("CONFIG_MODULE_SIG_FORCE", Low,
         "The kernel loads only modules with a good signature",
-        "A module without one is loaded all the same.",
+        "A module without a good signature is loaded all the same.",
         [etsi "MI-SUVI", nist "SI-7(15)", anssi "R18"], ["kernel_config_module_sig_force"]),
         Wanted::On(&["CONFIG_MODULE_SIG_FORCE"]), (3, 7), All).with_modules().about("CONFIG_MODULE_SIG"),
     build(row!("CONFIG_MODULE_SIG_HASH", Medium,
@@ -788,7 +789,10 @@ impl Build {
         let wrong = match self.wanted {
             Wanted::On(options) => {
                 let on = options.iter().any(|option| config.is(option, "y"));
-                (!on).then(|| says(called(options, config)))
+                (!on).then(|| match called(options, config) {
+                    own if own == self.row.id => says(own),
+                    other => format!("{}, as this kernel calls it", says(other)),
+                })
             }
             Off(options) => options.iter().find(on).map(|option| says(option)),
             Value(option, values) => {
@@ -1262,9 +1266,13 @@ impl Build {
                     " It is locked down from the start, and forbids nearly all of that."
                 }
                 true if is_nearly => {
-                    " A machine with Secure Boot makes this kernel forbid nearly all of it."
+                    " Only where a machine starts it with Secure Boot, which asks for signed boot \
+                     programs, does this kernel forbid nearly all of that."
                 }
-                true => " A machine with Secure Boot makes this kernel forbid it.",
+                true => {
+                    " Only where a machine starts it with Secure Boot, which asks for signed boot \
+                     programs, does this kernel forbid it."
+                }
                 false => "",
             };
             let why = match self.by_half(configs) {
@@ -1337,7 +1345,7 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
     let kernels = &facts.kernels;
     let configs = kernels.in_use();
     if kernels.kernels.is_empty() && configs.is_empty() {
-        return Verdict::not_applicable(NO_KERNEL);
+        return without_a_kernel(facts, "");
     }
     // By what they are packed with, where that is not read here.
     let mut without: BTreeMap<Option<&str>, Vec<String>> = BTreeMap::new();
@@ -1379,6 +1387,24 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
         if !open.is_empty() {
             verdict = verdict.noting(list.decides(&open));
         }
+    }
+    // How it was built holds until a file says something else to the kernel that
+    // runs.
+    let back = super::runtime::INSTEAD
+        .iter()
+        .filter_map(|(row, key, good)| {
+            let (value, by) = facts.sysctl.value(key).filter(|(value, _)| !good(value))?;
+            let key = key.replace('/', ".");
+            let holds = verdict.held.contains(row);
+            holds.then(|| format!("`{by}` sets `{key}` to `{value}` (`{row}`)"))
+        });
+    let back: Vec<String> = back.collect();
+    if !back.is_empty() {
+        verdict = verdict.noting(format!(
+            "The kernel is built the right way, and a file takes that back at every start: {}. The \
+             rule `kernel-runtime-settings` has that.",
+            back.join(", ")
+        ));
     }
     // Which row has no answer because nobody can tell whether a word is heard.
     let doubtful = TABLE.iter().find_map(|one| {

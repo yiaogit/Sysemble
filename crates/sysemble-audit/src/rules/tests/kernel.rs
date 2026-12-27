@@ -256,7 +256,8 @@ fn what_a_kernel_forbids_when_it_is_locked_down_is_no_defect() {
     assert_eq!(found(&line("lockdown=confidentiality")), BTreeSet::new());
     assert_eq!(found(&line("lockdown=none")), all);
     // With Secure Boot only the machine knows.
-    let says = "A machine with Secure Boot makes this kernel forbid it.";
+    let says = "Only where a machine starts it with Secure Boot, which asks for signed boot \
+                programs, does this kernel forbid it.";
     let why = |little: &Little, row: &str| {
         let rules = little.look(None);
         let findings = of(&rules, SETTINGS).findings.iter();
@@ -915,4 +916,58 @@ fn a_kernel_beside_the_system_is_read_with_its_name_in_front() {
     );
     assert_eq!(both.kernels[1].version.as_deref(), Some("6.12.1"));
     assert_eq!((both.modules.len(), both.in_use().len()), (1, 1));
+}
+
+/// A file that is called like a kernel and has nothing in it is no sign that the
+/// system has none: nobody can say then what its kernel is.
+#[test]
+fn an_empty_kernel_leaves_no_answer() {
+    let little = good();
+    let of_the_kernel = [
+        "kernel-has-its-modules",
+        "kernel-settings",
+        "kernel-runtime-settings",
+    ];
+    little.file("/boot/vmlinuz-6.12.1", 0o644, "");
+    let rules = little.look(None);
+    for id in of_the_kernel {
+        let rule = of(&rules, id);
+        assert_eq!(rule.outcome, Outcome::NotAnswered, "{id}: {rule:?}");
+        let note = rule.note.clone().unwrap_or_default();
+        assert!(
+            note.contains("`/boot/vmlinuz-6.12.1` is called like a kernel, and is empty"),
+            "{id}: {note}"
+        );
+    }
+}
+
+/// How a kernel was built is not all: what a file takes back at every start the
+/// rule about the running kernel has, and this one says so.
+#[test]
+fn what_a_file_takes_back_is_said_beside_what_holds() {
+    const ROW: &str = "CONFIG_SECURITY_DMESG_RESTRICT";
+    let note = |little: &Little| {
+        let rules = little.look(None);
+        let rule = of(&rules, SETTINGS);
+        assert!(rule.held.iter().any(|row| row == ROW), "{rule:?}");
+        rule.note.clone().unwrap_or_default()
+    };
+    let little = built_with(&[]);
+    assert!(!note(&little).contains("takes that back"));
+    little.file(
+        "/usr/lib/sysctl.d/50-x.conf",
+        0o644,
+        "kernel.dmesg_restrict = 0\n",
+    );
+    let says = "a file takes that back at every start: `/usr/lib/sysctl.d/50-x.conf` sets \
+                `kernel.dmesg_restrict` to `0` (`CONFIG_SECURITY_DMESG_RESTRICT`). The rule \
+                `kernel-runtime-settings` has that.";
+    let all = note(&little);
+    assert!(all.contains(says), "{all}");
+    little.file(
+        "/usr/lib/sysctl.d/50-x.conf",
+        0o644,
+        "kernel.dmesg_restrict = 1\n",
+    );
+    assert!(!note(&little).contains("takes that back"));
 }

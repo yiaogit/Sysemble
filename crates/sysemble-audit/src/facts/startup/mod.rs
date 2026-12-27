@@ -27,6 +27,7 @@ pub(crate) mod not_there;
 mod others;
 mod servers;
 pub(crate) mod shell;
+pub(crate) mod starts;
 pub(crate) mod systemd;
 mod told;
 pub(crate) mod udev;
@@ -50,17 +51,19 @@ pub(super) use self::first::Init;
 use self::first_start::FirstStart;
 use self::libraries::InFront;
 use self::made::{What, Written};
-use self::not_there::{Asked, Makes};
+use self::not_there::{Asked, Makes, Sets};
 use self::shell::{unmarked, whole, At, Command, Goes, Joint, Variables, Words, MARK};
-use self::systemd::{with_kind, Units, Walk};
+use self::starts::is_many_in_one;
+use self::systemd::{with_kind, Conditions, Units, Walk};
 pub(crate) use self::told::waits_for_a_word;
 use self::yaml::Node;
 use super::kernel_line::KernelLines;
 use super::loader::COMMAND_PATH;
 use super::start_accounts::{All, Work, OF_OPENWRT, WORK_MAX};
+use crate::elf::uname_of;
 use crate::look::Beside;
-use crate::text::shown;
-use crate::tree::{join, made_later, name, split, tell, Meta, Touched, Tree};
+use crate::text::{counted, shown};
+use crate::tree::{join, made_later, name, split, tell, Kind, Meta, Tree};
 
 /// What becomes of the commands of a way to start something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,13 +206,27 @@ const NAMES_MAX: usize = 1_000_000;
 /// What going through all scripts may cost, in letters: loops and functions are
 /// gone through again and again. A large system needs some million.
 const STEPS_MAX: usize = 200_000_000;
+/// After so much of it all is read again, and only gone through in general:
+/// [`Earlier::in_general`]. The start is read some times more, and again in each
+/// copy that the exam makes: this is what may still be done in the time there is.
+const DEAR: usize = 80_000_000;
 /// One script is read again for so many other words that it is given, and only
 /// as long as that has not cost more than this, in the same letters. After that
-/// it is read once more, for any words. But so many are read at the start
-/// whatever they cost: `x start` does something else than `x remove`.
+/// it is read once more, for any words. But all of them are on the way up, and so
+/// many when something happens then, whatever they cost: `x start` does something
+/// else than `x remove`.
 const GIVEN_MAX: usize = 16;
-const COST_MAX: usize = 2 * 1024 * 1024;
+const COST_MAX: usize = 16 * 1024 * 1024;
 const AT_THE_START: usize = 3;
+/// For so many first words it is read once more after that, whatever comes behind
+/// them.
+const FIRSTS: usize = 16;
+/// Of what a script tells itself where it starts itself again so many are gone
+/// through as they are, and none that it tells itself then: `"$0" --one="$x" "$@"`
+/// is another one each time.
+const BY_ITSELF: usize = 3;
+/// Behind so many other scripts one is far from what the first program starts.
+const FAR: usize = 2;
 
 /// Words that start what comes after them.
 const WRAPPERS: &[&str] = &[
@@ -220,8 +237,6 @@ const WRAPPERS: &[&str] = &[
     "ionice",
     "env",
     "command",
-    "busybox",
-    "toybox",
     "sudo",
     "doas",
     "chroot",
@@ -277,13 +292,14 @@ const WRAPPERS: &[&str] = &[
     "ld.so",
 ];
 
+fn is_a_wrapper(called: &[u8]) -> bool {
+    WRAPPERS.iter().any(|known| called == known.as_bytes()) || is_many_in_one(called)
+}
+
 /// Whether the command is still to come behind a word: it starts another one,
 /// or sets something for it.
 pub(crate) fn is_wrapped(word: &[u8]) -> bool {
-    let called = name(word);
-    WRAPPERS.iter().any(|known| called == known.as_bytes())
-        || word.starts_with(b"-")
-        || shell::assigned(word).is_some()
+    is_a_wrapper(name(word)) || word.starts_with(b"-") || shell::assigned(word).is_some()
 }
 
 /// A word behind one of these is no program, though it can have the name of
@@ -418,6 +434,13 @@ impl Happens {
         self.0.is_none()
     }
 
+    /// Every device that is there appears when the system starts, and the kernel
+    /// asks for its driver.
+    pub fn at_every_start(self) -> bool {
+        let with_a_device = [hooks::DEVICE, hooks::BY_THE_KERNEL];
+        self.0.is_none_or(|what| with_a_device.contains(&what))
+    }
+
     pub fn is_of_the_start(self) -> bool {
         self.0.is_none_or(|what| !OF_NO_START.contains(&what))
     }
@@ -436,6 +459,79 @@ impl Happens {
     }
 }
 
+/// Whether there can be a terminal at what a program reads from, and at what it
+/// puts out: `[ -t 0 ]`, `[ -t 1 ]`. Many scripts ask somebody something only
+/// then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Terminal {
+    pub reads: bool,
+    pub puts_out: bool,
+}
+
+impl Default for Terminal {
+    fn default() -> Terminal {
+        Terminal {
+            reads: true,
+            puts_out: true,
+        }
+    }
+}
+
+impl Terminal {
+    /// What is started then: cron, udev and whoever minds the network give what
+    /// they start none.
+    fn when(happens: Happens) -> Terminal {
+        const NONE: &[&str] = &[hooks::TIME, hooks::DEVICE, hooks::NETWORK];
+        let is_none = happens.0.is_some_and(|what| NONE.contains(&what));
+        Terminal {
+            reads: !is_none,
+            puts_out: !is_none,
+        }
+    }
+
+    /// The answer to `[ -t 0 ]`, and nothing where nobody knows.
+    fn is_at(self, number: u8) -> Option<bool> {
+        let may_be = match number {
+            0 => self.reads,
+            1 | 2 => self.puts_out,
+            _ => true,
+        };
+        (!may_be).then_some(false)
+    }
+}
+
+/// Whether nobody can write to the root when the first program begins, by what the
+/// kernel is told: without a word it is mounted so, by an initial memory disk as
+/// well, and `systemd-remount-fs` comes later. What makes the root something else
+/// than a file system of the disk is left to whoever does that.
+fn is_read_only(told: &[String]) -> bool {
+    const ANOTHER: &[&str] = &[
+        "systemd.volatile=",
+        "overlayroot=",
+        "boot=",
+        "rd.live.",
+        "root=live:",
+        "root=tmpfs",
+        "rootfstype=tmpfs",
+        "rootfstype=overlay",
+    ];
+    let mut writable = false;
+    for word in told {
+        if ANOTHER.iter().any(|one| word.starts_with(one)) {
+            return false;
+        }
+        let of_the_root = word.strip_prefix("rootflags=").map(|all| all.split(','));
+        for option in of_the_root.into_iter().flatten().chain([&word[..]]) {
+            match option {
+                "rw" => writable = true,
+                "ro" => writable = false,
+                _ => {}
+            }
+        }
+    }
+    !writable
+}
+
 /// Why something is not started each time that its file says so: a text by its
 /// place in [`Reader::only`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +542,7 @@ pub(crate) struct Only(usize);
 pub(crate) struct How {
     pub as_root: bool,
     pub when: Happens,
+    pub terminal: Terminal,
     pub only: Option<Only>,
     /// The program that would have to read the file first, when nothing was
     /// found that starts it.
@@ -453,6 +550,8 @@ pub(crate) struct How {
     /// It stands in a function that nobody is seen to call, or in a script that
     /// is only started there.
     pub uncalled: bool,
+    /// It stands in such a script: what that starts is not followed.
+    pub is_far: bool,
 }
 
 impl How {
@@ -465,27 +564,45 @@ impl How {
     }
 
     fn when(self, what: &'static str) -> How {
+        let when = self.when.or(what);
         How {
-            when: self.when.or(what),
+            when,
+            terminal: Terminal::when(when),
             ..self
         }
     }
 
     /// How much this counts. Where a script was read for all that this has, there
-    /// is nothing new in it for this.
+    /// is nothing new in it for this. The first one is [`UP`].
     fn weight(self) -> u8 {
         let has = [
+            self.when.on_the_way_up(),
             self.as_root,
             self.only_if.is_none(),
             self.only.is_none(),
             self.when.is_of_the_start(),
-            self.when.on_the_way_up(),
             !self.uncalled,
+            self.terminal.reads,
+            self.terminal.puts_out,
         ];
         has.iter()
             .rev()
             .fold(0, |all, one| all << 1 | u8::from(*one))
     }
+}
+
+/// Of [`How::weight`]: it is on the way up.
+const UP: u8 = 1;
+
+/// `agetty --autologin root`, `::askfirst:-/bin/sh`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct LoggedIn {
+    /// The file that says so.
+    pub by: Vec<u8>,
+    /// With marks around what is not known of it.
+    pub user: Vec<u8>,
+    /// What has to be so for it: `only where …`.
+    pub only: Option<Arc<str>>,
 }
 
 /// One command that runs without anybody asking for it.
@@ -503,11 +620,16 @@ pub(crate) struct Started {
     /// The commands that one shell is given together have the same number,
     /// whichever files they stand in.
     pub text: usize,
-    /// The program it starts, when that is a file of this system.
+    /// The program it starts, when that is a file of this system, and which of
+    /// the words names it: what it is told stands behind that one.
     pub program: Option<Vec<u8>>,
+    pub at: Option<usize>,
     /// It names a program that is certainly not there: nothing is started, and
     /// only the files it writes to are opened.
     pub is_not_there: bool,
+    /// It names nothing that is there, and a file was read in that is not known:
+    /// a function of that one, or nothing.
+    pub is_of_a_file_not_read: bool,
     /// Where paths in it begin, when that is not the system's own root.
     pub root: Vec<u8>,
     pub as_root: bool,
@@ -527,12 +649,27 @@ impl Deref for Started {
 }
 
 impl Started {
-    /// The command as it is written, with the files that it writes to.
-    pub fn line(&self) -> Vec<u8> {
-        let words = match self.open.is_empty() {
+    /// Its words, and what only the running system knows of them with marks.
+    pub fn with_marks(&self) -> &[Vec<u8>] {
+        match self.open.is_empty() {
             true => &self.words,
             false => &self.open,
-        };
+        }
+    }
+
+    /// The same with something else in its words or for the files it writes to.
+    pub fn changed(&self, change: impl FnOnce(&mut Command)) -> Started {
+        let mut command = Command::clone(&self.command);
+        change(&mut command);
+        Started {
+            command: Arc::new(command),
+            ..self.clone()
+        }
+    }
+
+    /// The command as it is written, with the files that it writes to.
+    pub fn line(&self) -> Vec<u8> {
+        let words = self.with_marks();
         let mut line = words.join(&b' ');
         for (into, goes) in self.into.iter().zip(&self.goes) {
             line.extend(match (goes.at, goes.is_out) {
@@ -561,12 +698,17 @@ pub(crate) struct Startup {
     pub started: Vec<Started>,
     /// What files say that nobody was found to read: [`Started::only_if`].
     pub perhaps: Vec<Started>,
+    /// Whom something logs in by itself, with nobody asked for a password.
+    pub logs_in: BTreeSet<LoggedIn>,
     /// Scripts among them that change files by a list.
     pub by_lists: Vec<ByAList>,
     /// The scripts that run at boot, where they really are.
     pub scripts: BTreeSet<Vec<u8>>,
     /// The programs and scripts among them that root runs, and the first one.
     pub by_root: BTreeSet<Vec<u8>>,
+    /// The files that an interpreter is given to run, whoever starts it: those need
+    /// neither a mark nor a first line that says what they are for.
+    given: BTreeSet<Vec<u8>>,
     /// The files that say what root starts, and those its services are given
     /// their settings from.
     pub decides: BTreeMap<Vec<u8>, Decides>,
@@ -576,6 +718,9 @@ pub(crate) struct Startup {
     pub ways: BTreeSet<Way>,
     /// The units of systemd among all this.
     pub units: Walk,
+    /// Of those that ask for something first which is not so, or which only the
+    /// running system knows, by each of their files.
+    conditions: BTreeMap<Vec<u8>, Conditions>,
     /// What of all this was not read, and why; and the same for what is no part
     /// of a start: [`OF_NO_START`].
     pub unseen: Vec<String>,
@@ -634,7 +779,7 @@ impl Startup {
         beside: &[Beside],
         makes: &Makes,
         earlier: &mut Earlier,
-        of_the_disk: Option<(&Earlier, &Touched)>,
+        of_the_disk: Option<&Earlier>,
     ) -> Startup {
         let own = KernelLines::read(tree);
         let kernel_line = Arc::new(match beside {
@@ -647,6 +792,10 @@ impl Startup {
         // What was not read of it may start anything.
         let mut unseen = kernel_line.unseen.clone();
         let first = First::find(tree, &kernel_line, &mut unseen);
+        let steps = match earlier.in_general {
+            true => STEPS_MAX,
+            false => DEAR,
+        };
         let mut reader = Reader {
             tree,
             makes,
@@ -659,20 +808,27 @@ impl Startup {
                 ..Startup::default()
             },
             seen: HashMap::new(),
+            by_name: HashMap::new(),
+            is_again: false,
             given: HashMap::new(),
             instance: Instance::default(),
             certain: BTreeSet::new(),
+            far: BTreeSet::new(),
             only: Vec::new(),
-            steps: STEPS_MAX,
+            steps,
+            in_general: false,
+            and_uncalled: true,
             pipes: 0,
             first_pipe: 0,
             now: 0,
             texts: 0,
             shell_takes_all: {
                 let shell = tree.resolve(b"/bin/sh").unwrap_or_default();
-                name(&shell).starts_with(b"busybox")
+                is_many_in_one(name(&shell))
             },
+            machine: machine(tree, &first),
             when: Happens::default(),
+            terminal: Terminal::default(),
             text: 0,
             commands: 0,
             names: NAMES_MAX,
@@ -699,9 +855,23 @@ impl Startup {
         reader.in_front_of_all();
         reader.begin(&first);
         reader.follow();
+        reader.earlier.is_dear |= reader.steps == 0;
         let units = reader.units.take();
+        let mut far = std::mem::take(&mut reader.far);
         let mut found = reader.found;
+        far.retain(|script| !found.scripts.contains(script));
+        if let Some(first) = far.first() {
+            let says = format!(
+                "{} not read that only other scripts start which are not run each time, a function \
+                 that nobody is seen to call or somebody who logs in among them: {}`{}`",
+                counted(far.len(), "script was", "scripts were"),
+                if far.len() == 1 { "" } else { "the first one is " },
+                shown(first)
+            );
+            tell(&mut found.elsewhere, says);
+        }
         if let Some(units) = units {
+            found.conditions = units.conditions_of_all(&found.units);
             found.unseen.extend(units.unseen.take());
         }
         let by_root = found.started.iter().filter(|one| one.as_root);
@@ -719,10 +889,35 @@ impl Startup {
     pub fn unknown(&self) -> bool {
         self.unknown
     }
+
+    /// Everything that runs by itself, by where it is: programs, scripts, and what
+    /// an interpreter is given.
+    pub fn runs(&self) -> impl Iterator<Item = &[u8]> {
+        let programs = self.started.iter().filter_map(|one| one.program.as_deref());
+        let files = self.scripts.iter().chain(&self.given);
+        let first = self.first.runs.as_deref();
+        programs.chain(files.map(Vec::as_slice)).chain(first)
+    }
+
+    /// Whether an interpreter is given this file to run. What a script only reads
+    /// in is a setting, and none of these.
+    pub fn is_given_to_run(&self, path: &[u8]) -> bool {
+        self.given.contains(path)
+    }
 }
 
-const SWITCHES: &str = "switches on something for the next start, and what that is only the \
-                        running system knows";
+const SWITCHES: &str = "switches on something for the next start, and nothing here says what";
+
+/// The words behind the program that stands at `own`, with marks around what only
+/// the running system knows.
+fn with_marks(command: &Command, own: usize) -> &[Vec<u8>] {
+    let program = &command.words[own];
+    let is_open = command.open.iter().position(|word| word == program);
+    match is_open {
+        Some(at) => &command.open[at + 1..],
+        None => &command.words[own + 1..],
+    }
+}
 
 /// The service that one of these programs has started from now on:
 /// `update-rc.d x defaults`, `insserv x`, `chkconfig x on`, `rc-update add x`.
@@ -778,21 +973,58 @@ struct Instance {
 /// others, and what that cost.
 #[derive(Default)]
 struct OfAScript {
+    on_the_way_up: usize,
     at_the_start: usize,
     others: usize,
+    /// With how many it starts itself again.
+    by_itself: usize,
+    /// The first words for which it was read whatever comes behind them.
+    firsts: Vec<Words>,
     cost: usize,
+    /// How the functions counted that nobody calls in it: they are the same for
+    /// all words that it is given.
+    uncalled: Vec<u8>,
 }
 
 impl OfAScript {
-    /// Whether it is not read for one more.
-    fn has_enough(&mut self, at_the_start: bool) -> bool {
-        let count = match at_the_start {
-            true => &mut self.at_the_start,
-            false => &mut self.others,
+    /// Whether it is not read for one more. Those that it is given on the way up
+    /// are few, and what a script does goes by them: that is not lost where it is
+    /// only gone through in general. Of one that is far from what the first program
+    /// starts, with so many other scripts in between, the first ones have to do.
+    fn has_enough(&mut self, when: Happens, in_general: bool, between: usize) -> bool {
+        let most = if between < FAR { GIVEN_MAX } else { 1 };
+        let (count, most) = match () {
+            () if when.on_the_way_up() => (&mut self.on_the_way_up, most),
+            () if when.is_of_the_start() && !in_general => (&mut self.at_the_start, AT_THE_START),
+            () => (&mut self.others, 0),
         };
         *count += 1;
-        let in_any_case = at_the_start && *count <= AT_THE_START;
-        *count > GIVEN_MAX || (self.cost > COST_MAX && !in_any_case)
+        let is_dear = in_general || self.cost > COST_MAX;
+        *count > if is_dear { most } else { GIVEN_MAX }
+    }
+
+    /// Whether it is read once more for whoever gives it this one first, whatever
+    /// comes behind it. Only what is on the way up.
+    fn takes_the_first(&mut self, first: &Words, when: Happens) -> bool {
+        if self.firsts.contains(first) {
+            return true;
+        }
+        let is_one_more = when.on_the_way_up() && self.firsts.len() < FIRSTS;
+        if is_one_more {
+            self.firsts.push(first.clone());
+        }
+        is_one_more
+    }
+
+    /// Whether what stands in functions that nobody calls has to be gone through
+    /// for whoever starts it so.
+    fn and_uncalled(&mut self, weight: u8) -> bool {
+        let is_new = !self
+            .uncalled
+            .iter()
+            .any(|before| before | weight == *before);
+        self.uncalled.extend(is_new.then_some(weight));
+        is_new
     }
 }
 
@@ -801,21 +1033,32 @@ struct Reader<'a> {
     /// What may be there that is not on the disk.
     makes: &'a Makes<'a>,
     /// The texts that were gone through before, and for a copy of a disk those
-    /// of the disk, with the places at which the copy is something else.
+    /// of the disk.
     earlier: &'a mut Earlier,
-    of_the_disk: Option<(&'a Earlier, &'a Touched)>,
+    of_the_disk: Option<&'a Earlier>,
     found: Startup,
     /// Scripts that were read already with these words, and how they were
     /// started then.
-    seen: HashMap<(Vec<u8>, Words), Vec<u8>>,
+    seen: HashMap<Seen, Vec<u8>>,
+    /// Whether what a script does can go by its own name.
+    by_name: HashMap<Vec<u8>, bool>,
+    /// The script that is gone through was started by itself.
+    is_again: bool,
     given: HashMap<Vec<u8>, OfAScript>,
     instance: Instance,
     /// Those that root runs each time, on the way up.
     certain: BTreeSet<Vec<u8>>,
+    /// Scripts that were not read, for how far they are from what is run:
+    /// [`How::is_far`].
+    far: BTreeSet<Vec<u8>>,
     /// The texts of [`How::only`].
     only: Vec<Arc<str>>,
     /// How much of [`STEPS_MAX`] is left.
     steps: usize,
+    /// What is read now is only gone through in general.
+    in_general: bool,
+    /// Whether that goes through the functions that nobody calls, too.
+    and_uncalled: bool,
     /// So many commands had a number by now: [`Command::pipe`]. Those of the
     /// text that is gone through now come behind the other one.
     pipes: usize,
@@ -825,8 +1068,11 @@ struct Reader<'a> {
     texts: usize,
     /// The shell of this system starts every file as a script.
     shell_takes_all: bool,
-    /// When that is started which is looked at now.
+    /// What `uname -m` puts out here.
+    machine: Option<&'static str>,
+    /// When that is started which is looked at now, and with what terminal.
     when: Happens,
+    terminal: Terminal,
     /// How much was read as shell so far, in letters and in commands.
     text: usize,
     commands: usize,
@@ -900,9 +1146,17 @@ fn named_by(words: &[Vec<u8>]) -> &[u8] {
     }
 }
 
+/// A script that was read: which one, by which other name it was started where it
+/// goes by that, and with which words.
+type Seen = (Vec<u8>, Option<Vec<u8>>, Words);
+
 /// How a script is started.
 struct Told {
     words: Words,
+    /// It is started by the path as it stands here: that is `$0`.
+    is_by_this_path: bool,
+    /// It is the one that starts it.
+    is_by_itself: bool,
     /// In which directory.
     went: Option<Vec<u8>>,
     /// A shell is told to read it, whatever is in it.
@@ -916,6 +1170,8 @@ impl Told {
     fn of(given: &Variables, to_read: bool) -> Told {
         Told {
             words: given.words(),
+            is_by_this_path: true,
+            is_by_itself: false,
             went: given.went(),
             to_read,
             is_a_part: to_read,
@@ -1077,6 +1333,18 @@ pub(crate) fn stat_below(tree: &Tree, root: &[u8], path: &[u8]) -> Option<(Vec<u
     Some(([root, &real].concat(), meta))
 }
 
+/// Devices that the kernel makes itself, whatever hardware there is.
+const MADE_BY_THE_KERNEL: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/console",
+    "/dev/tty",
+    "/dev/ptmx",
+];
+
 /// What scripts can ask the disk.
 struct OnDisk<'r> {
     tree: &'r Tree,
@@ -1084,6 +1352,8 @@ struct OnDisk<'r> {
     makes: &'r Makes<'r>,
     /// What is not there, and whether it may be all the same.
     absent: RefCell<BTreeMap<Vec<u8>, bool>>,
+    /// The same for what is read in: which variables it sets.
+    read_in: RefCell<BTreeMap<Vec<u8>, Option<Sets>>>,
     /// How much of [`NAMES_MAX`] and [`STEPS_MAX`] is left.
     names: Cell<usize>,
     steps: Cell<usize>,
@@ -1091,12 +1361,35 @@ struct OnDisk<'r> {
     line: Option<&'r [u8]>,
     asks_for_the_line: Cell<bool>,
     line_is_lost: Cell<bool>,
+    machine: Option<&'static str>,
+    in_general: bool,
+    and_uncalled: bool,
+    terminal: Terminal,
+    /// What was taken apart by now, here and for the disk that this is a copy of.
+    files: &'r shell::Files,
+    others: Option<&'r shell::Files>,
 }
 
 impl OnDisk<'_> {
     /// Whether only the running system knows what is there.
     fn is_open(&self, path: &[u8]) -> bool {
         self.root.is_empty() && (made_later(path) || self.tree.unknown_later(path).is_some())
+    }
+
+    /// What is at a path itself and not what a link there leads to, and where.
+    /// Nothing in it when there is none, and else when nobody knows: a link out
+    /// of `/var` into memory lies in `/var`.
+    fn itself(&self, path: &[u8]) -> Option<Option<(Vec<u8>, Meta)>> {
+        let is_open = made_later(split(path).0) || self.tree.unknown_later(path).is_some();
+        if is_open || !self.root.is_empty() {
+            return None;
+        }
+        let place = self.tree.place(path).ok();
+        let found = place.and_then(|place| Some((self.tree.entry(&place).ok()?, place)));
+        match found {
+            Some((meta, place)) => Some(Some((place, meta))),
+            None => self.is_never_there(path).then_some(None),
+        }
     }
 
     /// Whether something that is not on the disk is not there either when the
@@ -1126,7 +1419,32 @@ impl shell::Disk for OnDisk<'_> {
         Some(Some((real, text)))
     }
 
+    fn sets(&self, path: &[u8]) -> Option<Vec<(Vec<u8>, bool)>> {
+        // One that is there has more in it than is written behind it.
+        if !self.root.is_empty() || self.tree.stat(path).is_some() {
+            return None;
+        }
+        let sets = self.makes.sets(path).cloned();
+        self.read_in
+            .borrow_mut()
+            .insert(path.to_vec(), sets.clone());
+        sets.map(|sets| sets.into_iter().collect())
+    }
+
     fn is(&self, sign: u8, path: &[u8]) -> Option<bool> {
+        if self.root.is_empty() && MADE_BY_THE_KERNEL.iter().any(|own| own.as_bytes() == path) {
+            return match sign {
+                b'e' | b'r' | b'c' => Some(true),
+                b'f' | b'd' | b'b' | b'L' | b'h' => Some(false),
+                _ => None,
+            };
+        }
+        if b"Lh".contains(&sign) {
+            return Some(
+                self.itself(path)?
+                    .is_some_and(|(_, meta)| meta.kind == Kind::Link),
+            );
+        }
         if path == shell::LINE && self.root.is_empty() && b"efrs".contains(&sign) {
             // There, and without a size.
             return Some(sign != b's');
@@ -1145,6 +1463,19 @@ impl shell::Disk for OnDisk<'_> {
             b's' => Some(meta.is_directory() || meta.size > 0),
             _ => None,
         }
+    }
+
+    fn link(&self, path: &[u8]) -> Option<Option<Vec<u8>>> {
+        match self.itself(path)? {
+            Some((place, meta)) if meta.kind == Kind::Link => self.tree.link(&place).map(Some),
+            _ => Some(None),
+        }
+    }
+
+    fn real(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let (real, _) = stat_below(self.tree, self.root, path)?;
+        let is_open = self.is_open(path) || self.is_open(&real) || !self.root.is_empty();
+        (!is_open).then_some(real)
     }
 
     fn fit(&self, pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
@@ -1174,7 +1505,7 @@ impl shell::Disk for OnDisk<'_> {
 
     fn is_known(&self, function: &[u8]) -> bool {
         let is = |known: &&str| known.as_bytes() == function;
-        WRAPPERS.iter().any(is) || OF_OPENWRT.iter().any(is)
+        is_a_wrapper(function) || OF_OPENWRT.iter().any(is)
     }
 
     fn told(&self, file: &[u8]) -> Option<Vec<u8>> {
@@ -1198,6 +1529,39 @@ impl shell::Disk for OnDisk<'_> {
     fn leaves_out(&self) -> bool {
         true
     }
+
+    fn in_general(&self) -> bool {
+        self.in_general
+    }
+
+    fn and_uncalled(&self) -> bool {
+        self.and_uncalled
+    }
+
+    fn terminal(&self, number: u8) -> Option<bool> {
+        self.terminal.is_at(number)
+    }
+
+    fn parts(&self, path: &[u8], text: &[u8]) -> Arc<shell::File> {
+        self.files.get(self.others, path, text)
+    }
+
+    fn machine(&self) -> Option<&'static str> {
+        self.machine
+    }
+}
+
+/// What `uname -m` puts out: a kernel that starts a first program with 64 bits is
+/// for the same processor. One that is a script has a shell.
+fn machine(tree: &Tree, first: &First) -> Option<&'static str> {
+    let own = first.runs.as_deref().into_iter().chain([&b"/bin/sh"[..]]);
+    own.filter_map(|path| {
+        let mut head = [0; 20];
+        let real = tree.resolve(path).ok()?;
+        tree.open(&real).ok()?.read_exact_at(&mut head, 0).ok()?;
+        uname_of(&head)
+    })
+    .next()
 }
 
 impl<'a> Reader<'a> {
@@ -1239,11 +1603,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Do something that is about what is started then.
-    fn at<T>(&mut self, when: Happens, look: impl FnOnce(&mut Self) -> T) -> T {
-        let before = std::mem::replace(&mut self.when, when);
+    /// Do something that is about what is started so.
+    fn at<T>(&mut self, how: How, look: impl FnOnce(&mut Self) -> T) -> T {
+        let before = (self.when, self.terminal);
+        (self.when, self.terminal) = (how.when, how.terminal);
         let done = look(self);
-        self.when = before;
+        (self.when, self.terminal) = before;
         done
     }
 
@@ -1292,20 +1657,31 @@ impl<'a> Reader<'a> {
             root: &root,
             known,
             line: line.as_deref().filter(|_| root.is_empty()),
+            machine: self.machine,
+            in_general: self.in_general,
+            and_uncalled: self.and_uncalled,
+            terminal: self.terminal,
         };
-        let has_room = |done: &Arc<Done>| done.steps <= self.steps && done.names <= self.names;
         let done = self.earlier.again(self.of_the_disk, given, self.makes);
-        let done = done.filter(has_room);
-        let done = done.unwrap_or_else(|| self.gone_through(given));
+        let has_room = |done: &Done| done.steps <= self.steps && done.names <= self.names;
+        let done = match done.filter(|(done, _)| has_room(done)) {
+            Some((done, asked)) => {
+                asked
+                    .into_iter()
+                    .for_each(|asked| self.tree.also_asked(asked));
+                done
+            }
+            None => self.gone_through(given),
+        };
         (self.names, self.steps) = (self.names - done.names, self.steps - done.steps);
         self.found.asked.0.extend(done.absent.keys().cloned());
+        self.found.asked.1.extend(done.read_in.keys().cloned());
         self.lost(done.unseen.clone());
         self.commands += done.commands.len();
         known.clone_from(&done.known);
         // Those of two texts do not belong together.
         let pipes = self.pipes;
-        let most = done.commands.iter().map(|command| command.pipe).max();
-        self.pipes += most.unwrap_or(0);
+        self.pipes += done.pipes.iter().max().unwrap_or(&0);
         Said { done, pipes }
     }
 
@@ -1316,31 +1692,49 @@ impl<'a> Reader<'a> {
             root: given.root,
             makes: self.makes,
             absent: RefCell::default(),
+            read_in: RefCell::default(),
             names: Cell::new(self.names),
             steps: Cell::new(self.steps),
             unseen: RefCell::default(),
             line: given.line,
             asks_for_the_line: Cell::default(),
             line_is_lost: Cell::default(),
+            machine: given.machine,
+            in_general: given.in_general,
+            and_uncalled: given.and_uncalled,
+            terminal: given.terminal,
+            files: &self.earlier.files,
+            others: self.of_the_disk.map(|earlier| &earlier.files),
         };
         let mut known = given.known.clone();
         let look = || shell::read(given.text, &mut known, Some(&disk));
         let ((commands, is_whole), asked) = self.tree.noting(look);
-        let done = Arc::new(Done {
-            commands: shell::first_and_last(commands)
-                .into_iter()
-                .map(Arc::new)
-                .collect(),
+        let mut commands = shell::first_and_last(commands);
+        let pipes = commands.iter_mut();
+        let pipes = pipes.map(|one| std::mem::take(&mut one.pipe)).collect();
+        let mut done = Done {
+            commands: Vec::new(),
+            pipes,
             is_whole,
             known,
             absent: disk.absent.take(),
+            read_in: disk.read_in.take(),
             unseen: disk.unseen.take(),
             line: (disk.asks_for_the_line.get()).then(|| given.line.map(<[u8]>::to_vec)),
             line_is_lost: disk.line_is_lost.get(),
             names: self.names - disk.names.get(),
             steps: self.steps - disk.steps.get(),
-        });
-        self.earlier.keep(given, Arc::clone(&done), asked);
+        };
+        // What ended because there was no more left of these would do more.
+        let is_done = disk.steps.get() > 0 && disk.names.get() > 0;
+        let commands = commands.into_iter();
+        let known = |one| self.earlier.known(self.of_the_disk, one);
+        done.commands = commands.map(known).collect();
+        self.earlier.share(&mut done.known);
+        let done = Arc::new(done);
+        if is_done {
+            self.earlier.keep(given, Arc::clone(&done), asked);
+        }
         done
     }
 
@@ -1417,6 +1811,33 @@ impl<'a> Reader<'a> {
         found
     }
 
+    /// The path by which a program is started that a word names, where that is one
+    /// from the root on: a link, or the place where it is looked for.
+    fn by_which(&self, word: &[u8], known: &Variables) -> Option<Vec<u8>> {
+        if word.contains(&b'/') {
+            return word.starts_with(b"/").then(|| word.to_vec());
+        }
+        let own = known.get(&b"PATH"[..]).map_or(&[][..], Vec::as_slice);
+        let own = own.split(|b| *b == b':').filter(|p| p.starts_with(b"/"));
+        let mut all = own
+            .chain(COMMAND_PATH.iter().copied())
+            .map(|place| join(place, word));
+        all.find(|path| self.stat(path).is_some_and(|(_, meta)| meta.starts()))
+    }
+
+    /// Whether a script asks for `$0`.
+    fn goes_by_its_name(&mut self, real: &[u8]) -> bool {
+        if let Some(is_so) = self.by_name.get(real) {
+            return *is_so;
+        }
+        let text = self.says(real).unwrap_or_default();
+        let is_so = [&b"$0"[..], b"${0"]
+            .iter()
+            .any(|own| text.windows(own.len()).any(|part| part == *own));
+        self.by_name.insert(real.to_vec(), is_so);
+        is_so
+    }
+
     /// Put a command to those that are started. Gives back its program, and
     /// whether it keeps the rights of root.
     fn push(
@@ -1434,7 +1855,7 @@ impl<'a> Reader<'a> {
             .words
             .iter()
             .enumerate()
-            .filter(|(_, word)| !called(word, WRAPPERS) && shell::assigned(word).is_none())
+            .filter(|(_, word)| !is_a_wrapper(name(word)) && shell::assigned(word).is_none())
             .collect();
         // Only a wrapper has other words in front of the program.
         let wrapped = words.len() < command.words.len();
@@ -1447,7 +1868,7 @@ impl<'a> Reader<'a> {
             .into_iter()
             .filter(|(at, _)| are_names.get(*at) != Some(&true));
         let (mut program, mut own) = (None, None);
-        for (_, word) in words.take(most) {
+        for (at, word) in words.take(most) {
             // `cd /opt/x; ./run`
             let is_below = word.contains(&b'/') && !word.starts_with(b"/");
             let went = command.went.as_deref().filter(|_| is_below);
@@ -1457,6 +1878,20 @@ impl<'a> Reader<'a> {
                 own = Some(word.clone());
                 break;
             }
+            // `busybox telnetd -l /bin/sh`: what stands behind is for that one.
+            let before = at.checked_sub(1).map(|before| name(&command.words[before]));
+            if before.is_some_and(is_many_in_one) {
+                break;
+            }
+        }
+        if program.is_none() {
+            // Nothing on the disk is called `telnetd` then.
+            let is_many = |word: &&Vec<u8>| is_many_in_one(name(word));
+            let mut words = command.words.iter();
+            let itself = words.find(|word| is_many(word) || !is_wrapped(word));
+            let itself = itself.filter(is_many);
+            program = itself.and_then(|word| self.program(word, known));
+            own = itself.filter(|_| program.is_some()).cloned();
         }
         for word in command.words.iter().filter(|word| word.starts_with(b"LD_")) {
             self.assigned_in_front(by, word, "what it starts", Some(b"/"));
@@ -1473,14 +1908,17 @@ impl<'a> Reader<'a> {
         let of_the_program = own.is_some_and(|own| for_it > Some(own)) && !in_any_order;
         let another = wrapped && !of_the_program && gives_up_root(&command.words);
         let as_root = how.as_root && !another;
+        let is_nowhere = program.is_none() && self.is_nowhere(command, known);
         let one = Started {
             command: Arc::clone(command),
             by: by.to_vec(),
             only: how.only.map(|only| Arc::clone(&self.only[only.0])),
             pipe: command.pipe.wrapping_add(self.first_pipe),
             text: self.now,
-            is_not_there: program.is_none() && self.is_not_there(command, known),
+            is_not_there: is_nowhere && !known.and_functions(),
+            is_of_a_file_not_read: is_nowhere && known.and_functions(),
             program: program.clone(),
+            at: own,
             root: self.root.clone(),
             as_root,
             when: how.when,
@@ -1490,7 +1928,15 @@ impl<'a> Reader<'a> {
         if how.only_if.is_some() {
             self.found.perhaps.push(one);
         } else {
-            for called in command.words.iter().chain(&program).map(|word| name(word)) {
+            // `killall crond` starts none.
+            let first = command.words.first();
+            let only_speaks =
+                starts::ends_it(&one) || first.is_some_and(|word| starts::only_speaks(word));
+            let its = command.words.iter().chain(&program);
+            for called in its
+                .take(if only_speaks { 1 } else { usize::MAX })
+                .map(|word| name(word))
+            {
                 if !self.called.contains(called) {
                     self.called.insert(called.to_vec());
                 }
@@ -1500,16 +1946,19 @@ impl<'a> Reader<'a> {
         (program, as_root)
     }
 
-    /// Whether the program that a command names is nowhere: no function, nothing
-    /// that the shell does, and no file where commands are looked for.
-    fn is_not_there(&mut self, command: &Command, known: &Variables) -> bool {
-        let Some(own) = command.words.first().filter(|_| command.open.is_empty()) else {
+    /// Whether the program that a command names is nowhere: no function that was
+    /// read, nothing that the shell does, and no file where commands are looked for.
+    fn is_nowhere(&mut self, command: &Command, known: &Variables) -> bool {
+        let words = match command.open.is_empty() {
+            true => &command.words,
+            false => &command.open,
+        };
+        let Some(own) = words.first().filter(|own| !own.contains(&MARK)) else {
             return false;
         };
-        let is_known = |known: &&str| known.as_bytes() == own;
+        let is_own = |known: &&str| known.as_bytes() == own;
         let has_a_name = !own.is_empty() && !own.contains(&b'$') && !is_wrapped(own);
-        let can_be_known =
-            known.and_functions() || shell::is_of_the_shell(own) || OF_OPENWRT.iter().any(is_known);
+        let can_be_known = shell::is_of_the_shell(own) || OF_OPENWRT.iter().any(is_own);
         if !has_a_name || can_be_known || !self.root.is_empty() {
             return false;
         }
@@ -1522,13 +1971,15 @@ impl<'a> Reader<'a> {
                 all.map(|place| join(place, own)).collect()
             }
         };
+        // Where programs are looked for and what makes them is as little known as
+        // the functions, where a file was not read.
         let may_be = |path: &Vec<u8>| {
-            !path.starts_with(b"/")
+            let may_come = !path.starts_with(b"/")
                 || path.contains(&b'$')
-                || self.tree.stat(path).is_some()
                 || self.tree.unknown_later(path).is_some()
                 || made_later(path)
-                || self.makes.can_make(path)
+                || self.makes.can_make(path);
+            self.tree.stat(path).is_some() || (may_come && !known.and_functions())
         };
         !places.is_empty() && !places.iter().any(may_be) && !self.shell_has(own)
     }
@@ -1563,7 +2014,7 @@ impl<'a> Reader<'a> {
         known: &mut Variables,
         deep: usize,
     ) {
-        self.at(how.when, |reader| {
+        self.at(how, |reader| {
             let mut said = reader.commands_in(by, line, known);
             if let Some(so) = so {
                 let commands = said.done.commands.iter().map(|command| {
@@ -1573,6 +2024,7 @@ impl<'a> Reader<'a> {
                 });
                 said.done = Arc::new(Done {
                     commands: commands.collect(),
+                    pipes: said.done.pipes.clone(),
                     ..Done::default()
                 });
             }
@@ -1584,8 +2036,9 @@ impl<'a> Reader<'a> {
     fn all(&mut self, by: &[u8], said: &Said, how: How, known: &mut Variables, deep: usize) {
         self.texts += 1;
         let before = std::mem::replace(&mut self.now, self.texts);
-        let first_pipe = std::mem::replace(&mut self.first_pipe, said.pipes);
-        for command in &said.done.commands {
+        let first_pipe = self.first_pipe;
+        for (command, pipe) in said.done.commands.iter().zip(&said.done.pipes) {
+            self.first_pipe = said.pipes + pipe;
             self.command(by, command, how, known, deep);
         }
         (self.now, self.first_pipe) = (before, first_pipe);
@@ -1642,7 +2095,7 @@ impl<'a> Reader<'a> {
             let by = command.by.as_deref().unwrap_or(by).to_vec();
             let how = self.in_a_branch(how, command);
             let Some(text) = text else {
-                let why = "gives a shell something to do that only the running system knows";
+                let why = "gives a shell something to do that is not known here";
                 self.not_read(&by, why);
                 continue;
             };
@@ -1682,9 +2135,28 @@ impl<'a> Reader<'a> {
     ) {
         let by = command.by.as_deref().unwrap_or(by);
         let how = self.in_a_branch(how, command);
+        let words = &command.words;
+        let in_front = words.iter().take_while(|word| is_wrapped(word));
+        // `env x=1 y`
+        let in_front = in_front.filter_map(|word| Some((shell::assigned(word)?, word)));
+        let in_front = in_front.map(|(sign, word)| {
+            let value = match command.open.is_empty() {
+                true => word[sign + 1..].to_vec(),
+                false => [&[MARK][..], &word[sign + 1..], &[MARK]].concat(),
+            };
+            (word[..sign].to_vec(), value)
+        });
+        let sets: Vec<(Vec<u8>, Vec<u8>)> = command.sets.iter().cloned().chain(in_front).collect();
+        let mut own = (!sets.is_empty()).then(|| known.clone());
+        let known = match &mut own {
+            None => known,
+            Some(own) => {
+                own.are_given(&sets);
+                own
+            }
+        };
         let (program, as_root) = self.push(by, command, how, known);
         self.instance_of_procd(by, command, how, known);
-        let words = &command.words;
         let how = How { as_root, ..how };
         let own = words.iter().position(|word| !is_wrapped(word));
         if let Some(at) = words.iter().position(|word| name(word) == b"chroot") {
@@ -1721,31 +2193,39 @@ impl<'a> Reader<'a> {
             }
             None => {
                 if let Some(script) = script {
+                    let path = whole(script, command.went.as_deref());
+                    let path = path.as_ref().unwrap_or(script);
                     let told = Told {
                         words: words_behind(command, script, 0),
+                        is_by_this_path: script.starts_with(b"/"),
+                        is_by_itself: self.stat(path).is_some_and(|(real, _)| real == by),
                         went: command.went.clone(),
                         to_read: true,
                         is_a_part: false,
                     };
-                    let path = whole(script, command.went.as_deref());
-                    let path = path.as_ref().unwrap_or(script);
                     self.go_through(path, how, known, told, deep + 1);
                 }
             }
         }
         if let Some(program) = program {
             let inside = program[self.root.len()..].to_vec();
-            let own = words.iter().find(|word| {
-                name(word) == name(&inside) || self.program(word, known).as_ref() == Some(&program)
-            });
+            // `flock /run/own /usr/bin/own x`: the one that is this file, and not one
+            // that is only called like it.
+            let is_it = |word: &&Vec<u8>| self.program(word, known).as_ref() == Some(&program);
+            let own = words.iter().find(is_it);
+            let own = own.or_else(|| words.iter().find(|word| name(word) == name(&inside)));
             let own = own.cloned();
+            let from = own.as_deref().and_then(|own| self.by_which(own, known));
             let told = Told {
                 words: own.map_or(Words::unknown(), |own| words_behind(command, &own, 0)),
+                is_by_this_path: from.is_some(),
+                is_by_itself: program == by,
                 went: command.went.clone(),
                 to_read: false,
                 is_a_part: false,
             };
-            self.go_through(&inside, how, known, told, deep + 1);
+            let path = from.as_ref().unwrap_or(&inside);
+            self.go_through(path, how, known, told, deep + 1);
         }
         for path in &command.to {
             let setting = match &path[..] {
@@ -1816,7 +2296,7 @@ impl<'a> Reader<'a> {
                 if let Some(real) = &command.file {
                     self.is_read(real, how);
                     let given = command.given.clone().unwrap_or_else(Words::unknown);
-                    let before = self.seen.entry((real.clone(), given)).or_default();
+                    let before = self.seen.entry((real.clone(), None, given)).or_default();
                     before.push(how.weight());
                 } else if let Some(path) = rest.first() {
                     let path = whole(path, command.went.as_deref()).unwrap_or(path.clone());
@@ -1854,6 +2334,8 @@ impl<'a> Reader<'a> {
                         }
                         let told = Told {
                             words: words.clone(),
+                            is_by_this_path: !lists,
+                            is_by_itself: false,
                             went: command.went.clone(),
                             to_read: lists,
                             is_a_part: false,
@@ -1864,12 +2346,12 @@ impl<'a> Reader<'a> {
                 }
             }
             b"systemctl" | b"deb-systemd-helper" | b"deb-systemd-invoke" => {
-                self.systemctl(by, rest, how);
+                self.systemctl(by, with_marks(command, own), how);
             }
             b"update-rc.d" | b"insserv" | b"chkconfig" | b"rc-update" => {
-                match switched_on(name(first), rest) {
+                match switched_on(name(first), with_marks(command, own)) {
                     None => {}
-                    Some(service) if service.contains(&b'$') || service.is_empty() => {
+                    Some(service) if service.contains(&MARK) || service.is_empty() => {
                         self.not_read(by, SWITCHES);
                     }
                     Some(service) => {
@@ -1890,6 +2372,11 @@ impl<'a> Reader<'a> {
                 }
             }
             b"echo" | b"printf" => {}
+            // Who it is that these log in may only be known when the system runs.
+            b"agetty" | b"getty" | b"mingetty" | b"login" => {
+                let rest = with_marks(command, own);
+                self.of_a_daemon(name(first), rest, how, known, deep);
+            }
             called => self.of_a_daemon(called, rest, how, known, deep),
         }
     }
@@ -1905,7 +2392,8 @@ impl<'a> Reader<'a> {
         deep: usize,
     ) {
         let unit = with_kind(service);
-        let has_a_unit = |units: &Rc<Units>| units.load(&unit).is_some();
+        // One that is switched off is there as well: then nothing is started.
+        let has_a_unit = |units: &Rc<Units>| units.has(&unit);
         let has_a_unit = self.units.as_ref().is_some_and(has_a_unit);
         self.ask(unit, how);
         if has_a_unit {
@@ -1916,6 +2404,8 @@ impl<'a> Reader<'a> {
         let rest = rest.iter().map(|word| (word.clone(), false, true));
         let told = Told {
             words: Words::of(rest),
+            is_by_this_path: true,
+            is_by_itself: false,
             went: Some(b"/".to_vec()),
             to_read: false,
             is_a_part: false,
@@ -1924,8 +2414,12 @@ impl<'a> Reader<'a> {
         self.go_through(&path, how, known, told, deep + 1);
     }
 
-    /// `systemctl start x`, and `systemctl enable x` for the next start.
+    /// `systemctl start x`, and `systemctl enable x` for the next start. Nobody
+    /// hears it where another program is the first one.
     fn systemctl(&mut self, by: &[u8], words: &[Vec<u8>], how: How) {
+        if self.units.is_none() {
+            return;
+        }
         let mut plain = words.iter().filter(|word| !word.starts_with(b"-"));
         let Some(verb) = plain.next() else {
             return;
@@ -1950,14 +2444,15 @@ impl<'a> Reader<'a> {
             when: how.when,
             what: Some(What::Link(to.to_vec())),
         };
+        let is_open = |unit: &&Vec<u8>| unit.contains(&MARK);
         match &verb[..] {
             verb if switches.contains(&verb) && !of_somebody => {
                 let all: Vec<&Vec<u8>> = plain.collect();
                 // `systemctl enable $x`
-                if all.is_empty() || all.iter().any(|unit| unit.contains(&b'$')) {
+                if all.is_empty() || all.iter().any(is_open) {
                     self.not_read(by, SWITCHES);
                 }
-                for unit in all.into_iter().filter(|unit| !unit.contains(&b'$')) {
+                for unit in all.into_iter().filter(|unit| !is_open(unit)) {
                     // By its path a unit gets among the others.
                     let own = unit.starts_with(b"/") && how.only_if.is_none();
                     let new = own.then(|| link(name(unit), unit));
@@ -1967,6 +2462,17 @@ impl<'a> Reader<'a> {
             }
             verb if starts.contains(&verb) || (now && only_now.contains(&verb)) => {
                 for unit in plain {
+                    if is_open(&unit) && !of_somebody {
+                        let which = match &unmarked(unit)[..] {
+                            [] => "a unit".to_string(),
+                            word => format!("the unit `{}`", shown(word)),
+                        };
+                        let says = format!(
+                            "`{}` starts {which}, and nothing here says which one that is",
+                            shown(by),
+                        );
+                        tell(&mut self.found.elsewhere, says);
+                    }
                     self.ask(with_kind(name(unit)), how);
                 }
             }
@@ -1976,7 +2482,7 @@ impl<'a> Reader<'a> {
                 }
             }
             b"set-default" if how.only_if.is_none() => {
-                if let Some(target) = plain.next().filter(|unit| !unit.contains(&b'$')) {
+                if let Some(target) = plain.next().filter(|unit| !is_open(unit)) {
                     let to = [b"/usr/lib/systemd/system/", name(target)].concat();
                     self.found.written.push(link(b"default.target", &to));
                 }
@@ -1996,7 +2502,7 @@ impl<'a> Reader<'a> {
     }
 
     fn go_through(&mut self, path: &[u8], how: How, given: &Variables, told: Told, deep: usize) {
-        self.at(how.when, |reader| {
+        self.at(how, |reader| {
             reader.goes_through(path, how, given, told, deep)
         });
     }
@@ -2004,6 +2510,8 @@ impl<'a> Reader<'a> {
     fn goes_through(&mut self, path: &[u8], how: How, given: &Variables, told: Told, deep: usize) {
         let Told {
             mut words,
+            is_by_this_path,
+            is_by_itself,
             went,
             to_read,
             is_a_part,
@@ -2016,18 +2524,55 @@ impl<'a> Reader<'a> {
         if !meta.is_file() || self.is_a_program(&real) {
             return;
         }
-        let mut key = (real.clone(), words.clone());
-        if !self.seen.contains_key(&key) {
-            // With many different ones it counts as if nobody knew them.
+        // Where there is too much to go through all of it so closely, this ends
+        // sooner for what is not on the way up.
+        let is_aside = !how.when.on_the_way_up() && deep / SCRIPT >= FAR;
+        if how.is_far || (is_aside && self.earlier.in_general) {
+            self.far.insert(real);
+            return;
+        }
+        let how = How {
+            is_far: how.uncalled,
+            ..how
+        };
+        // By way of a link it has another name, and may do something else.
+        let itself = &real[self.root.len()..];
+        let is_another = is_by_this_path && !is_a_part && path != itself;
+        let another = (is_another && self.goes_by_its_name(&real)).then(|| path.to_vec());
+        let itself = (
+            Arc::from(another.as_deref().unwrap_or(itself)),
+            is_by_this_path,
+        );
+        let mut key = (real.clone(), another, words.clone());
+        let in_general = self.earlier.is_general(meta.size);
+        let mut is_for_any = false;
+        let weight = how.weight();
+        let is_known = |reader: &Self, key: &Seen| {
+            let mut before = reader.seen.get(key).into_iter().flatten();
+            before.any(|before| before | weight == *before)
+        };
+        if is_known(self, &key) {
+            return;
+        }
+        // What it is given at another time is counted by itself.
+        let of_this_time = |before: &u8| (before ^ weight) & UP == 0;
+        let mut before = self.seen.get(&key).into_iter().flatten();
+        if !before.any(of_this_time) {
+            // With many different ones it counts as if nobody knew them, but for the
+            // first one of each: what a script does goes by that one mostly.
             let own = self.given.entry(real.clone()).or_default();
-            if own.has_enough(how.when.is_of_the_start()) {
-                words = Words::unknown();
-                key.1 = words.clone();
+            is_for_any = own.has_enough(how.when, in_general, deep / SCRIPT);
+            own.by_itself += usize::from(is_by_itself);
+            let has_enough = self.is_again || own.by_itself > BY_ITSELF;
+            is_for_any |= is_by_itself && has_enough;
+            if is_for_any {
+                let first = words.of_the_first();
+                let first = first.filter(|first| own.takes_the_first(first, how.when));
+                words = first.unwrap_or_else(Words::unknown);
+                key.2 = words.clone();
             }
         }
-        let weight = how.weight();
-        let before = self.seen.get(&key).map_or(&[][..], Vec::as_slice);
-        if before.iter().any(|before| before | weight == *before) {
+        if is_known(self, &key) {
             return;
         }
         // No script anybody wrote begins with a zero byte: what is large is a
@@ -2066,8 +2611,11 @@ impl<'a> Reader<'a> {
             return;
         }
         self.is_read(&real, how);
-        let mut known = self.handed_on(&real, given);
-        if given.are_all() {
+        let mut known = match is_for_any {
+            true => given.of_anybody(),
+            false => self.handed_on(&real, given),
+        };
+        if given.are_all() && !is_for_any {
             known = known.only_these();
         }
         // `#!/bin/sh /etc/rc.common`: a script of its own, for all of these.
@@ -2078,6 +2626,8 @@ impl<'a> Reader<'a> {
         for frame in &first {
             let told = Told {
                 words: Words::unknown(),
+                is_by_this_path: true,
+                is_by_itself: false,
                 went: went.clone(),
                 to_read: true,
                 is_a_part: false,
@@ -2087,15 +2637,27 @@ impl<'a> Reader<'a> {
         let is_openrc = |word: &&[u8]| [&b"openrc-run"[..], b"runscript"].contains(&name(word));
         let of_openrc = first.iter().any(is_openrc).then_some(how);
         self.settings_of(path, of_openrc, &mut known, deep);
-        let mut known = known.given(words, went);
+        // With a frame it is the name of that one.
+        let has_a_frame = of_openrc.is_some() || first.len() > 1;
+        let itself = match is_a_part {
+            true => given.is_called(),
+            false => (!has_a_frame).then_some(itself),
+        };
+        let mut known = known.given(words, went).called(itself);
         if !bytes.starts_with(b"#!") || (is_a_part && given.and_functions()) {
             known = known.of_a_part();
         }
         let before = self.steps;
+        let outer = (self.in_general, self.and_uncalled);
+        let own = self.given.entry(real.clone()).or_default();
+        (self.in_general, self.and_uncalled) = (in_general, own.and_uncalled(weight));
         let said = self.commands_in(&real, &bytes, &mut known);
+        (self.in_general, self.and_uncalled) = outer;
         self.given.entry(real.clone()).or_default().cost += before - self.steps;
         self.set_in_front(&real, &known, given);
+        let before = std::mem::replace(&mut self.is_again, is_by_itself);
         self.all(&real, &said, how, &mut known, deep);
+        self.is_again = before;
         // OpenRC's scripts only name the program. Branches of them can name
         // others, and tell it something else.
         let mut lines: Vec<(Vec<u8>, Option<String>, Option<String>)> = Vec::new();
@@ -2238,7 +2800,7 @@ impl<'a> Reader<'a> {
         let handed = self.found.started.iter().find_map(|one| {
             let names: Vec<&[u8]> = one.words.iter().map(|word| name(word)).collect();
             let mut pairs = names.windows(2);
-            if pairs.any(|two| two[0].starts_with(b"busybox") && two[1] == b"init") {
+            if pairs.any(|two| is_many_in_one(two[0]) && two[1] == b"init") {
                 return Some(Init::Busybox);
             }
             let as_init = names.contains(&&b"init"[..]);
@@ -2343,6 +2905,13 @@ impl<'a> Reader<'a> {
         };
         self.found.ways.insert(Way::Units);
         units.told = self.found.kernel_line.words_for_sure();
+        // What they allow is written down as links in `/etc`.
+        if units.told.as_ref().is_some_and(|told| is_read_only(told)) {
+            let only = "only by a preset at the first start, where `/etc` can be written to by \
+                        then: the kernel is not told `rw`";
+            self.only.push(only.into());
+            units.only_by_preset = Some(Only(self.only.len() - 1));
+        }
         units.defaults = self.in_front_of_units();
         let run = self.told_to_systemd(&mut units);
         let units = Rc::new(units);
@@ -2383,6 +2952,8 @@ impl<'a> Reader<'a> {
         let mut known = units.variables(&given);
         if user.is_none() && units.says_all(unit, &mut |path| self.is_never_there(path)) {
             known = known.of_a_service();
+            let given = self.makes.made.given.iter();
+            given.for_each(|name| known.may_have(name));
         }
         if let Some(image) = unit.image().filter(|_| only_if.is_none()) {
             let says = format!(
@@ -2406,9 +2977,11 @@ impl<'a> Reader<'a> {
             let how = How {
                 as_root: by_root && exec.as_root,
                 when: exec.when,
+                terminal: unit.terminal(),
                 only_if,
                 only: unit.only,
                 uncalled: false,
+                is_far: false,
             };
             if how.as_root && only_if.is_none() {
                 self.around(unit);

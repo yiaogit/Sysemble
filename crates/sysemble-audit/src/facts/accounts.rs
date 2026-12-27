@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::crypt::Kept;
 use super::loader::command;
+use super::search::Word;
 use super::start_accounts::{After, Asks};
-use super::startup::systemd::Units;
-use super::startup::Startup;
+use super::startup::systemd::Conditions;
+use super::startup::{Started, Startup};
 use crate::elf::{Bytes, Elf, OnDisk, MAGIC};
 use crate::text::{counted, listed, shown};
 use crate::tree::{name, Found, Tree, Walk};
@@ -85,8 +86,9 @@ pub(crate) struct Accounts {
     /// account here has nobody can say then.
     pub strangers: Vec<String>,
     /// Those that the C library asks by a library of their own, by the names
-    /// that `/etc/nsswitch.conf` has for them.
+    /// that `/etc/nsswitch.conf` has for them, or the file in its place.
     asked: Vec<String>,
+    switch: &'static str,
     /// The numbers that somebody may use besides his own, by the files of
     /// `newuidmap` and `newgidmap`: what his containers leave has them.
     lent: (Vec<Lent>, Vec<Lent>),
@@ -303,13 +305,20 @@ impl Accounts {
         let mut groups = reader.groups("/etc/group");
         let mut shadow = reader.hashes("/etc/shadow");
         let (mut second_files, mut elsewhere) = (Vec::new(), Vec::new());
-        let (own, others) = asked(tree, &mut elsewhere);
+        let (own, mut others) = asked(tree, &mut elsewhere);
         // Systems with a read-only /usr keep the fixed accounts there, and
         // Ubuntu's smallest ones those of people elsewhere.
-        for (source, place) in SECOND_FILES {
-            if !own.contains(*source) {
-                continue;
+        let known = SECOND_FILES.iter();
+        let known = known.filter(|(source, _)| own.contains(*source));
+        let mut places: Vec<String> = known.map(|(_, place)| place.to_string()).collect();
+        others.retain(|source| match place_of(tree, source) {
+            Some(place) => {
+                places.push(place);
+                false
             }
+            None => true,
+        });
+        for place in places {
             let more = reader.accounts(&format!("{place}/passwd"));
             joined(&mut accounts, more, Vec::extend);
             let more = reader.groups(&format!("{place}/group"));
@@ -342,6 +351,7 @@ impl Accounts {
             elsewhere,
             strangers: Vec::new(),
             asked: Vec::new(),
+            switch: switch(tree),
             lent,
             made_later: Default::default(),
             after: Vec::new(),
@@ -428,7 +438,7 @@ impl Accounts {
     }
 
     fn asks(&mut self, others: Vec<String>) {
-        if let Some(says) = from_others(&others) {
+        if let Some(says) = from_others(&others, self.switch) {
             self.has_strangers(says);
         }
         self.asked = others;
@@ -438,7 +448,7 @@ impl Accounts {
     /// knows who sees the whole disk: he says what is missing for one.
     pub fn go_without(&mut self, lacks: &dyn Fn(&str) -> Option<String>) {
         let all = std::mem::take(&mut self.asked);
-        if let Some(before) = from_others(&all) {
+        if let Some(before) = from_others(&all, self.switch) {
             self.elsewhere.retain(|says| *says != before);
             self.strangers.retain(|says| *says != before);
         }
@@ -447,8 +457,8 @@ impl Accounts {
             match lacks(&source) {
                 None => there.push(source),
                 Some(why) => self.told.push(format!(
-                    "`/etc/nsswitch.conf` also names `{}` for accounts, and nobody is asked there: \
-                     {why}",
+                    "`{}` also names `{}` for accounts, and nobody is asked there: {why}",
+                    self.switch,
                     shown(source.as_bytes())
                 )),
             }
@@ -798,8 +808,10 @@ fn named(
 /// The C library asks each by a library of its own, and goes on to the next where
 /// there is none (`nss/nss_module.c`). Some of these ask a program in their turn,
 /// which has to run.
-pub(crate) fn lacks(source: &str, tree: &Tree, walk: &Walk, startup: &Startup) -> Option<String> {
-    const ASK: [(&str, &str); 2] = [("sss", "sssd"), ("winbind", "winbindd")];
+pub(crate) fn lacks(source: &str, walk: &Walk, startup: &Startup) -> Option<String> {
+    /// The program that has the accounts, or one of its parts that a socket
+    /// starts for them. It has more parts, for other things.
+    const ASK: [(&str, &[&str]); 2] = [("sss", &["sssd", "sssd_nss"]), ("winbind", &["winbindd"])];
     let library = format!("libnss_{source}.so.2");
     let is_there = |wanted: &str, is_program: bool| {
         let mut all = walk.entries.iter();
@@ -813,28 +825,68 @@ pub(crate) fn lacks(source: &str, tree: &Tree, walk: &Walk, startup: &Startup) -
             "the library for it, `{library}`, is not on this disk"
         ));
     }
-    let (_, program) = ASK.iter().find(|(own, _)| *own == source)?;
+    let (_, programs) = ASK.iter().find(|(own, _)| *own == source)?;
+    let program = programs[0];
     if !is_there(program, true) {
         return Some(format!(
             "its library asks `{program}`, which is not on this disk"
         ));
     }
     // Red Hat's unit waits for somebody to write its settings.
-    let units = Units::of(tree);
-    let waits = |by: &[u8]| {
-        let mut all = startup.units.found.values().filter(|unit| unit.path == by);
-        units
-            .as_ref()
-            .is_some_and(|units| all.any(|unit| units.misses_a_file(unit)))
-    };
+    let is_passed_over =
+        |one: &Started| matches!(startup.conditions_of(one), Conditions::NotMet(_));
+    let is_one = |called: &[u8]| programs.iter().any(|own| own.as_bytes() == called);
     let mut started = startup.started.iter().chain(&startup.perhaps);
-    let is_started = started.any(|one| {
-        let runs = one.program.as_deref().map(name);
-        let is_it = runs.is_some_and(|runs| runs.starts_with(program.as_bytes()));
-        is_it && !waits(&one.by)
-    });
+    let is_started = started.any(|one| startup.starts_one(one, &is_one) && !is_passed_over(one));
     (!is_started)
         .then(|| format!("its library asks `{program}`, and nothing was found that starts that"))
+}
+
+/// Where the C library is told whom to ask. SUSE's looks in the second place
+/// where the first has none, and its package brings only that one.
+const SWITCHES: [&str; 2] = ["/etc/nsswitch.conf", "/usr/etc/nsswitch.conf"];
+
+/// The one of them that counts here.
+pub(crate) fn switch(tree: &Tree) -> &'static str {
+    let is_there = |path: &&str| {
+        let path = path.as_bytes();
+        tree.place(path)
+            .is_ok_and(|place| tree.entry(&place).is_ok())
+    };
+    SWITCHES.into_iter().find(is_there).unwrap_or(SWITCHES[0])
+}
+
+/// The directory with the files of a source that has files of the same form in
+/// another place, as its library says itself: `usrfiles` is `/usr/etc` with
+/// one maker, and `/usr/share/baselayout` with another.
+fn place_of(tree: &Tree, source: &str) -> Option<String> {
+    const LIBRARY_MAX: u64 = 4 * 1024 * 1024;
+    const CALLED: Word = Word::new(b"/passwd\0");
+    let places = [
+        "/lib",
+        "/lib64",
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib/*",
+        "/usr/lib/*",
+    ];
+    let library = places.iter().find_map(|place| {
+        let pattern = format!("{place}/libnss_{source}.so.2");
+        tree.glob(pattern.as_bytes(), &mut Vec::new()).pop()
+    })?;
+    let bytes = tree.read(&library, LIBRARY_MAX).there()?.clone();
+    let mut at = 0;
+    while let Some(next) = CALLED.find(&bytes, at) {
+        let begin = bytes[..next].iter().rposition(|b| !b.is_ascii_graphic());
+        let place = &bytes[begin.map_or(0, |begin| begin + 1)..next];
+        let group = [place, b"/group\0"].concat();
+        let has_both = || bytes.windows(group.len()).any(|part| part == group);
+        if place.starts_with(b"/") && place != b"/etc" && has_both() {
+            return Some(shown(place));
+        }
+        at = next + CALLED.len();
+    }
+    None
 }
 
 /// Sources of accounts that are files of the same form, and where they are.
@@ -870,9 +922,8 @@ fn kept_for<'a>(all: &'a Found<Secrets>, name: &str) -> impl Iterator<Item = (&'
 /// read.
 fn asked(tree: &Tree, unseen: &mut Vec<String>) -> (BTreeSet<String>, Vec<String>) {
     const READ: &[&str] = &["files", "compat", "systemd", "altfiles", "extrausers"];
-    let bytes = tree
-        .says(b"/etc/nsswitch.conf", FILE_MAX, unseen)
-        .unwrap_or_default();
+    let bytes = tree.says(switch(tree).as_bytes(), FILE_MAX, unseen);
+    let bytes = bytes.unwrap_or_default();
     let (mut own, mut others) = (BTreeSet::new(), Vec::new());
     for line in String::from_utf8_lossy(&bytes).lines() {
         let line = line.split('#').next().unwrap_or_default();
@@ -898,11 +949,11 @@ fn asked(tree: &Tree, unseen: &mut Vec<String>) -> (BTreeSet<String>, Vec<String
 }
 
 /// What there is to say of sources that are asked and are not on this disk.
-fn from_others(sources: &[String]) -> Option<String> {
+fn from_others(sources: &[String], switch: &str) -> Option<String> {
     let names: Vec<String> = sources.iter().map(|one| shown(one.as_bytes())).collect();
     (!names.is_empty()).then(|| {
         format!(
-            "`/etc/nsswitch.conf` also takes accounts from {}: who they are is not on this disk",
+            "`{switch}` also takes accounts from {}: who they are is not on this disk",
             listed(&names, 5)
         )
     })

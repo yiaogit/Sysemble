@@ -87,17 +87,32 @@ const INTERPRETERS: &[Interpreter] = &[
     interpreter(&["make", "gmake"], &["-j"], b"").only_by(&["-f", "--file", "-C", "--directory"]),
 ];
 
+/// A shell is given one in the same way. What it does by that is read where the
+/// scripts are.
+const SHELL: Interpreter = interpreter(
+    &["sh", "ash", "bash", "dash", "ksh", "mksh", "zsh"],
+    &["-o", "+o", "-O", "+O", "--rcfile", "--init-file"],
+    b"cs",
+);
+
 /// Those that keep a program running in a place of its own, in front of it.
 const KEEPERS: &[&str] = &["screen", "tmux", "xterm", "daemonize", "daemon", "forever"];
 
 impl Interpreter {
     fn of(called: &[u8]) -> Option<&'static Interpreter> {
-        let is_one = |known: &&str| {
+        INTERPRETERS.iter().find(|one| one.is_called(called))
+    }
+
+    /// The same with the shells.
+    fn or_a_shell(called: &[u8]) -> Option<&'static Interpreter> {
+        Interpreter::of(called).or(Some(&SHELL).filter(|shell| shell.is_called(called)))
+    }
+
+    fn is_called(&self, called: &[u8]) -> bool {
+        self.called.iter().any(|known| {
             let version = called.strip_prefix(known.as_bytes());
             version.is_some_and(|rest| rest.iter().all(|b| b.is_ascii_digit() || *b == b'.'))
-        };
-        let mut all = INTERPRETERS.iter();
-        all.find(|one| one.called.iter().any(is_one))
+        })
     }
 
     /// The files it is told to run, by the words behind its name.
@@ -137,26 +152,28 @@ pub(crate) fn is_an_interpreter(called: &[u8]) -> bool {
 }
 
 impl Startup {
-    /// What root's interpreters are given to run is run by root, and what says
-    /// so decides on it.
+    /// What interpreters are given to run runs, and by root where root starts
+    /// them; then what says so decides on it.
     pub(super) fn decided(&mut self, tree: &Tree) {
         let (mut runs, mut says) = (Vec::new(), BTreeSet::new());
-        for one in self.started.iter().filter(|one| one.as_root) {
+        for one in &self.started {
             let by = &one.by[..];
-            says.insert(by);
+            if one.as_root {
+                says.insert(by);
+            }
             // Where the script is by then, or the unit starts it.
             let from = self.started_in.get(by).map(Vec::as_slice);
             let from = one.went.as_deref().or(from);
             for file in one.given_to_run() {
                 let path = whole(file, from);
                 let file = path.and_then(|path| stat_below(tree, &one.root, &path));
-                runs.extend(
-                    file.filter(|(_, meta)| meta.is_file())
-                        .map(|(real, _)| real),
-                );
+                let file = file.filter(|(_, meta)| meta.is_file());
+                runs.extend(file.map(|(real, _)| (real, one.as_root)));
             }
         }
-        self.by_root.extend(runs);
+        let by_root = runs.iter().filter(|(_, as_root)| *as_root);
+        self.by_root.extend(by_root.map(|(real, _)| real.clone()));
+        self.given.extend(runs.into_iter().map(|(real, _)| real));
         let says = says.into_iter().filter_map(|by| tree.stat(by));
         for (path, _) in says.filter(|(_, meta)| meta.is_file()) {
             self.decides.entry(path).or_insert(Decides::Says);
@@ -172,19 +189,19 @@ impl Started {
             return Vec::new();
         };
         let kept = KEEPERS.iter().any(|one| one.as_bytes() == program);
-        if !kept && Interpreter::of(program).is_none() {
+        if !kept && Interpreter::or_a_shell(program).is_none() {
             let mut own = self.words.iter().filter(|word| !is_wrapped(word));
             // Called by a link to it: `node -> nodejs-22`.
             if own
                 .next()
-                .and_then(|word| Interpreter::of(name(word)))
+                .and_then(|word| Interpreter::or_a_shell(name(word)))
                 .is_none()
             {
                 return Vec::new();
             }
         }
         let mut words = self.words.iter().enumerate();
-        let found = words.find_map(|(at, word)| Some((at, Interpreter::of(name(word))?)));
+        let found = words.find_map(|(at, word)| Some((at, Interpreter::or_a_shell(name(word))?)));
         found.map_or_else(Vec::new, |(at, one)| one.told(&self.words[at + 1..]))
     }
 }

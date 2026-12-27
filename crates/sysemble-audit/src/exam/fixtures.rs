@@ -83,7 +83,7 @@ fn with_all_paths(little: &Little) {
     }
 }
 
-fn another(first: &str) -> Little {
+pub(super) fn another(first: &str) -> Little {
     let little = with_first(first);
     with_all_paths(&little);
     little

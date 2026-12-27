@@ -2,12 +2,12 @@
 //! time, systems on which they are known to be wrong, and the short second look
 //! held against the whole one.
 
-use super::fixtures::not_noticed;
+use super::fixtures::{not_noticed, systems};
 use super::*;
 use crate::elf::make::Make;
 use crate::elf::{AARCH64, X86_64};
 use crate::little::{Damage, Fault, Little};
-use crate::look::{look_at, Draw as Named};
+use crate::look::{look_at, Draw as Named, StartSoFar};
 use crate::rules::tests::{declared, good, library, linked, of, server, LOADER};
 use crate::system::SystemDeclaration;
 
@@ -41,7 +41,7 @@ pub(super) fn look_of<'a>(
 fn examined(little: &Little, system: Option<&SystemDeclaration>) -> (Seen, Drawn) {
     let root = little.path("/");
     let look = look_of(&root, system);
-    let mut seen = look_at(&little.tree, &look);
+    let mut seen = look_at(&little.tree, &look, StartSoFar::default());
     let fresh = || Ok(little.copy());
     let drawn = examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
     (seen, drawn)
@@ -184,6 +184,34 @@ fn where_the_usual_directories_are_links_nothing_is_missed() {
     }
     let (seen, _) = examined(&little, Some(&system));
     for rule in &seen.rules {
+        let is = (rule.exam, rule.planted - rule.noticed);
+        assert_eq!(is, (Exam::Noticed, 0), "{}: {:?}", rule.id, rule.note);
+    }
+}
+
+/// The same where a link leads to one directory only: to the settings of one
+/// program on the partition that is kept, to what one service writes on a faster
+/// disk. Whoever looks again after something was planted still knows of the link.
+#[test]
+fn where_a_single_directory_is_a_link_nothing_is_missed() {
+    let (_, little) = systems().swap_remove(0);
+    for (name, says, real) in [
+        ("/etc/systemd/system", "/kept/units", "/kept/units"),
+        ("/etc/ssh", "../kept/ssh", "/kept/ssh"),
+        ("/etc/cron.d", "/kept/timed", "/kept/timed"),
+        ("/var/lib/site", "/fast/site", "/fast/site"),
+    ] {
+        little.leads(name, says, real);
+    }
+    let about = [
+        "system-files-owned-by-root",
+        "sensitive-files-protected",
+        "no-secrets-on-disk",
+    ];
+    let (seen, _) = examined_about(&about, &little, None);
+    for rule in about {
+        let rule = of(&seen.rules, rule);
+        assert!(rule.planted > 0, "{}", rule.id);
         let is = (rule.exam, rule.planted - rule.noticed);
         assert_eq!(is, (Exam::Noticed, 0), "{}: {:?}", rule.id, rule.note);
     }
@@ -469,7 +497,7 @@ fn the_short_look_says_what_the_whole_one_says() {
     }
     let root = little.path("/");
     let look = look_of(&root, Some(&system));
-    let seen = look_at(&little.tree, &look);
+    let seen = look_at(&little.tree, &look, StartSoFar::default());
     assert!(seen.kept.faults.len() >= 3, "{:?}", seen.kept.faults);
     let ground = Ground::of(&little.tree).unwrap();
     let drawn = drawn(&ground, &named("0"));
@@ -565,6 +593,44 @@ fn what_is_only_noticed_alone_is_noticed_and_said() {
     );
 }
 
+/// There are no more copies from some time on, as when the time is over: whatever
+/// was not asked by then is not examined, and nothing was missed.
+#[test]
+fn what_there_was_no_time_for_is_no_miss() {
+    const RULE: &str = "programs-fit-the-machine";
+    let little = good();
+    little.remove(LOADER);
+    for number in 0..70 {
+        little.dir(&format!("/usr/lib/d{number}"), 0o755);
+    }
+    *little.tree.given.about.lock().unwrap() = vec![RULE];
+    let root = little.path("/");
+    let look = look_of(&root, None);
+    let with = |copies: usize| {
+        let asked = AtomicUsize::new(0);
+        let fresh = || match asked.fetch_add(1, Ordering::Relaxed) < copies {
+            true => Ok(little.copy()),
+            false => Err("there was no time left".to_string()),
+        };
+        let mut seen = look_at(&little.tree, &look, StartSoFar::default());
+        examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
+        (seen, asked.into_inner())
+    };
+    let (_, all) = with(usize::MAX);
+    assert!(all > 5, "{all}");
+    for copies in 1..all {
+        let (seen, _) = with(copies);
+        let (rule, note) = exam_of(&seen, RULE);
+        let is = (rule.outcome, rule.exam);
+        assert_eq!(
+            is,
+            (Outcome::NotAnswered, Exam::NotExamined),
+            "{copies}: {note}"
+        );
+        assert!(note.contains("no time left"), "{copies}: {note}");
+    }
+}
+
 /// A system with one program, to which everything else leads. With another one
 /// beside it nobody can say which of the two is for the wrong processor, so the
 /// exam puts none there; it does as soon as the disk says it by itself.
@@ -645,6 +711,54 @@ fn what_package_managers_keep_is_not_asked_for_an_origin() {
         );
         let (_, missed) = not_noticed(&little, None, "every-file-has-an-origin");
         assert!(missed.is_empty(), "{kept}/{database}: {missed:?}");
+    }
+}
+
+/// The same where a database is in another place than usual, because the settings
+/// of its manager say so or because a whole tree stands beside the system. A file of
+/// a package can have next to nothing in it, and what is planted is no copy of it.
+#[test]
+fn a_package_database_is_known_wherever_it_is() {
+    const RULE: &str = "every-file-has-an-origin";
+    let of_pacman = "%FILES%\nbin/busybox\nlib/libc.so.6\nlib/ld-linux-x86-64.so.2\nusr/bin/tool\n\
+                     etc/init.d/rcS\nusr/share/small\n";
+    let told = good();
+    told.file(
+        "/etc/pacman.conf",
+        0o644,
+        "[options]\nDBPath = /usr/lib/ours/known/\n",
+    )
+    .file(
+        "/usr/lib/ours/known/local/x-1/desc",
+        0o644,
+        "%NAME%\nx\n\n%VERSION%\n1\n",
+    )
+    .file("/usr/lib/ours/known/local/x-1/files", 0o644, of_pacman)
+    .file("/usr/share/small", 0o644, "x\n");
+    let beside = good();
+    beside
+        .file(
+            "/usr/lib/opkg/status",
+            0o644,
+            "Package: x\nStatus: install user installed\n",
+        )
+        .file(
+            "/usr/lib/opkg/info/x.list",
+            0o644,
+            "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
+             /etc/init.d/rcS\n",
+        )
+        .file(
+            "/opt/var/lib/opkg/status",
+            0o644,
+            "Package: y\nStatus: install user installed\n",
+        )
+        .file("/opt/var/lib/opkg/info/y.list", 0o644, "/opt/share/small\n")
+        .file("/opt/share/small", 0o644, "x\n");
+    for little in [told, beside] {
+        let (kinds, missed) = not_noticed(&little, None, RULE);
+        assert!(kinds.contains("a file nobody accounts for"), "{kinds:?}");
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
     }
 }
 
@@ -923,6 +1037,9 @@ fn a_source_of_accounts_that_nobody_answers_for_is_none() {
     little.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
     assert_eq!(exam(&little), Exam::Noticed);
     little.file("/etc/sssd/conf.d/a.conf", 0o600, "[sssd]\ndomains = x\n");
+    // The library asks a program, and that one is not there either.
+    assert_eq!(exam(&little), Exam::Noticed);
+    little.file("/usr/sbin/sssd", 0o755, linked().bytes());
     assert_eq!(exam(&little), Exam::NotExamined);
 }
 
@@ -932,7 +1049,7 @@ fn after_an_exam_without_copies_nothing_passes() {
     let root = little.path("/");
     let look = look_of(&root, Some(&system));
     let ask = |fresh: &(dyn Fn() -> Result<Little, String> + Sync)| {
-        let mut seen = look_at(&little.tree, &look);
+        let mut seen = look_at(&little.tree, &look, StartSoFar::default());
         examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
         seen
     };
@@ -945,7 +1062,7 @@ fn after_an_exam_without_copies_nothing_passes() {
         assert!(note.starts_with(says) && note.contains("no room"), "{note}");
     }
     // Nobody asked for an exam: what was found stands as it is.
-    let mut seen = look_at(&little.tree, &look);
+    let mut seen = look_at(&little.tree, &look, StartSoFar::default());
     assert!(seen.rules.iter().all(RuleResult::untried));
     assert!(seen.rules.iter().any(|one| one.outcome == Outcome::Pass));
     // One was asked for, and could not even begin.
@@ -975,7 +1092,7 @@ fn one_copy_that_cannot_be_made_is_enough_for_no_answer() {
             true => Err("no room".to_string()),
             false => Ok(little.copy()),
         };
-        let mut seen = look_at(&little.tree, &look);
+        let mut seen = look_at(&little.tree, &look, StartSoFar::default());
         examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
         let rule = of(&seen.rules, RULE);
         let is = (rule.outcome, rule.exam);
@@ -1128,7 +1245,7 @@ fn a_copy_that_is_not_like_the_disk_proves_nothing() {
     let (little, system) = rich();
     let root = little.path("/");
     let look = look_of(&root, Some(&system));
-    let mut seen = look_at(&little.tree, &look);
+    let mut seen = look_at(&little.tree, &look, StartSoFar::default());
     let fresh = || {
         let copy = little.copy();
         copy.mode("/etc/shadow", 0o644);
@@ -1244,7 +1361,8 @@ fn a_script_that_cannot_start_is_no_mistake_among_what_is_to_be_read() {
             }
             let above = shown(above);
             let mut parts = above.split('/');
-            let is_read = parts.any(|part| lists::TO_BE_READ.contains(&part));
+            let is_read =
+                parts.any(|part| lists::EXAMPLES.contains(&part) || lists::MODULES.contains(&part));
             assert!(!is_read, "{}: {}", plan.shape, plan.what);
             elsewhere += usize::from(!above.ends_with("bin"));
         }
@@ -1633,7 +1751,7 @@ fn what_the_start_takes_from_a_disk_is_tried_in_every_way() {
         ..look_of(&root, Some(&system))
     };
     *little.tree.given.about.lock().unwrap() = vec![RULE];
-    let mut seen = look_at(&little.tree, &look);
+    let mut seen = look_at(&little.tree, &look, StartSoFar::default());
     let fresh = || Ok(little.copy());
     examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
     let (rule, note) = exam_of(&seen, RULE);

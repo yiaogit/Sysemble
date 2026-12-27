@@ -10,7 +10,7 @@
 use crate::text::shown;
 use crate::tree::{join, Found, Reading, Tree};
 
-/// Where rpm has kept it, newest first.
+/// Where rpm has kept it, newest first, where its settings say nothing.
 const PLACES: &[&[u8]] = &[b"/usr/lib/sysimage/rpm", b"/usr/share/rpm", b"/var/lib/rpm"];
 
 /// What the file with the blocks begins with.
@@ -26,6 +26,8 @@ pub(crate) struct Head {
     pub name: String,
     pub version: String,
     pub files: Vec<File>,
+    /// What it runs where it is installed or taken away.
+    pub scripts: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,9 +40,46 @@ pub(crate) struct File {
     pub is_capable: bool,
 }
 
+/// Where rpm's own settings say that it is: `%_dbpath %{_usr}/share/rpm`. The last
+/// file that says so counts.
+pub(crate) fn said(tree: &Tree) -> Option<Vec<u8>> {
+    const NAMES: [(&str, &str); 5] = [
+        ("%{_usr}", "/usr"),
+        ("%{_prefix}", "/usr"),
+        ("%{_var}", "/var"),
+        ("%{_localstatedir}", "/var"),
+        ("%{_sharedstatedir}", "/var/lib"),
+    ];
+    let mut files = vec![b"/usr/lib/rpm/macros".to_vec()];
+    for more in [&b"/usr/lib/rpm/macros.d/macros.*"[..], b"/etc/rpm/macros.*"] {
+        files.extend(tree.glob(more, &mut Vec::new()));
+    }
+    files.push(b"/etc/rpm/macros".to_vec());
+    let mut found = None;
+    for file in files {
+        let text = tree
+            .says(&file, 1 << 20, &mut Vec::new())
+            .unwrap_or_default();
+        for line in String::from_utf8_lossy(&text).lines() {
+            let mut words = line.split_whitespace();
+            if words.next() != Some("%_dbpath") {
+                continue;
+            }
+            let place = words.next().unwrap_or_default().to_string();
+            let place = NAMES
+                .iter()
+                .fold(place, |place, (name, is)| place.replace(name, is));
+            let is_known = place.starts_with('/') && !place.contains('%');
+            found = is_known.then(|| place.trim_end_matches('/').as_bytes().to_vec());
+        }
+    }
+    found
+}
+
 /// The packages of the first database there is, or why nobody can say.
 pub(crate) fn read(tree: &Tree) -> Found<Vec<Head>> {
-    for place in PLACES {
+    let said = said(tree);
+    for place in said.iter().map(Vec::as_slice).chain(PLACES.iter().copied()) {
         let there = |name: &[u8]| {
             let (real, meta) = tree.stat(&join(place, name))?;
             (meta.is_file() && meta.size > 0).then_some((real, meta.size))
@@ -382,10 +421,15 @@ fn head(bytes: &[u8], room: &mut usize) -> Option<Head> {
     const DIRECTORIES: usize = 1118;
     // As text; not there when no file of the package has any.
     const CAPABILITIES: usize = 5010;
+    // Before and after it is installed, and before and after it is taken away;
+    // and when something happens to other packages or to files.
+    const SCRIPTS: [usize; 4] = [1023, 1024, 1025, 1026];
+    const MORE_SCRIPTS: [usize; 3] = [1065, 5066, 5076];
     const NOT_BROUGHT: usize = 64;
     // The kinds of values.
     const TWO: usize = 3;
     const FOUR: usize = 4;
+    const TEXT: usize = 6;
     const TEXTS: usize = 8;
     let behind = long(bytes, 0)?.checked_mul(16)?.checked_add(8)?;
     let end = behind.checked_add(long(bytes, 4)?)?;
@@ -419,6 +463,9 @@ fn head(bytes: &[u8], room: &mut usize) -> Option<Head> {
         });
     }
     let version = format!("{}-{}", values.text(VERSION), values.text(RELEASE));
+    let scripts = SCRIPTS.map(|tag| values.texts(tag, TEXT));
+    let more = MORE_SCRIPTS.map(|tag| values.texts(tag, TEXTS));
+    let scripts = scripts.iter().chain(&more).flatten();
     Some(Head {
         name: values.text(NAME),
         version: match values.numbers(EPOCH, FOUR, 4).first() {
@@ -426,6 +473,7 @@ fn head(bytes: &[u8], room: &mut usize) -> Option<Head> {
             None => version,
         },
         files,
+        scripts: scripts.map(|text| text.to_vec()).collect(),
     })
 }
 

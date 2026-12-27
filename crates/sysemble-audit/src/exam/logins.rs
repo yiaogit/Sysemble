@@ -6,6 +6,7 @@ use super::accounts::{look_in, Entry, KEY};
 use super::draw::Draw;
 use super::settings::behind;
 use super::soil::Soil;
+use super::system::whom_to_ask;
 use super::{way, Examiner, Plan};
 use crate::tree::{join, Found};
 
@@ -62,10 +63,7 @@ impl Examiner<'_> {
 
     /// Whether the C library asks this source for accounts.
     fn asks(&self, source: &str) -> bool {
-        let Found::There(text) = self.tree.read(b"/etc/nsswitch.conf", 1 << 20) else {
-            return false;
-        };
-        let text = String::from_utf8_lossy(&text);
+        let text = whom_to_ask(self.tree);
         let mut lines = text.lines().filter_map(|line| line.split_once(':'));
         lines.any(|(what, sources)| {
             ["passwd", "shadow"].contains(&what.trim())

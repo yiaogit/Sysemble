@@ -66,13 +66,14 @@ impl Reader<'_> {
             };
             self.line(PATH, &line, How::root(), &mut Variables::at_the_root(), 0);
             if login {
-                self.profile_of(b"root", How::root());
+                self.logs_in(PATH, b"root", How::root());
             }
         }
     }
 
     /// The scripts with a number, and those started by a fixed name. systemd
-    /// starts them too, but for those it has a unit of the same name for.
+    /// starts them too, but for those it has a unit of the same name for, also
+    /// where that one is switched off (`systemd-sysv-generator(8)`).
     pub(super) fn scripts(&mut self) {
         let mut paths: Vec<Vec<u8>> = Vec::new();
         for pattern in [
@@ -104,9 +105,10 @@ impl Reader<'_> {
             if self.certain.contains(&real) {
                 continue;
             }
-            let of_a_unit = self.units.as_ref().is_some_and(|units| {
-                let unit = [name(&real), b".service"].concat();
-                units.load(&unit).is_some()
+            let of_a_unit = self.units.as_ref().is_some_and(|units| match name(&path) {
+                // Its unit starts it, and is made ready for that by a generator.
+                b"rc.local" => units.is_masked(b"rc-local.service"),
+                _ => units.has(&[name(&real), b".service"].concat()),
             });
             if !of_a_unit {
                 self.found.ways.insert(Way::Scripts);
@@ -361,7 +363,7 @@ impl Reader<'_> {
                 // finit's own waits there, or root's shell.
                 if kind == b"tty" {
                     if rest.iter().any(|word| word == b"nologin") {
-                        self.profile_of(b"root", How::root());
+                        self.logs_in(&path, b"root", How::root());
                     }
                     words.retain(|word| ![&b"noclear"[..], b"nowait"].contains(&&word[..]));
                     let first = words.first().filter(|word| word.starts_with(b"/"));

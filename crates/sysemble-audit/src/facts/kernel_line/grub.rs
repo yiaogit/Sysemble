@@ -2,13 +2,14 @@
 //! GRUB and systemd's boot loader both start.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
-use super::script::{Entry, Inside, Script, Start};
+use super::script::{Body, Entry, Inside, Script, Start};
 use super::{
     image, pair, told_by, versions, words, Line, Reader, Told, ENTRIES_MAX, FILE_MAX, PLACES,
 };
 use crate::text::{cut_name, fits, shown};
-use crate::tree::{join, name, split, tell};
+use crate::tree::{join, name, split, tell, Tree};
 
 /// An entry of the specification, or a program for the firmware that is a whole
 /// kernel with its line.
@@ -28,14 +29,21 @@ pub(super) struct Specified {
 #[derive(Default)]
 pub(super) struct Menus {
     count: usize,
+    /// How many kernels all of them have.
+    kernels: usize,
     /// One of them has the entries of the specification in it.
     entries: bool,
 }
 
 enum What {
-    /// A kernel, by its number among those of the menu.
+    /// A kernel, by its number among those of all menus.
     Line(usize, Line),
     Menu(Vec<Item>),
+    /// The menu of another file, and the numbers of those that may be started
+    /// there when nobody chooses.
+    Another(Vec<Item>, Vec<usize>),
+    /// It is in this file, and that is nowhere.
+    Nowhere(String),
     /// Another system.
     Else,
 }
@@ -46,14 +54,62 @@ struct Item {
     what: What,
 }
 
+/// What lies around a script, and what of that cannot be read.
+pub(super) struct Around<'t> {
+    pub tree: &'t Tree,
+    pub path: &'t [u8],
+    pub unread: RefCell<Vec<String>>,
+}
+
+impl<'t> Around<'t> {
+    pub fn new(tree: &'t Tree, path: &'t [u8]) -> Around<'t> {
+        Around {
+            tree,
+            path,
+            unread: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Where it says; and beside the script, which is what a name means that has
+    /// nothing in front of it but a variable.
+    pub fn places(&self, file: &str) -> Vec<Vec<u8>> {
+        let beside = join(split(self.path).0, name(file.as_bytes()));
+        let beside = Some(beside).filter(|path| self.tree.stat(path).is_some());
+        let exact = super::named(self.tree, file);
+        let own = file.rsplit([')', ':']).next().unwrap_or_default();
+        match own.trim_matches('/').contains('/') {
+            true => exact.into_iter().chain(beside).collect(),
+            false => beside.into_iter().chain(exact).collect(),
+        }
+    }
+
+    pub fn bytes(&self, file: &str) -> Option<Vec<u8>> {
+        let mut places = self.places(file);
+        if file.ends_with("grubenv") {
+            places.push(b"/boot/grub/grubenv".to_vec());
+            places.push(b"/boot/grub2/grubenv".to_vec());
+        }
+        let says = |path: &Vec<u8>| {
+            self.tree
+                .says(path, FILE_MAX, &mut self.unread.borrow_mut())
+        };
+        places
+            .iter()
+            .find_map(says)
+            .filter(|bytes| !bytes.is_empty())
+    }
+}
+
 /// The menu of one script, with the entries of others in it.
-struct Menu<'m> {
+struct Menu<'m, 'r> {
+    reader: &'m mut Reader<'r>,
     script: &'m Script<'m>,
+    around: &'m Around<'m>,
     by: String,
     specified: &'m [Specified],
+    menus: &'m mut Menus,
     count: usize,
-    /// The entries of the specification are among them.
-    entries: bool,
+    deep: usize,
 }
 
 fn started(by: &str, entry: &str, start: &Start, default: bool) -> Line {
@@ -71,10 +127,69 @@ fn started(by: &str, entry: &str, start: &Start, default: bool) -> Line {
     line
 }
 
-impl Menu<'_> {
+impl Menu<'_, '_> {
     fn next(&mut self) -> usize {
         self.count += 1;
-        self.count - 1
+        self.menus.kernels += 1;
+        self.menus.kernels - 1
+    }
+
+    /// What comes when an entry is chosen.
+    fn of_an_entry(&mut self, title: &str, body: &Body) -> What {
+        let mut script = self.script.chosen(body);
+        let start = script.starts.pop();
+        let line = start.map(|start| {
+            let searches = std::mem::take(&mut script.searches);
+            let line = started(&self.by, title, &Start { searches, ..start }, false);
+            What::Line(self.next(), line)
+        });
+        if script.goes_on.is_empty() {
+            return line.unwrap_or(What::Else);
+        }
+        self.goes_on(&script, line)
+    }
+
+    /// The menus a script goes on with, or this instead.
+    fn goes_on(&mut self, script: &Script, instead: Option<What>) -> What {
+        let mut all: Vec<Item> = Vec::new();
+        let mut defaults = Vec::new();
+        let mut nowhere = None;
+        let mut before = false;
+        for (file, _) in &script.goes_on {
+            let places = self.around.places(file);
+            if places.is_empty() {
+                nowhere.get_or_insert(file);
+            }
+            // A stub can have the name of what it leads to.
+            for path in places.iter().filter(|path| path[..] != *self.around.path) {
+                let Some(text) = self.reader.text(path) else {
+                    before = true;
+                    continue;
+                };
+                let variables = script.variables.clone();
+                let own = (&path[..], &text[..]);
+                let (items, its) =
+                    self.reader
+                        .menu(own, variables, self.specified, self.menus, self.deep + 1);
+                all.extend(items);
+                defaults.extend(its);
+                break;
+            }
+        }
+        if let Some(what) = instead {
+            if let What::Line(index, _) = &what {
+                defaults.push(*index);
+            }
+            all.push(Item {
+                title: String::new(),
+                id: String::new(),
+                what,
+            });
+        }
+        match nowhere.filter(|_| all.is_empty() && !before) {
+            Some(file) => What::Nowhere(file.clone()),
+            None => What::Another(all, defaults),
+        }
     }
 
     fn items(&mut self, menu: &[Entry]) -> Vec<Item> {
@@ -84,13 +199,7 @@ impl Menu<'_> {
                 break;
             }
             let what = match &entry.inside {
-                Inside::Body(body) => match self.script.chosen(body) {
-                    Some(start) => {
-                        let line = started(&self.by, &entry.title, &start, false);
-                        What::Line(self.next(), line)
-                    }
-                    None => What::Else,
-                },
+                Inside::Body(body) => self.of_an_entry(&entry.title, body),
                 Inside::Menu(inner) => What::Menu(self.items(inner)),
                 Inside::Others => {
                     self.of_the_specification(&mut items);
@@ -107,7 +216,7 @@ impl Menu<'_> {
     }
 
     fn of_the_specification(&mut self, items: &mut Vec<Item>) {
-        self.entries = true;
+        self.menus.entries = true;
         // GRUB goes by the names of the files alone.
         let mut all: Vec<&Specified> = self.specified.iter().collect();
         all.sort_by(|a, b| versions(&b.id, &a.id));
@@ -160,7 +269,8 @@ fn numbers(items: &[Item]) -> Vec<usize> {
     let each = |item: &Item| match &item.what {
         What::Line(index, _) => vec![*index],
         What::Menu(inner) => numbers(inner),
-        What::Else => Vec::new(),
+        What::Another(_, its) => its.clone(),
+        What::Nowhere(_) | What::Else => Vec::new(),
     };
     items.iter().flat_map(each).collect()
 }
@@ -175,8 +285,8 @@ fn lines(items: Vec<Item>, defaults: &[usize]) -> Vec<Line> {
                 default: defaults.contains(&index),
                 ..line
             }),
-            What::Menu(inner) => found.extend(lines(inner, defaults)),
-            What::Else => {}
+            What::Menu(inner) | What::Another(inner, _) => found.extend(lines(inner, defaults)),
+            What::Nowhere(_) | What::Else => {}
         }
     }
     found
@@ -189,108 +299,140 @@ impl Reader<'_> {
             let Some(text) = self.text(&path) else {
                 continue;
             };
-            let tree = self.tree;
-            // Another entry may be named in what is there and cannot be read.
-            let unread = RefCell::new(Vec::new());
-            // What it reads lies beside it, whatever variable stands in front,
-            // or where it says.
-            let named = |file: &str| -> Vec<Vec<u8>> {
-                let beside = Some(join(split(&path).0, name(file.as_bytes())));
-                let is_there = |path: &Vec<u8>| tree.stat(path).is_some();
-                let mut all: Vec<Vec<u8>> = beside.filter(is_there).into_iter().collect();
-                all.extend(super::named(tree, file));
-                all
-            };
-            let there = |file: &str| !named(file).is_empty();
-            let beside = |file: &str| -> Option<String> {
-                let mut places = named(file);
-                if file.ends_with("grubenv") {
-                    places.push(b"/boot/grub/grubenv".to_vec());
-                    places.push(b"/boot/grub2/grubenv".to_vec());
-                }
-                let says = |path: &Vec<u8>| tree.says(path, FILE_MAX, &mut unread.borrow_mut());
-                let bytes = places
-                    .iter()
-                    .find_map(says)
-                    .filter(|bytes| !bytes.is_empty())?;
-                Some(String::from_utf8_lossy(&bytes).into_owned())
-            };
-            let mut script = Script::new(Some(&beside));
-            script.there = Some(&there);
-            script.run(&text);
-            let by = shown(&path);
-            let searches = script.searches.iter();
-            self.searches
-                .extend(searches.map(|wanted| (wanted.clone(), by.clone())));
-            if !script.whole {
-                tell(
-                    &mut self.unseen,
-                    format!("`{by}` has more in it than is read"),
-                );
-            }
-            for file in &script.missing {
-                let file = cut_name(file.clone());
-                let says = format!("`{by}` goes by `{file}`, and that is not seen on this disk");
-                tell(&mut self.unseen, says);
-            }
-            let mut menu = Menu {
-                script: &script,
-                by: by.clone(),
-                specified,
-                count: 0,
-                entries: false,
-            };
-            let items = menu.items(&script.menu);
-            menus.entries |= menu.entries;
-            if items.is_empty() {
-                // One without a menu, or one that only leads to the real one.
-                if let Some(start) = script.starts.last() {
-                    self.lines.push(started(&by, "", start, true));
-                    menus.count += 1;
-                }
-                continue;
-            }
-            menus.count += 1;
-            let chosen: Vec<String> = match script.several.get("default") {
-                Some(all) => all.iter().cloned().collect(),
-                None => vec![script.variables.get("default").cloned().unwrap_or_default()],
-            };
-            let mut defaults = Vec::new();
-            let unread = unread.borrow();
-            for why in unread.iter() {
-                tell(&mut self.unseen, why.clone());
-            }
-            for blocks in &script.blocks {
-                let says = format!(
-                    "`{by}` lets GRUB remember which entry it starts in blocks of the disk that \
-                     belong to no file (`{blocks}`), and what is there was not read"
-                );
-                tell(&mut self.said, says);
-            }
-            if !unread.is_empty() || !script.blocks.is_empty() {
-                defaults = numbers(&items);
-            }
-            for wanted in &chosen {
-                let wanted = match wanted.as_str() {
-                    "saved" => script
-                        .variables
-                        .get("saved_entry")
-                        .map_or("", String::as_str),
-                    wanted => wanted,
-                };
-                // What fits no entry is the first one.
-                match find(&items, wanted)
-                    .or(items.first())
-                    .map(|item| &item.what)
-                {
-                    Some(What::Line(index, _)) => defaults.push(*index),
-                    Some(What::Menu(inner)) => defaults.extend(numbers(inner)),
-                    _ => {}
-                }
-            }
+            let none = BTreeMap::new();
+            let (items, defaults) = self.menu((&path, &text), none, specified, &mut menus, 0);
             self.lines.extend(lines(items, &defaults));
         }
         menus
+    }
+
+    /// The entries of one file, and which of them may be started when nobody
+    /// chooses. Where another file leads to it, it has what was set there.
+    fn menu(
+        &mut self,
+        (path, text): (&[u8], &str),
+        variables: BTreeMap<String, String>,
+        specified: &[Specified],
+        menus: &mut Menus,
+        deep: usize,
+    ) -> (Vec<Item>, Vec<usize>) {
+        const DEEP: usize = 8;
+        let by = shown(path);
+        if deep > DEEP {
+            let says = format!("`{by}` leads to more menus than are read");
+            tell(&mut self.unseen, says);
+            return (Vec::new(), Vec::new());
+        }
+        // Another entry may be named in what is there and cannot be read.
+        let around = Around::new(self.tree, path);
+        let there = |file: &str| !around.places(file).is_empty();
+        let beside = |file: &str| -> Option<String> {
+            let bytes = around.bytes(file)?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let mut script = Script::new(Some(&beside));
+        script.variables = variables;
+        script.there = Some(&there);
+        script.run(text);
+        let searches = script.searches.iter();
+        self.searches
+            .extend(searches.map(|wanted| (wanted.clone(), by.clone())));
+        if !script.whole {
+            tell(
+                &mut self.unseen,
+                format!("`{by}` has more in it than is read"),
+            );
+        }
+        let mut missing: Vec<String> = script.missing.iter().cloned().collect();
+        let mut menu = Menu {
+            reader: self,
+            script: &script,
+            around: &around,
+            by: by.clone(),
+            specified,
+            menus,
+            count: 0,
+            deep,
+        };
+        let mut items = menu.items(&script.menu);
+        let mut defaults = Vec::new();
+        // One without a menu, or one that goes on with the real one before
+        // anybody sees its own.
+        let start = script.starts.last().filter(|_| items.is_empty());
+        let start = start.map(|start| What::Line(menu.next(), started(&by, "", start, false)));
+        let is_sure = script.goes_on.iter().any(|(_, is_sure)| *is_sure);
+        let other = match script.goes_on.is_empty() {
+            true => start,
+            false => Some(menu.goes_on(&script, start)),
+        };
+        menus.count += usize::from(other.is_some() || !items.is_empty());
+        if let Some(what) = other {
+            match &what {
+                What::Line(index, _) => defaults.push(*index),
+                What::Another(_, its) => defaults.extend(its),
+                What::Nowhere(file) => missing.push(file.clone()),
+                What::Menu(_) | What::Else => {}
+            }
+            let own = Item {
+                title: String::new(),
+                id: String::new(),
+                what,
+            };
+            if items.is_empty() || is_sure {
+                items.push(own);
+                self.not_there(&by, missing);
+                return (items, defaults);
+            }
+            items.push(own);
+        }
+        let chosen: Vec<String> = match script.several.get("default") {
+            Some(all) => all.iter().cloned().collect(),
+            None => vec![script.variables.get("default").cloned().unwrap_or_default()],
+        };
+        let unread = around.unread.borrow();
+        for why in unread.iter() {
+            tell(&mut self.unseen, why.clone());
+        }
+        for blocks in &script.blocks {
+            let says = format!(
+                "`{by}` lets GRUB remember which entry it starts in blocks of the disk that \
+                 belong to no file (`{blocks}`), and what is there was not read"
+            );
+            tell(&mut self.said, says);
+        }
+        if !unread.is_empty() || !script.blocks.is_empty() {
+            defaults.extend(numbers(&items));
+        }
+        for wanted in &chosen {
+            let wanted = match wanted.as_str() {
+                "saved" => script
+                    .variables
+                    .get("saved_entry")
+                    .map_or("", String::as_str),
+                wanted => wanted,
+            };
+            // What fits no entry is the first one.
+            match find(&items, wanted)
+                .or(items.first())
+                .map(|item| &item.what)
+            {
+                Some(What::Line(index, _)) => defaults.push(*index),
+                Some(What::Menu(inner)) => defaults.extend(numbers(inner)),
+                Some(What::Another(_, its)) => defaults.extend(its),
+                Some(What::Nowhere(file)) => missing.push(file.clone()),
+                Some(What::Else) | None => {}
+            }
+        }
+        self.not_there(&by, missing);
+        (items, defaults)
+    }
+
+    pub(super) fn not_there(&mut self, by: &str, files: Vec<String>) {
+        for file in files {
+            let file = cut_name(file);
+            let says = format!("`{by}` goes by `{file}`, and that is not seen on this disk");
+            tell(&mut self.unseen, says);
+        }
     }
 
     pub(super) fn specified(&mut self) -> Vec<Specified> {

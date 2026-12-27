@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::files::gives;
 use super::finding;
-use crate::facts::accounts::Account;
+use crate::facts::accounts::{switch, Account};
 use crate::facts::kernel::release;
 use crate::facts::ranges::{asked_from, with_zero, WithZero};
 use crate::facts::sysctl::dotted;
@@ -49,8 +49,9 @@ pub(super) fn with_roots_number(facts: &Facts) -> Ranges {
         };
         if let Some(from) = from {
             found.unseen.push(format!(
-                "`/etc/nsswitch.conf` has `{from}` say who may use which other numbers, and that \
-                 is not on this disk"
+                "`{}` has `{from}` say who may use which other numbers, and that is not on this \
+                 disk",
+                switch(facts.tree)
             ));
             continue;
         }

@@ -160,7 +160,7 @@ pub fn check_image_file(file: &File, relative: &str) -> Result<u64, Refusal> {
         return Err(refuse(
             relative,
             &format!(
-                "is {bytes} bytes, not a whole number of 512-byte sectors, so it is not a raw disk"
+                "is {bytes} bytes, not a whole number of 512-byte sectors, which every disk has; if it is a raw disk whose last sector was left short, fill that up in the workspace first: truncate -s %512 {relative}"
             ),
         ));
     }
@@ -803,7 +803,9 @@ mod tests {
         fs::write(repo.0.join("empty.img"), b"").unwrap();
         assert!(refused(&repo.0, "empty.img").contains("is empty"));
         fs::write(repo.0.join("odd.img"), disk(1000, 0)).unwrap();
-        assert!(refused(&repo.0, "odd.img").contains("512-byte sectors"));
+        let odd = refused(&repo.0, "odd.img");
+        assert!(odd.contains("512-byte sectors"), "{odd}");
+        assert!(odd.contains("truncate -s %512 "), "{odd}");
 
         let mut qcow = disk(1024, 0);
         qcow[..4].copy_from_slice(b"QFI\xfb");

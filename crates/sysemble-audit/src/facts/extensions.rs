@@ -111,6 +111,7 @@ pub(super) fn laid_over(tree: &Tree, startup: &Startup, unseen: &mut Vec<String>
                 kind: b"overlay".to_vec(),
                 options,
                 by: by.by.clone(),
+                ..Mount::default()
             });
         }
     }

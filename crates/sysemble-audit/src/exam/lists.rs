@@ -82,6 +82,7 @@ pub(super) const DATABASES: List = List {
     words: "what package managers write down about themselves, which is in no package either",
     places: &[
         "/lib/apk/db",
+        "/nix/var",
         "/usr/lib/apk/db",
         "/usr/lib/opkg",
         "/usr/lib/sysimage",
@@ -139,9 +140,12 @@ pub(super) const MADE_BY_TOOLS: List = List {
     places: &[
         "/boot/EFI",
         "/boot/efi",
+        "/boot/extlinux",
         "/boot/grub",
         "/boot/grub2",
+        "/boot/limine",
         "/boot/loader",
+        "/boot/syslinux",
         "/efi",
         "/usr/share/mime",
     ],
@@ -167,24 +171,57 @@ pub(super) const TABLE: &[&List] = &[
     &NAMED_AFTER_THEIR_SOURCE,
 ];
 
+/// Many systems have only the names of these: what is in them lies below `/usr`,
+/// some of it by two of the names, and the lists have it by both.
+pub(super) const ALSO_IN_USR: &[&str] = &["/bin", "/lib", "/lib32", "/lib64", "/libx32", "/sbin"];
+
 /// Not named in a list, for all of `/usr` is, and still a link on many systems:
 /// what is in it belongs to one machine, and `/usr` to many.
 pub(super) const OF_ONE_MACHINE: &str = "/usr/local";
 
+/// Where services write, by the standard for the directories of a system, and by
+/// two names that many have beside it. What else lies below `/var` that does not
+/// say: `/var/home`, `/var/etc`.
+pub(super) const OF_SERVICES: &[&str] = &[
+    "/var/account",
+    "/var/backups",
+    "/var/cache",
+    "/var/crash",
+    "/var/db",
+    "/var/games",
+    "/var/lib",
+    "/var/log",
+    "/var/mail",
+    "/var/spool",
+    "/var/www",
+    "/var/yp",
+];
+
+/// What is there for a while, or made by the kernel.
+pub(super) const NOT_KEPT: &[&str] = &[
+    "/dev",
+    "/proc",
+    "/run",
+    "/sys",
+    "/tmp",
+    "/var/lock",
+    "/var/run",
+    "/var/tmp",
+];
+
 /// Names of directories in which something is there to be read: a script in one
-/// of them may name any program in its first line.
-pub(super) const TO_BE_READ: &[&str] = &[
+/// of them may name any program in its first line, and a program may be for any
+/// processor.
+pub(super) const EXAMPLES: &[&str] = &[
+    "doc", "docs", "example", "examples", "test", "testdata", "tests",
+];
+
+/// The same of scripts only.
+pub(super) const MODULES: &[&str] = &[
     "dist-packages",
-    "doc",
-    "docs",
-    "example",
-    "examples",
     "node_modules",
     "package-hooks",
     "site-packages",
-    "test",
-    "testdata",
-    "tests",
 ];
 
 #[cfg(test)]

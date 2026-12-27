@@ -784,7 +784,6 @@ fn the_number_of_a_disk_with_hashes_is_not_known() {
     assert_eq!(rule.outcome, Outcome::Fail);
 }
 
-/// What is below a mount of its own can only be missed where that was looked at.
 /// What a script puts together out of what a command says is no name yet: whether
 /// this disk has it only the running system knows.
 #[test]
@@ -811,6 +810,54 @@ fn a_source_that_a_script_puts_together_is_not_missing() {
     assert!(gone[0].contains("has the UUID `ffff-0000`"), "{gone:?}");
 }
 
+/// What a script makes before it mounts something there, or from there, is not
+/// missing; what nothing makes is.
+#[test]
+fn what_a_script_makes_before_it_mounts_is_not_missing() {
+    let with = |script: &str| {
+        let little = good();
+        little
+            .file("/etc/inittab", 0o644, "::sysinit:/etc/init.d/rcS\n")
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{script}\n"))
+            .file("/usr/bin/checkpath", 0o755, linked().bytes())
+            .tools();
+        fstab(&little, "")
+    };
+    for script in [
+        // IPFire
+        "in_memory() {\n local path=$1\n local new=\"${path}.tmpfs\"\n mkdir -p \"${new}\"\n \
+         mount -t tmpfs none \"${new}\"\n}\nin_memory /var/log/x",
+        "install -d /srv/x /srv/y\nmount -t tmpfs none /srv/x",
+        "checkpath -d -m 0755 -o root:root /srv/x\nmount -t tmpfs none /srv/x",
+        "mkdir -p /srv/x/y\nmount -t tmpfs none /srv/x",
+        "cp -a /etc /srv/x; mount -t tmpfs none /srv/x",
+        "mount --mkdir -t tmpfs none /srv/x",
+        "mount -m -t tmpfs none /srv/x",
+        "mkdir -p /var/x /srv/x; mount --bind /var/x /srv/x",
+        // Nobody calls it.
+        "more() { mount -t tmpfs none /srv/x; }\nmkdir /srv/y; mount -t tmpfs none /srv/y",
+        // It looks first whether the disk is there, and nobody waits for that.
+        "[ -b /dev/sdz1 ] && mount /dev/sdz1 /srv/x",
+    ] {
+        assert_eq!(with(script), ["pass"], "{script}");
+    }
+    for (script, wanted) in [
+        ("mount -t tmpfs none /srv/x", "/srv/x"),
+        ("mkdir -p /srv/y; mount -t tmpfs none /srv/x", "/srv/x"),
+        // A place in which something may make anything is none that it makes.
+        ("chown root /srv; mount -t tmpfs none /srv/x", "/srv/x"),
+        ("mkdir -p /srv/x; mount --bind /var/x /srv/x", "/srv/x"),
+        // It makes something, and nobody knows what.
+        (
+            "touch -- \"$1\"; mkdir -p \"$2/$3\"; mount -t tmpfs none /srv/x",
+            "/srv/x",
+        ),
+    ] {
+        assert_eq!(with(script), [wanted], "{script}");
+    }
+}
+
+/// What is below a mount of its own can only be missed where that was looked at.
 #[test]
 fn a_file_below_another_mount_is_missing_when_that_is_seen() {
     let little = good();
@@ -940,4 +987,32 @@ fn without_the_partitions_nobody_can_say() {
         .dir("/data", 0o755)
         .file("/etc/fstab", 0o644, "UUID=x /data ext4 defaults 0 2\n");
     assert_eq!(with(&little, FSTAB), ["not_answered"]);
+}
+
+/// A script puts many things into `/dev`, and some of names that nobody knows here:
+/// a disk, a part of one and what udev makes of them are none of these.
+#[test]
+fn no_script_makes_a_disk() {
+    let with = |body: &str, source: &str| {
+        let little = good();
+        little.tools();
+        little
+            .file(
+                "/etc/init.d/rcS",
+                0o755,
+                format!("#!/bin/sh\n{body}\nmount -a\n"),
+            )
+            .dir("/mnt/more", 0o755);
+        fstab(&little, &format!("{source} /mnt/more ext4 defaults 0 2"))
+    };
+    for body in [
+        "for i in $(cat /run/x); do touch /dev/$i; done",
+        "cp -a /lib/udev/devices/$1/. /dev/",
+        "mknod /dev/$x b 7 0",
+    ] {
+        for source in ["/dev/sdz1", "/dev/vda99", "/dev/disk/by-uuid/1234-5678"] {
+            assert_eq!(with(body, source), ["/mnt/more"], "{body}: {source}");
+        }
+    }
+    assert_eq!(with("ln -s vda1 /dev/own", "/dev/own"), ["pass"]);
 }

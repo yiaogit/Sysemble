@@ -5,10 +5,14 @@
 
 use std::collections::BTreeSet;
 
-use super::startup::{udev, words_put_out, Started, Startup};
+use super::start_accounts::{own_word, All, Work, WORK_MAX};
+use super::start_lists::each;
+use super::start_names::{can_be_here, path_of};
+use super::startup::shell::MARK;
+use super::startup::{udev, Started, Startup};
 use super::tmpfiles::Lists;
 use crate::text::{fits, shown};
-use crate::tree::{join, name, tell, Tree};
+use crate::tree::{join, name, split, tell, Tree};
 
 const PLACES: &[&[u8]] = &[
     b"/etc/sysctl.d",
@@ -132,21 +136,7 @@ impl Sysctl {
                 by: by.to_string(),
             });
         }
-        let at_every_start = |one: &&Started| one.as_root && one.when.on_the_way_up();
-        let started = || startup.started.iter().filter(at_every_start);
-        for one in started() {
-            for path in &one.to {
-                if let Some(key) = path.strip_prefix(b"/proc/sys/") {
-                    let key = String::from_utf8_lossy(key);
-                    self.later.push(Later {
-                        key: with_stars(&key),
-                        value: put_out(one),
-                        by: shown(&one.by),
-                    });
-                }
-            }
-            self.commands_of(tree, one);
-        }
+        self.by_commands(tree, &startup.started);
         // The kernel takes nothing for no answer: `sysctl -w a=$1` in a script
         // that is given nothing.
         self.later
@@ -174,40 +164,197 @@ impl Sysctl {
         }
     }
 
-    /// `sysctl -w a=b`, `sysctl -p file`.
-    fn commands_of(&mut self, tree: &Tree, one: &Started) {
-        let Some(at) = one.words.iter().position(|word| name(word) == b"sysctl") else {
-            return;
+    /// What commands tell it that root runs at every start.
+    fn by_commands(&mut self, tree: &Tree, started: &[Started]) {
+        let runs = |one: &Started| {
+            one.as_root && one.root.is_empty() && !one.uncalled && one.when.at_every_start()
         };
-        let (mut reads, mut files) = (false, Vec::new());
-        for (index, word) in one.words.iter().enumerate().skip(at + 1) {
-            let open = one.open.get(index).is_some_and(|open| open.contains(&0));
+        let is_about_it = |one: &Started| {
+            let mut words = one.into.iter().chain(one.with_marks()).chain(&one.went);
+            words.any(|word| speaks_of_them(word) || is_for_settings(word))
+        };
+        let all = || started.iter().filter(|one| runs(one) && is_about_it(one));
+        let texts: BTreeSet<usize> = all().map(|one| one.text).collect();
+        // `find … -exec sh -c 'echo 0 >$1'` has another text in the same file.
+        let files: BTreeSet<&[u8]> = all().map(|one| &one.by[..]).collect();
+        let is_near = |one: &&Started| texts.contains(&one.text) || files.contains(&one.by[..]);
+        let started = started.iter().filter(is_near);
+        let started: Vec<Started> = started.map(named).collect();
+
+        let mut told: Vec<(usize, Later)> = Vec::new();
+        let (all, mut work) = (All::of(&started), Work::of(WORK_MAX, tree));
+        for (index, one) in started.iter().enumerate() {
+            // What is in a file by then that it reads.
+            let _ = work.command(one, &all, index);
+            if !runs(one) {
+                continue;
+            }
+            let mut its = Vec::new();
+            let mut is_known = true;
+            for (path, text) in put_somewhere(one, &all, index, &work) {
+                let path = path_of(path, one.went.as_deref()).unwrap_or(path.clone());
+                // `{}` stands for what `find` found.
+                let is_open = path.starts_with(&[MARK]) || name(&path) == b"{}";
+                let here = if is_open { can_be_here(&path) } else { None };
+                let path = here.unwrap_or(&path);
+                match path.strip_prefix(b"/proc/sys/") {
+                    Some(key) => its.push(Later {
+                        key: with_stars(&text_of(&with_a_star(key))),
+                        value: text
+                            .filter(|text| !text.contains(&MARK))
+                            .map(|text| text_of(text.trim_ascii())),
+                        by: shown(&one.by),
+                    }),
+                    None => is_known &= !(is_open && is_one_of_them(path, one, &started)),
+                }
+            }
+            is_known &= self.command(tree, (&started, &all, index, &work), &mut its);
+            // What a script takes from the files that are read here already is known.
+            let reads_them = |other: &Started| {
+                let words = other.with_marks().iter().chain(&other.of_file);
+                let mut words = words.map(|word| String::from_utf8_lossy(word));
+                other.text == one.text
+                    && words
+                        .any(|word| word.contains("/sysctl.d") || word.contains("/etc/sysctl.conf"))
+            };
+            if !is_known && !started.iter().any(reads_them) {
+                let says = format!(
+                    "`{}` tells the kernel something that is not known here: `{}`",
+                    shown(&one.by),
+                    shown(&one.line())
+                );
+                tell(&mut self.unseen, says);
+            }
+            told.extend(its.into_iter().map(|one| (index, one)));
+        }
+
+        // Of what one script says of a setting the last counts, where it says that
+        // each time.
+        let is_over = |(index, one): &(usize, Later)| {
+            told.iter().any(|(other, by)| {
+                let (first, second) = (&started[*index], &started[*other]);
+                index < other
+                    && first.text == second.text
+                    && second.only.is_none()
+                    && is_like(&by.key, &one.key)
+            })
+        };
+        let stay: Vec<bool> = told.iter().map(|one| !is_over(one)).collect();
+        let last = told.into_iter().zip(stay).filter(|(_, stays)| *stays);
+        self.later.extend(last.map(|((_, one), _)| one));
+    }
+
+    /// `sysctl -w a=b`, `sysctl -p file`: what it says, and whether all of that is
+    /// known.
+    fn command(
+        &mut self,
+        tree: &Tree,
+        (started, all, index, work): (&[Started], &All, usize, &Work),
+        its: &mut Vec<Later>,
+    ) -> bool {
+        let one = &started[index];
+        let words = one.with_marks();
+        let own = own_word(words, is_for_settings);
+        let Some(at) = own.filter(|at| is_for_settings(&words[*at])) else {
+            return true;
+        };
+        // systemd's reads the files that it is told, and nothing else of them.
+        let by_systemd = name(&words[at]) == b"systemd-sysctl";
+        let (mut reads, mut writes, mut files) = (by_systemd, false, Vec::new());
+        // `while read x; do sysctl -w "$x"; done < list`
+        let words = words[at + 1..].iter().flat_map(|word| {
+            let each = word
+                .contains(&MARK)
+                .then(|| each(word, started, all, index, work));
+            each.flatten().unwrap_or_else(|| vec![word.clone()])
+        });
+        let mut is_known = true;
+        for word in &words.collect::<Vec<_>>() {
+            let sign = word.iter().position(|b| *b == b'=');
             if let Some(file) = word.strip_prefix(b"--load=") {
-                (reads, files) = (true, vec![file.to_vec()]);
-            } else if word.starts_with(b"-") && !word.contains(&b'=') {
-                let short = !word.starts_with(b"--") && word.iter().any(|b| b"pf".contains(b));
-                reads |= short || word == b"--load";
-            } else if let Some(sign) = word.iter().position(|b| *b == b'=') {
+                reads = true;
+                files.push(file.to_vec());
+            } else if word.starts_with(b"--") {
+                (reads, writes) = (reads || word == b"--load", writes || word == b"--write");
+            } else if let (Some(letters), None) = (word.strip_prefix(b"-"), sign) {
+                if letters.is_empty() {
+                    files.push(word.clone());
+                }
+                writes |= letters.contains(&b'w');
+                if let Some(at) = letters.iter().position(|b| b"pf".contains(b)) {
+                    reads = true;
+                    // `-p/etc/more.conf`
+                    let file = &letters[at + 1..];
+                    files.extend(file.contains(&b'/').then(|| file.to_vec()));
+                }
+            } else if let Some(sign) = sign {
                 let (key, value) = (&word[..sign], &word[sign + 1..]);
-                self.later.push(Later {
-                    key: with_stars(&plain(&text_of(key.trim_ascii()))),
-                    value: (!open).then(|| text_of(value.trim_ascii())),
+                let key = with_a_star(key.trim_ascii());
+                is_known &= key.is_empty() || key.iter().any(|b| *b != b'*');
+                its.push(Later {
+                    key: plain(&text_of(&key)),
+                    value: (!value.contains(&MARK)).then(|| text_of(value.trim_ascii())),
                     by: shown(&one.by),
                 });
             } else {
                 files.push(word.clone());
             }
         }
-        if !reads {
-            return;
-        }
-        if files.is_empty() {
+        if reads && files.is_empty() && !by_systemd {
             files.push(OLD.to_vec());
         }
         for file in files {
-            // `sysctl -p $conf`, in the script that goes through the files.
-            self.of_a_file(tree, &file);
+            is_known &= match &file[..] {
+                b"-" | b"/dev/stdin" if reads => {
+                    let text = work.input(all, index, 0);
+                    let text = text.filter(|text| !text.contains(&MARK));
+                    let said = text.iter().flat_map(|text| lines(text));
+                    its.extend(said.filter_map(|(key, value)| {
+                        let by = shown(&one.by);
+                        Some(Later {
+                            value: Some(value?),
+                            key,
+                            by,
+                        })
+                    }));
+                    text.is_some()
+                }
+                own if by_systemd && !own.contains(&b'/') && !own.contains(&MARK) => {
+                    let mut places = PLACES.iter().map(|place| join(place, own));
+                    let there = places.find(|path| tree.stat(path).is_some());
+                    its.extend(there.map_or_else(Vec::new, |path| self.of_a_file(tree, &path)));
+                    true
+                }
+                _ if reads => match self.of_files(tree, &file, one) {
+                    Some(found) => {
+                        its.extend(found);
+                        true
+                    }
+                    None => false,
+                },
+                // Without a sign it is a question.
+                word => !writes || !word.contains(&MARK),
+            };
         }
+        is_known
+    }
+
+    /// The files that a command is told to read: `/etc/sysctl-$(uname -r).conf`
+    /// is one of those that fit. `None` where nobody can tell which they are.
+    fn of_files(&mut self, tree: &Tree, file: &[u8], one: &Started) -> Option<Vec<Later>> {
+        let path = path_of(file, one.went.as_deref());
+        let path = match (&path, file.starts_with(&[MARK])) {
+            // `$ROOT/etc/sysctl.conf`
+            (Some(path), true) => can_be_here(path),
+            (path, _) => path.as_deref(),
+        };
+        // `/etc/$x` is any file there, and `/etc/more.d/$x` one of these.
+        let is_named = |path: &Vec<u8>| {
+            let (above, own) = split(path);
+            above.ends_with(b".d") || own.iter().any(|b| *b != b'*')
+        };
+        let path = path.map(with_a_star).filter(is_named)?;
+        Some(self.of_a_file(tree, &path))
     }
 
     /// `ufw` has settings of its own, and says them once more when it is started
@@ -224,12 +371,14 @@ impl Sysctl {
         let on = told(b"/etc/ufw/ufw.conf", "ENABLED");
         let file = told(b"/etc/default/ufw", "IPT_SYSCTL");
         if on.is_some_and(|on| on.eq_ignore_ascii_case("yes")) {
-            self.of_a_file(tree, file.unwrap_or_default().as_bytes());
+            let its = self.of_a_file(tree, file.unwrap_or_default().as_bytes());
+            self.later.extend(its);
         }
     }
 
     /// The settings of files that a command reads, by a pattern.
-    fn of_a_file(&mut self, tree: &Tree, files: &[u8]) {
+    fn of_a_file(&mut self, tree: &Tree, files: &[u8]) -> Vec<Later> {
+        let mut found = Vec::new();
         for path in tree.glob(files, &mut self.unseen) {
             let Some(bytes) = tree.says(&path, FILE_MAX, &mut self.unseen) else {
                 continue;
@@ -238,8 +387,9 @@ impl Sysctl {
                 let (value, by) = (Some(value?), shown(&path));
                 Some(Later { key, value, by })
             });
-            self.later.extend(its);
+            found.extend(its);
         }
+        found
     }
 
     /// The part `[sysctl]` of the profile that `tuned` was told to take, and of
@@ -300,6 +450,16 @@ impl Sysctl {
         if at >= PROFILES {
             let says = "the profile of `tuned` is made from more others than are read";
             tell(&mut self.unseen, says.to_string());
+        }
+    }
+
+    /// Where a setting of one's own belongs. A system without the directory may
+    /// not read it at all.
+    pub fn place(&self, tree: &Tree) -> &'static str {
+        let is_there = |place: &[u8]| tree.stat(place).is_some();
+        match self.by_systemd || is_there(b"/etc/sysctl.d") || !is_there(OLD) {
+            true => "/etc/sysctl.d",
+            false => "/etc/sysctl.conf",
         }
     }
 
@@ -451,6 +611,14 @@ fn parts_of(text: &str) -> Vec<(String, String, Option<String>)> {
     found
 }
 
+/// `net/ipv4/conf/$i/rp_filter`: with `*` for each part that only the running
+/// system knows.
+fn with_a_star(word: &[u8]) -> Vec<u8> {
+    let parts = word.split(|b| *b == MARK).enumerate();
+    let parts = parts.map(|(index, part)| if index % 2 == 1 { &b"*"[..] } else { part });
+    parts.collect::<Vec<_>>().concat()
+}
+
 /// `net/ipv4/conf/$i/rp_filter`: any name can stand where a variable does.
 fn with_stars(key: &str) -> String {
     let parts = key.split('/').filter(|part| !part.is_empty());
@@ -458,14 +626,147 @@ fn with_stars(key: &str) -> String {
     parts.collect::<Vec<_>>().join("/")
 }
 
-/// What `echo 0 > /proc/sys/…` writes there. What other commands put out is
-/// not known.
-fn put_out(one: &Started) -> Option<String> {
-    let words = words_put_out(&one.words)?;
-    if one.open.iter().any(|word| word.contains(&0)) {
-        return None;
+fn speaks_of_them(word: &[u8]) -> bool {
+    const PLACE: &[u8] = b"/proc/sys";
+    word.windows(PLACE.len()).any(|part| part == PLACE)
+}
+
+fn is_for_settings(word: &[u8]) -> bool {
+    [&b"sysctl"[..], b"systemd-sysctl"].contains(&name(word))
+}
+
+/// The files that a command writes to, with marks, and what it puts there.
+fn put_somewhere<'s>(
+    one: &'s Started,
+    all: &All,
+    index: usize,
+    work: &Work,
+) -> Vec<(&'s Vec<u8>, Option<Vec<u8>>)> {
+    let its = one.into.iter().zip(&one.goes);
+    let mut found: Vec<_> = its
+        .map(|(path, goes)| {
+            let text = goes.is_out.then(|| work.output(all, index, 0));
+            (path, text.flatten())
+        })
+        .collect();
+    let words = one.with_marks();
+    let is_one = |word: &[u8]| [&b"tee"[..], b"cp", b"mv", b"install"].contains(&name(word));
+    let own = own_word(words, is_one).filter(|at| is_one(&words[*at]) && !one.is_not_there);
+    let Some(own) = own else {
+        return found;
+    };
+    let plain = words[own + 1..]
+        .iter()
+        .filter(|word| !word.starts_with(b"-"));
+    let plain: Vec<&Vec<u8>> = plain.collect();
+    match (name(&words[own]), &plain[..]) {
+        (b"tee", all_of_them) => {
+            let text = work.input(all, index, 0);
+            found.extend(all_of_them.iter().map(|path| (*path, text.clone())));
+        }
+        (_, [from, to]) => {
+            let from = path_of(from, one.went.as_deref());
+            let text = from.and_then(|from| work.content(&from)).flatten();
+            found.push((to, text));
+        }
+        _ => {}
     }
-    let words: Vec<String> = words.iter().map(|word| text_of(word)).collect();
-    let all = words.join(" ");
-    Some(all.trim_end_matches("\\n").trim().to_string())
+    found
+}
+
+/// Whether a file of which nothing is known is a setting all the same: a script
+/// goes through what it found there.
+fn is_one_of_them(path: &[u8], one: &Started, started: &[Started]) -> bool {
+    let only = one.only.as_deref().unwrap_or_default();
+    if speaks_of_them(path) || speaks_of_them(only.as_bytes()) {
+        return true;
+    }
+    // `find /proc/sys … | while read x`, `find /proc/sys … -exec sh -c … {}`
+    let called = text_of(path.split(|b| *b == MARK).nth(1).unwrap_or_default());
+    let called = called.trim_matches(['$', '{', '}']);
+    let is_read = only.split('`').any(|asked| {
+        let mut words = asked.split_whitespace();
+        words.next() == Some("read") && words.any(|word| word == called)
+    });
+    let is_given = name(path) == b"{}";
+    let looks = |other: &Started| {
+        let first = other.words.first().map_or(&b""[..], |word| name(word));
+        (other.text == one.text || other.by == one.by)
+            && [&b"find"[..], b"ls", b"grep"].contains(&first)
+            && other.words.iter().any(|word| speaks_of_them(word))
+    };
+    (is_read || is_given) && started.iter().any(looks)
+}
+
+/// The command with the names of the settings where a script only says how it
+/// looks for them: `for x in $(find /proc/sys …); do echo 0 >$x; done`
+fn named(one: &Started) -> Started {
+    let only = one.only.as_deref().unwrap_or_default();
+    let list = || {
+        let mut parts = only.split('`');
+        parts.find(|part| speaks_of_them(part.as_bytes()))
+    };
+    let asked = |path: &Vec<u8>| -> Option<Vec<String>> {
+        let rest = path.strip_prefix(&[MARK])?;
+        let end = rest.iter().position(|b| *b == MARK)?;
+        let question = match speaks_of_them(&rest[..end]) {
+            true => text_of(&rest[..end]),
+            false => list()?.to_string(),
+        };
+        asked_for(&question, &rest[end + 1..])
+    };
+    let is_asked = |path: &Vec<u8>| asked(path).is_some();
+    if !one.into.iter().chain(one.with_marks()).any(is_asked) {
+        return one.clone();
+    }
+    let all = |path: &Vec<u8>| match asked(path) {
+        Some(keys) => keys
+            .iter()
+            .map(|key| [b"/proc/sys/", key.as_bytes()].concat())
+            .collect(),
+        None => vec![path.clone()],
+    };
+    one.changed(|command| {
+        let into = command.into.iter().map(all).zip(&command.goes);
+        let into = into.flat_map(|(paths, goes)| paths.into_iter().map(move |path| (path, *goes)));
+        (command.into, command.goes) = into.collect::<Vec<_>>().into_iter().unzip();
+        let open = command.open.iter().map(all).zip(&command.is_one);
+        let open =
+            open.flat_map(|(words, is_one)| words.into_iter().map(move |one| (one, *is_one)));
+        (command.open, command.is_one) = open.collect::<Vec<_>>().into_iter().unzip();
+    })
+}
+
+/// The settings that a script looks for before it goes through them:
+/// `$(find /proc/sys/net -name rp_filter)`, `$(ls -d /proc/sys/net/ipv4/conf/*)`
+/// with more behind it. As patterns, which stand for a part each.
+fn asked_for(question: &str, behind: &[u8]) -> Option<Vec<String>> {
+    const DEEP: usize = 4;
+    let question = question.trim_matches(['$', '(', ')', '`']);
+    let words = question.split_whitespace();
+    let words: Vec<&str> = words.map(|word| word.trim_matches(['"', '\''])).collect();
+    let (first, rest) = words.split_first()?;
+    let below = |word: &&&str| word.starts_with("/proc/sys/");
+    let mut found: Vec<String> = Vec::new();
+    match name(first.as_bytes()) {
+        b"find" => {
+            let at = rest.iter().position(|word| *word == "-name")?;
+            let called = rest.get(at + 1)?;
+            for place in rest[..at].iter().filter(below) {
+                let place = place.trim_end_matches('/');
+                found
+                    .extend((0..DEEP).map(|deep| format!("{place}{}/{called}", "/*".repeat(deep))));
+            }
+        }
+        b"ls" | b"echo" => found.extend(rest.iter().filter(below).map(|word| word.to_string())),
+        _ => return None,
+    }
+    let behind = text_of(&with_a_star(behind));
+    let keys = found
+        .iter()
+        .filter_map(|path| path.strip_prefix("/proc/sys/"));
+    let keys: Vec<String> = keys
+        .map(|key| with_stars(&format!("{key}{behind}")))
+        .collect();
+    (!keys.is_empty()).then_some(keys)
 }

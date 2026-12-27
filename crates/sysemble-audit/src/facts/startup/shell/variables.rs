@@ -35,6 +35,9 @@ pub(super) struct Value {
     /// Programs that are started get it, too: `export`, or it was given to this
     /// one in the same way.
     is_exported: bool,
+    /// Or somebody may have said so: in another branch, or who started this one
+    /// gave it to it.
+    may_go_on: bool,
     /// For those that decide what is loaded: the file that sets it, when that is
     /// one that its script reads in.
     pub by: Option<Arc<[u8]>>,
@@ -55,6 +58,37 @@ impl Value {
         self.marked.as_ref().unwrap_or(&self.plain)
     }
 
+    /// Where it is certain that something is in it: without the ways in which
+    /// nothing is. `None` where that is no news, or cannot be.
+    pub fn with_something(&self) -> Option<Value> {
+        let all = [self.text()].into_iter().chain(&self.others);
+        let mut all = all.filter(|text| !text.is_empty()).cloned();
+        let first = all.next()?;
+        let others: Vec<Vec<u8>> = all.collect();
+        let is_news = self.or_nothing || others.len() < self.others.len();
+        is_news.then(|| Value {
+            others,
+            is_exported: self.is_exported,
+            may_go_on: self.may_go_on,
+            is_late: self.is_late,
+            by: self.by.clone(),
+            ..Value::of(first, false)
+        })
+    }
+
+    /// For one that is known not to be there.
+    fn nothing() -> Value {
+        Value::of(Vec::new(), true)
+    }
+
+    fn going_on(self) -> Value {
+        Value {
+            is_exported: true,
+            may_go_on: true,
+            ..self
+        }
+    }
+
     /// Whether what holds for this one holds for the other one, too. `None` for a
     /// variable without any.
     fn covers(own: Option<&Value>, other: Option<&Value>) -> bool {
@@ -71,6 +105,7 @@ impl Value {
             && self.or_nothing == other.or_nothing
             && self.is_late == other.is_late
             && self.is_exported == other.is_exported
+            && self.may_go_on == other.may_go_on
     }
 
     /// One of these, of which only the running system knows which: `None` where
@@ -79,16 +114,20 @@ impl Value {
         let there: Vec<&Value> = all.iter().flatten().collect();
         let last = *there.last()?;
         let is_the_same = |value: &&&Value| value.is_sure && value.text() == last.text();
-        let is_exported = there.iter().all(|value| value.is_exported);
+        let is_exported = |value: &Option<Value>| value.as_ref().is_some_and(|one| one.is_exported);
+        let is_exported = all.iter().all(is_exported);
+        let may_go_on = there.iter().any(|value| value.may_go_on);
         if there.iter().filter(is_the_same).count() == all.len() {
             return Some(Value {
                 is_exported,
+                may_go_on,
                 ..last.clone()
             });
         }
         let mut one = Value {
             is_sure: false,
             is_exported,
+            may_go_on,
             is_late: false,
             others: Vec::new(),
             or_nothing: there.len() < all.len() || there.iter().any(|value| value.or_nothing),
@@ -162,6 +201,18 @@ impl Words {
         }
     }
 
+    /// The first one of these, and nobody knows what comes behind it: `x start …`.
+    /// Nothing where that one is not known.
+    pub fn of_the_first(&self) -> Option<Words> {
+        let (first, is_sure) = self.known.first()?;
+        let is_known = *is_sure && !first.contains(&MARK) && self.are_one.first() == Some(&true);
+        is_known.then(|| Words {
+            known: vec![(first.clone(), true)],
+            are_one: vec![true],
+            and_more: true,
+        })
+    }
+
     /// `quoted` says whether a word is one in any case, whatever is in it.
     pub fn of(all: impl Iterator<Item = (Vec<u8>, bool, bool)>) -> Words {
         let mut words = Words::none();
@@ -215,22 +266,36 @@ impl Words {
 /// All that is known by name where a script runs.
 #[derive(Debug, Clone)]
 pub(crate) struct Variables {
-    values: HashMap<Vec<u8>, Value>,
+    /// These and the functions are the same for many scripts, and one of its own
+    /// for each that changes something.
+    values: Arc<HashMap<Vec<u8>, Value>>,
     /// Each with all the ways in which it is written: another branch can have
     /// another one.
-    pub(super) functions: HashMap<Vec<u8>, Vec<Function>>,
+    pub(super) functions: Arc<HashMap<Vec<u8>, Vec<Function>>>,
     /// The words it was given.
     pub(super) words: Arc<Words>,
+    /// `$0`: by which path the script was started that is read, and whether that
+    /// is it for sure.
+    is_called: Option<(Arc<[u8]>, bool)>,
     /// The directory that a script is in; `None` when nobody knows.
     pub(super) went: Option<Vec<u8>>,
     /// All that there are are known: another one is empty.
     pub(super) are_all: bool,
-    /// What starts it gives it no name with a small letter that is not among
-    /// these: [`Variables::of_a_service`].
+    /// What starts it gives it no other one than these and those that systemd
+    /// has for each service: [`Variables::of_a_service`].
+    are_all_others: bool,
+    /// The same for those in small letters, where somebody may have given it
+    /// others: what is for other programs has a name in capitals.
     are_all_small: bool,
+    /// Each one that gets a value is exported: `set -a`.
+    all_go_on: bool,
+    /// Some were exported, and nobody knows which.
+    any_goes_on: bool,
     /// Something was read in that nobody could read, or this is only a part of
     /// a script: a name can be a function that is not among these.
     pub(super) and_functions: bool,
+    /// And that may have exported something.
+    pub(super) may_export: bool,
     /// What there was before the brackets that are open: it is so again behind
     /// them.
     before: Vec<Before>,
@@ -238,6 +303,31 @@ pub(crate) struct Variables {
     /// While somebody wants to know what a part of a script asks for and
     /// changes: one for each part, the inner ones last.
     parts: Vec<Asked>,
+}
+
+type Table = Arc<HashMap<Vec<u8>, Value>>;
+
+/// The tables of [`Variables`] that somebody keeps, by how many are in one and how
+/// long it is: what is the same in several is there once.
+#[derive(Debug, Default)]
+pub(crate) struct Tables(HashMap<(usize, usize), Vec<Table>>);
+
+impl Tables {
+    pub fn share(&mut self, own: &mut Variables) {
+        let alike = self.0.entry((own.values.len(), own.size())).or_default();
+        match alike.iter().find(|one| **one == own.values) {
+            Some(one) => own.values = Arc::clone(one),
+            None => alike.push(Arc::clone(&own.values)),
+        }
+    }
+
+    /// Without those that nobody has any more.
+    pub fn clear(&mut self) {
+        self.0.retain(|_, alike| {
+            alike.retain(|one| Arc::strong_count(one) > 1);
+            !alike.is_empty()
+        });
+    }
 }
 
 /// What a part of a script asks for and what it changes, each with what that was
@@ -251,7 +341,9 @@ pub(super) struct Asked {
     has_words: bool,
     changed: BTreeMap<Vec<u8>, Option<Value>>,
     defined: BTreeMap<Vec<u8>, Vec<usize>>,
-    is_open: bool,
+    /// Somebody may have set any variable, and whether that may have exported
+    /// some.
+    is_open: Option<bool>,
     words: Arc<Words>,
     went: Option<Vec<u8>>,
     /// Whether other variables and functions can be there.
@@ -277,7 +369,7 @@ pub(super) struct Leaves {
     functions: Vec<(Vec<u8>, Vec<Function>)>,
     pub words: Option<Arc<Words>>,
     pub went: Option<Option<Vec<u8>>>,
-    is_open: bool,
+    is_open: Option<bool>,
 }
 
 impl Asked {
@@ -340,13 +432,18 @@ impl Asked {
 impl Default for Variables {
     fn default() -> Variables {
         Variables {
-            values: HashMap::new(),
-            functions: HashMap::new(),
+            values: Arc::default(),
+            functions: Arc::default(),
             words: Arc::new(Words::unknown()),
+            is_called: None,
             went: None,
             are_all: false,
+            are_all_others: false,
             are_all_small: false,
+            all_go_on: false,
+            any_goes_on: false,
             and_functions: false,
+            may_export: false,
             before: Vec::new(),
             open: 0,
             parts: Vec::new(),
@@ -379,22 +476,50 @@ impl Variables {
     }
 
     pub fn insert(&mut self, name: Vec<u8>, text: Vec<u8>) {
-        let value = Value {
-            is_exported: true,
-            ..Value::of(text, true)
-        };
-        self.set(name, value);
+        self.set(name, Value::of(text, true).going_on());
+    }
+
+    /// `x=1 y`: what it is given for this command alone, with marks.
+    pub fn are_given(&mut self, sets: &[(Vec<u8>, Vec<u8>)]) {
+        for (name, text) in sets {
+            let is_sure = !text.contains(&MARK);
+            self.set(name.clone(), Value::of(text.clone(), is_sure).going_on());
+        }
+    }
+
+    /// Somebody else may have given it a value.
+    pub fn may_have(&mut self, name: &[u8]) {
+        if !self.values.contains_key(name) {
+            let open = [&[MARK][..], b"$", name, &[MARK]].concat();
+            self.set(name.to_vec(), Value::of(open, false).going_on());
+        }
     }
 
     /// `export x`
     pub(super) fn exports(&mut self, name: &[u8]) {
-        if let Some(value) = self.values.get(name).filter(|value| !value.is_exported) {
-            let value = Value {
-                is_exported: true,
-                ..value.clone()
-            };
-            self.set(name.to_vec(), value);
+        let is_part = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+        if name.contains(&MARK) {
+            // `export $names`
+            self.any_goes_on = true;
         }
+        if name.is_empty() || !name.iter().all(is_part) {
+            return;
+        }
+        match self.values.get(name) {
+            Some(value) if !value.is_exported => {
+                let value = value.clone().going_on();
+                self.set(name.to_vec(), value);
+            }
+            Some(_) => {}
+            // It is told so before there is anything in it.
+            None if self.has_nothing(name) => self.insert(name.to_vec(), Vec::new()),
+            None => self.may_have(name),
+        }
+    }
+
+    /// `set -a`: from now on all that get a value do.
+    pub(super) fn export_all(&mut self, from_now_on: bool) {
+        self.all_go_on = from_now_on;
     }
 
     pub fn remove(&mut self, name: &[u8]) {
@@ -418,9 +543,13 @@ impl Variables {
         };
         self.values == other.values
             && self.words == other.words
+            && self.is_called == other.is_called
             && self.went == other.went
             && (self.are_all, self.and_functions) == (other.are_all, other.and_functions)
+            && self.may_export == other.may_export
+            && self.are_all_others == other.are_all_others
             && self.are_all_small == other.are_all_small
+            && (self.all_go_on, self.any_goes_on) == (other.all_go_on, other.any_goes_on)
             && self.functions.len() == other.functions.len()
             && self.functions.iter().all(is_one)
     }
@@ -448,8 +577,22 @@ impl Variables {
     /// With these words, in this directory.
     pub fn given(mut self, words: Words, went: Option<Vec<u8>>) -> Variables {
         self.words = Arc::new(words);
+        self.is_called = None;
         self.went = went;
         self
+    }
+
+    /// In a script that was started by this path. What is read in by another one
+    /// has the name of that one.
+    pub fn called(self, by: Option<(Arc<[u8]>, bool)>) -> Variables {
+        Variables {
+            is_called: by,
+            ..self
+        }
+    }
+
+    pub fn is_called(&self) -> Option<(Arc<[u8]>, bool)> {
+        self.is_called.clone()
     }
 
     pub fn words(&self) -> Words {
@@ -468,6 +611,7 @@ impl Variables {
     pub fn of_a_part(self) -> Variables {
         Variables {
             and_functions: true,
+            may_export: true,
             ..self
         }
     }
@@ -476,24 +620,54 @@ impl Variables {
         self.went.clone()
     }
 
-    /// What another program gets of all this: no functions, and of what is not
-    /// known to be exported nobody can say whether it gets it.
+    /// What another program gets of all this: no functions, and nothing that
+    /// nobody exports. Where something else than is known here may have done that,
+    /// nobody can say whether it gets the others.
     pub fn for_another(&self) -> Variables {
-        let mut values = self.values.clone();
-        let all = values.values_mut();
+        let mut values = HashMap::clone(&self.values);
+        let is_open = self.may_export || self.any_goes_on;
+        if !self.any_goes_on {
+            match (self.are_all || self.are_all_others) && !is_open {
+                true => values.retain(|_, value| value.may_go_on),
+                false => {
+                    let kept = values.values_mut().filter(|value| !value.may_go_on);
+                    kept.for_each(|value| *value = Value::nothing());
+                }
+            }
+        }
+        let may_go_on = |value: &&mut Value| value.may_go_on || self.any_goes_on;
+        let all = values.values_mut().filter(may_go_on);
         all.for_each(|value| value.is_sure &= value.is_exported);
         Variables {
-            values,
-            are_all_small: self.are_all_small,
+            values: Arc::new(values),
+            are_all_others: self.are_all_others && !is_open,
+            // With `set -a` goes on whatever is in a file that nobody knows.
+            are_all_small: self.are_all_small && !(self.all_go_on && self.may_export),
             ..Variables::default()
         }
     }
 
-    /// systemd gives a service what its unit says, and by itself only names in
-    /// capital letters: `systemd.exec(5)`, "Environment Variables in Spawned
-    /// Processes".
+    /// None of these, for a script that several start: what they give it nobody
+    /// says then, but for what no service gets.
+    pub fn of_anybody(&self) -> Variables {
+        let mut own = Variables {
+            are_all_others: self.are_all_others,
+            are_all_small: self.are_all_small,
+            ..Variables::default()
+        };
+        if !self.are_all_others && !self.are_all_small {
+            return own;
+        }
+        let given = self.values.iter().filter(|(_, value)| value.may_go_on);
+        given.for_each(|(name, _)| own.may_have(name));
+        own
+    }
+
+    /// systemd gives a service what its unit says, and by itself only what is
+    /// named in `systemd.exec(5)`, "Environment Variables in Spawned Processes".
     pub fn of_a_service(self) -> Variables {
         Variables {
+            are_all_others: true,
             are_all_small: true,
             ..self
         }
@@ -543,7 +717,8 @@ impl Variables {
             || name == UNKNOWN
             || BEGIN.iter().any(|begin| name.starts_with(begin.as_bytes()))
             || name.ends_with(b"_DIRECTORY");
-        self.are_all_small && !is_its_own
+        let is_small = !name.iter().any(u8::is_ascii_uppercase);
+        (self.are_all_others || self.are_all_small && is_small) && !is_its_own
     }
 
     /// Whether a variable that is not among these has nothing in it: all are, or
@@ -558,9 +733,10 @@ impl Variables {
             "no_proxy",
             "all_proxy",
         ];
-        let is_small = name.iter().any(u8::is_ascii_lowercase)
-            && !KNOWN.iter().any(|known| known.as_bytes() == name);
-        self.are_all || (self.are_all_small && !self.and_functions && is_small)
+        let is_asked_for = |known: &&str| name.eq_ignore_ascii_case(known.as_bytes());
+        let is_asked_for = KNOWN.iter().any(is_asked_for);
+        let is_of_nobody = self.is_given_by_nobody(name) && !is_asked_for;
+        self.are_all || (!self.and_functions && is_of_nobody)
     }
 
     /// Another one than these is empty.
@@ -580,8 +756,14 @@ impl Variables {
         if value.text().len() > VALUE_MAX {
             return false;
         }
-        value.is_exported |= self.values.get(&name).is_some_and(|own| own.is_exported);
-        let before = self.values.insert(name.clone(), value);
+        let before = self.values.get(&name);
+        value.is_exported |= self.all_go_on || before.is_some_and(|own| own.is_exported);
+        value.may_go_on |= value.is_exported
+            || match before {
+                Some(own) => own.may_go_on,
+                None => !self.has_nothing(&name),
+            };
+        let before = Arc::make_mut(&mut self.values).insert(name.clone(), value);
         self.changes(&name, &before);
         if self.open > 0 {
             self.before.push((name, before));
@@ -590,7 +772,9 @@ impl Variables {
     }
 
     pub(super) fn take(&mut self, name: &[u8]) -> Option<Value> {
-        let before = self.values.remove(name);
+        let is_there = self.values.contains_key(name);
+        let before = is_there.then(|| Arc::make_mut(&mut self.values).remove(name));
+        let before = before.flatten();
         self.changes(name, &before);
         if self.open > 0 {
             self.before.push((name.to_vec(), before.clone()));
@@ -644,16 +828,16 @@ impl Variables {
         }
     }
 
-    /// Somebody may have set any of them.
-    pub(super) fn is_open(&mut self) {
+    /// Somebody may have set any of them, and exported some that nobody knows.
+    pub(super) fn is_open(&mut self, may_export: bool) {
         if let Some(part) = self.parts.last_mut() {
-            part.is_open = true;
+            part.is_open = part.is_open.max(Some(may_export));
         }
         self.are_all = false;
         self.and_functions = true;
-        self.values
-            .values_mut()
-            .for_each(|value| value.is_sure = false);
+        self.may_export |= may_export;
+        let values = Arc::make_mut(&mut self.values).values_mut();
+        values.for_each(|value| value.is_sure = false);
     }
 
     pub(super) fn is_unsure(&mut self, name: &[u8]) {
@@ -720,7 +904,7 @@ impl Variables {
                     outer.defined.insert(name.clone(), numbers.clone());
                 }
             }
-            outer.is_open |= asked.is_open;
+            outer.is_open = outer.is_open.max(asked.is_open);
             outer.has_words |= asked.has_words && !is_function;
         }
         Some((asked, leaves))
@@ -738,15 +922,15 @@ impl Variables {
                 self.asks_words();
             }
         }
-        if leaves.is_open {
-            self.is_open();
+        if let Some(may_export) = leaves.is_open {
+            self.is_open(may_export);
         }
         for (name, value) in &leaves.values {
             self.put_back(name.clone(), value.clone());
         }
         for (name, ways) in &leaves.functions {
             self.defines(name);
-            self.functions.insert(name.clone(), ways.clone());
+            Arc::make_mut(&mut self.functions).insert(name.clone(), ways.clone());
         }
         if let Some(words) = &leaves.words {
             self.words = Arc::clone(words);
@@ -827,9 +1011,10 @@ impl Variables {
             let Some((name, value)) = self.before.pop() else {
                 break;
             };
+            let values = Arc::make_mut(&mut self.values);
             match value {
-                Some(value) => self.values.insert(name, value),
-                None => self.values.remove(&name),
+                Some(value) => values.insert(name, value),
+                None => values.remove(&name),
             };
         }
         self.open -= 1;

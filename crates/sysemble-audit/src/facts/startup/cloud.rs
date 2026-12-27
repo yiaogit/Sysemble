@@ -7,15 +7,12 @@ use super::made::{What, Written};
 use super::shell::Variables;
 use super::yaml::{self, Node};
 use super::{Happens, How, Reader};
-use crate::text::from_base64;
+use crate::text::{from_base64, shown};
 
 const SETTINGS: &[&str] = &["/etc/cloud/cloud.cfg", "/etc/cloud/cloud.cfg.d/*.cfg"];
-/// What counts most stands last.
-const GIVEN: &[&str] = &[
-    "/var/lib/cloud/seed/*/vendor-data",
-    "/var/lib/cloud/seed/*/user-data",
-    "/var/lib/cloud/instance/user-data.txt",
-];
+/// What counts most stands last. `NoCloud` can be told of one more place.
+const GIVEN: &[&str] = &["/var/lib/cloud/seed/*"];
+const WAS_GIVEN: &str = "/var/lib/cloud/instance/user-data.txt";
 
 /// Parts of a mail, as several kinds of data are put together for it.
 fn parts(text: &str) -> Vec<(String, String)> {
@@ -58,17 +55,28 @@ impl Reader<'_> {
             if let Some(settings) = self.settings_in(&path, &text) {
                 self.cloud_config(&path, &settings, how);
                 self.cloud.push((path.clone(), settings.clone()));
-                // Data for one kind of cloud can stand in the settings.
+                // Data for one kind of cloud can stand in the settings, and for
+                // where there is none.
                 if let Some(Node::Map(sources)) = settings.get("datasource") {
                     for (_, source) in sources {
-                        if let Some(given) = source.get("user-data").and_then(Node::text) {
-                            self.cloud_data(&path, given, how, 0);
-                        }
+                        let given = ["user-data", "userdata_raw"];
+                        let given = given.iter().filter_map(|key| source.get(key)?.text());
+                        given.for_each(|given| self.cloud_data(&path, given, how, 0));
                     }
                 }
             }
         }
-        for (path, bytes) in self.texts(GIVEN) {
+        let own_place = self.place_of_data();
+        let places = GIVEN.iter().map(|place| place.to_string());
+        let places = places.chain(own_place.as_ref().map(|place| shown(place)));
+        let each = places.flat_map(|place| {
+            ["vendor-data", "user-data"].map(|called| format!("{place}/{called}"))
+        });
+        let each: Vec<String> = each.chain([WAS_GIVEN.to_string()]).collect();
+        let each: Vec<&str> = each.iter().map(String::as_str).collect();
+        let given = self.texts(&each);
+        let is_given = !given.is_empty();
+        for (path, bytes) in given {
             if bytes.starts_with(&[0x1f, 0x8b]) {
                 self.not_read(
                     &path,
@@ -81,7 +89,68 @@ impl Reader<'_> {
         }
         let mut all = std::mem::take(&mut self.cloud);
         all.reverse();
-        self.cloud_makes(&Settings(all));
+        self.cloud_makes(&Settings(all), is_given);
+    }
+
+    /// The directory that `NoCloud` is told to take its data from, by a word of
+    /// the kernel's line or by its settings: `seedfrom: file:///boot/firmware`,
+    /// or the name of a file system, `fs_label: system-boot`. What comes from the
+    /// network is on no disk. Whoever does not find the place says so.
+    fn place_of_data(&mut self) -> Option<Vec<u8>> {
+        let words = self.found.kernel_line.words();
+        let by_the_line = words.iter().rev().find_map(|word| {
+            let mut parts = word.text.strip_prefix("ds=nocloud")?.split(';');
+            let from = parts
+                .find_map(|part| part.strip_prefix("s=").or(part.strip_prefix("seedfrom=")))?;
+            Some((word.by.clone(), from.to_string()))
+        });
+        let told = |key: &str| {
+            let mut all = self.cloud.iter().rev();
+            all.find_map(|(by, settings)| {
+                let own = settings.get("datasource")?.get("NoCloud")?;
+                Some((shown(by), own.get(key)?.text()?.to_string()))
+            })
+        };
+        let (by, place, called) = if let Some((by, from)) = by_the_line.or(told("seedfrom")) {
+            let path = from.strip_prefix("file://").unwrap_or(&from);
+            let path = path.starts_with('/').then(|| path.trim_end_matches('/'))?;
+            (by, Some(path.as_bytes().to_vec()), format!("`{path}`"))
+        } else {
+            let (by, label) = told("fs_label")?;
+            let place = self.where_is(&label);
+            (
+                by,
+                place,
+                format!("the file system called `{}`", shown(label.as_bytes())),
+            )
+        };
+        let is_there = |place: &Vec<u8>| !self.tree.list(place).is_empty();
+        if let Some(place) = place.filter(is_there) {
+            return Some(place);
+        }
+        if !self.cloud_is_over() {
+            let says = format!(
+                "has cloud-init take its data from {called} at the first start, and nothing of \
+                 that is on this disk: what is made and started by it is not known"
+            );
+            self.not_read(by.as_bytes(), &says);
+        }
+        None
+    }
+
+    /// Where the file system of this name is mounted, by `/etc/fstab`. Its name
+    /// counts in large and in small letters.
+    fn where_is(&mut self, label: &str) -> Option<Vec<u8>> {
+        let table = self.says(b"/etc/fstab").unwrap_or_default();
+        let table = String::from_utf8_lossy(&table).into_owned();
+        let mut lines = table.lines().map(|line| line.split_whitespace());
+        lines.find_map(|mut fields| {
+            let what = fields.next()?;
+            let name = ["LABEL=", "/dev/disk/by-label/"];
+            let name = name.iter().find_map(|kind| what.strip_prefix(kind))?;
+            let is_it = name.trim_matches('"').eq_ignore_ascii_case(label);
+            is_it.then(|| fields.next().map(|at| at.as_bytes().to_vec()))?
+        })
     }
 
     fn settings_in(&mut self, by: &[u8], text: &str) -> Option<Node> {

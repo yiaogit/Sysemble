@@ -146,10 +146,10 @@ pub(super) struct Document {
     pub parts: Option<Vec<Part>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Word(pub Vec<Part>);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Part {
     /// As it stands there, outside of quotes.
     Text(Vec<u8>),
@@ -170,7 +170,7 @@ pub(super) enum Part {
 }
 
 /// What is made of the value of a variable.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum How {
     Plain,
     /// `${x[@]}`: each of several.
@@ -1470,12 +1470,31 @@ pub(super) enum Seen<'a> {
 impl List {
     /// Look at all that is in it, but for the bodies of functions.
     pub fn each<'a>(&'a self, look: &mut dyn FnMut(Seen<'a>)) {
-        for statement in &self.0 {
-            let rest = statement.rest.iter().map(|next| &next.pipe);
-            for pipe in [&statement.first].into_iter().chain(rest) {
-                pipe.parts.iter().for_each(|node| node.each(look));
-            }
+        self.0.iter().for_each(|statement| statement.each(look));
+    }
+}
+
+impl Statement {
+    pub fn each<'a>(&'a self, look: &mut dyn FnMut(Seen<'a>)) {
+        let rest = self.rest.iter().map(|next| &next.pipe);
+        for pipe in [&self.first].into_iter().chain(rest) {
+            pipe.parts.iter().for_each(|node| node.each(look));
         }
+    }
+}
+
+impl Word {
+    /// Whether what is not known in it comes before any `=`.
+    pub fn begins_open(&self) -> bool {
+        fn of(parts: &[Part]) -> Option<bool> {
+            parts.iter().find_map(|part| match part {
+                Part::Unknown(_) => Some(true),
+                Part::Text(text) | Part::Quoted(text) => text.contains(&b'=').then_some(false),
+                Part::Together(parts) => of(parts),
+                _ => None,
+            })
+        }
+        of(&self.0) == Some(true)
     }
 }
 

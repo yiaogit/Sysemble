@@ -310,6 +310,110 @@ fn a_stub_on_the_firmwares_partition_only_leads_to_the_menu() {
     assert_eq!(all(&little)[0], "* One|/vmlinuz-1|root=/dev/sda1 quiet");
 }
 
+/// An entry can lead to another file, and what is started then is what that one
+/// starts by itself.
+#[test]
+fn a_menu_can_lead_to_that_of_another_file() {
+    let entry = |title: &str, told: &str| {
+        format!("menuentry '{title}' {{\nlinux /k root=/dev/a {told}\n}}\n")
+    };
+    let inner = format!(
+        "default=1\n{}{}",
+        entry("In", "quiet"),
+        entry("It", "single")
+    );
+    let to = |file: &str| format!("menuentry 'Go' {{\nset root=hd0,1\nconfigfile {file}\n}}\n");
+    let of = |outer: &str| {
+        let little = with(&[
+            ("/boot/grub/grub.cfg", outer),
+            ("/boot/grub/more/it.cfg", &inner),
+        ]);
+        (all(&little), read(&little).limits())
+    };
+    let (inside, other) = ("In|/k|root=/dev/a quiet", "It|/k|root=/dev/a single");
+    let meant = format!("* {other}");
+    for file in [
+        "/boot/grub/more/it.cfg",
+        "($root)/grub/more/it.cfg",
+        "$prefix/grub/more/it.cfg",
+    ] {
+        let (found, limits) = of(&(to(file) + &entry("Own", "")));
+        let own = "Own|/k|root=/dev/a".to_string();
+        assert_eq!(found, [meant.clone(), inside.to_string(), own], "{file}");
+        assert_eq!(limits.len(), 0, "{limits:?}");
+    }
+    // One that nobody chooses, and one that is not there.
+    let (found, limits) = of(&(entry("Own", "") + &to("/boot/grub/more/it.cfg")));
+    assert_eq!(found, ["* Own|/k|root=/dev/a", inside, other]);
+    assert_eq!(limits.len(), 0, "{limits:?}");
+    assert_eq!(of(&(entry("Own", "") + &to("/grub/none.cfg"))).1.len(), 0);
+    let (_, limits) = of(&(to("/grub/none.cfg") + &entry("Own", "")));
+    assert!(
+        limits.iter().any(|why| why.contains("`/grub/none.cfg`")),
+        "{limits:?}"
+    );
+    // Before anybody sees the menu.
+    let (found, _) = of(&(entry("Own", "") + "configfile /boot/grub/more/it.cfg\n"));
+    assert_eq!(found, [&meant, "Own|/k|root=/dev/a", inside]);
+    let perhaps = "if keystatus --shift; then configfile /boot/grub/more/it.cfg; fi\n";
+    let (found, _) = of(&(entry("Own", "") + perhaps));
+    assert_eq!(
+        found,
+        ["? Own|/k|root=/dev/a", &format!("? {other}"), inside]
+    );
+    // One that leads back.
+    assert_eq!(of(&to("/boot/grub/grub.cfg")).0.len(), 0);
+}
+
+/// The same with the others.
+#[test]
+fn the_others_lead_to_further_files_too() {
+    let config = "DEFAULT b\nLABEL a\nLINUX /k\nAPPEND quiet\nLABEL b\nLINUX /k\nAPPEND single\n";
+    for file in ["/extra/more.conf", "/boot/extra/more.conf"] {
+        let outer = format!("LABEL go\nCONFIG {file}\nLABEL own\nLINUX /k\nAPPEND own\n");
+        let little = with(&[
+            ("/boot/extlinux/extlinux.conf", &outer),
+            ("/boot/extra/more.conf", config),
+        ]);
+        assert_eq!(
+            all(&little),
+            ["* b|/k|single", "a|/k|quiet", "own|/k|own"],
+            "{file}"
+        );
+    }
+    let little = with(&[("/boot/extlinux.conf", "LABEL go\nCONFIG /none.conf\n")]);
+    let limits = read(&little).limits();
+    assert!(
+        limits.iter().any(|why| why.contains("none.conf")),
+        "{limits:?}"
+    );
+
+    let script = "load mmc 0:1 ${scriptaddr} /boot/more.scr\nsource ${scriptaddr}\nbooti 1 2 3\n";
+    let little = with(&[]);
+    little.file("/boot/boot.scr", 0o644, make::wrapped(script));
+    let limits = read(&little).limits();
+    assert!(
+        limits.iter().any(|why| why.contains("more.scr")),
+        "{limits:?}"
+    );
+    little.file(
+        "/boot/more.scr",
+        0o644,
+        make::wrapped("setenv bootargs single\n"),
+    );
+    assert_eq!(all(&little), ["* ||single"]);
+
+    let little = with(&[(
+        "/boot/grub/menu.lst",
+        "default 0\ntitle One\nconfigfile (hd0,0)/other.lst\ntitle Two\nkernel /k single\n",
+    )]);
+    let limits = read(&little).limits();
+    assert!(
+        limits.iter().any(|why| why.contains("other.lst")),
+        "{limits:?}"
+    );
+}
+
 #[test]
 fn entries_of_the_specification_stand_in_grubs_menu() {
     let entry = |version: &str| {
@@ -479,8 +583,12 @@ fn every_loader_says_which_initial_memory_disk_it_hands_over() {
             ("/boot/firmware/cmdline.txt", "root=/dev/a\n"),
             ("/boot/firmware/initramfs8", ""),
         ]);
-        let found = read(&little).memory_disks().into_iter();
-        let found: Vec<String> = found.map(|(file, _)| file).collect();
+        let found = read(&little).memory_disks();
+        // The settings say so, and not the file with the line.
+        assert!(found
+            .iter()
+            .all(|(_, by)| by == "/boot/firmware/config.txt"));
+        let found: Vec<String> = found.into_iter().map(|(file, _)| file).collect();
         assert_eq!(found.join(" "), disks, "{settings}");
     }
 }
@@ -597,6 +705,20 @@ fn small_boards_have_it_in_a_file_of_its_own() {
         ("/boot/firmware/config.txt", "os_prefix=current/\n"),
     ]);
     assert_eq!(all(&little).len(), 1);
+    // The settings of a file it includes stand in its place.
+    let little = files("arm_64bit=1\ninclude more.txt\n");
+    little.file(
+        "/boot/firmware/more.txt",
+        0o644,
+        "include still-more.txt\ninclude more.txt\ninclude gone.txt\n",
+    );
+    assert_eq!(all(&little), [format!("* ||{}", one.trim())]);
+    little.file(
+        "/boot/firmware/still-more.txt",
+        0o644,
+        "cmdline=other.txt\n",
+    );
+    assert_eq!(all(&little), ["* ||single"]);
 }
 
 #[test]
@@ -616,6 +738,26 @@ fn uboot_goes_through_a_script() {
     assert_eq!(all(&little), ["* ||root=UUID=1 rootwait mitigations=off"]);
     little.file("/boot/boot.scr", 0o644, "something else");
     assert!(read(&little).unseen[0].contains("/boot/boot.scr"));
+}
+
+/// `run` does what stands in a variable. One of the board's own may say anything.
+#[test]
+fn uboot_does_what_stands_in_its_variables() {
+    let of = |script: &str| {
+        let script = format!("{script}\nbooti 1 2 3\n");
+        all(with(&[]).file("/boot/boot.scr", 0o644, make::wrapped(&script)))
+    };
+    let tell = "setenv tell 'setenv bootargs root=${rootdev} quiet'";
+    let whole = format!("setenv rootdev /dev/a\n{tell}\nrun tell");
+    assert_eq!(of(&whole), ["* ||root=/dev/a quiet"]);
+    let both = format!("setenv find 'setenv rootdev /dev/b'; {tell}; run find tell");
+    assert_eq!(of(&both), ["* ||root=/dev/b quiet"]);
+    // Whether it runs is not known.
+    let perhaps = format!("setenv bootargs single; {tell}; if button x; then run tell; fi");
+    assert!(of(&perhaps)[0].starts_with("? "), "{:?}", of(&perhaps));
+    // Nor what the board has in it.
+    assert_eq!(of("setenv bootargs quiet; run boardcmd"), ["? ||quiet"]);
+    assert_eq!(of("run boardcmd; setenv bootargs quiet"), ["* ||quiet"]);
 }
 
 #[test]

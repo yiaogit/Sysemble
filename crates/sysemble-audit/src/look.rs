@@ -7,7 +7,7 @@ use crate::exam::Fresh;
 use crate::facts::kernel::Kernels;
 use crate::facts::kernel_line::KernelLines;
 use crate::facts::startup::not_there::Names;
-use crate::facts::startup::Startup;
+use crate::facts::startup::{Earlier, Startup};
 use crate::facts::{changed_at_start, Facts, HangsOn, Slow};
 use crate::report::{Drawn, Outcome, Partition, RuleResult, System};
 use crate::system::SystemDeclaration;
@@ -121,18 +121,39 @@ pub use crate::facts::kernel_line::KernelLine;
 pub use crate::facts::mounts::BootMount;
 pub use crate::facts::startup::another_root::GoesOn;
 
+/// What was read of the start of one system, for whoever asks more than once:
+/// nearly all of its scripts do the same each time, and nobody goes through them
+/// again.
+#[derive(Debug, Default)]
+pub struct StartSoFar(Earlier);
+
+impl StartSoFar {
+    /// Something was mounted at this place of the system in `root` since then.
+    pub fn is_put(&mut self, root: &Path, at: &str) {
+        let real = Tree::at(root).directory(at.as_bytes());
+        for place in real.iter().map(Vec::as_slice).chain([at.as_bytes()]) {
+            self.0.is_put(place);
+        }
+    }
+}
+
 /// Everything the system in `root` mounts when it starts, in the order in which
 /// it does: for whoever has to put the disk together as the system does.
 pub fn mounts_at_boot(root: &Path) -> Vec<BootMount> {
-    mounts_at_boot_with(root, &[])
+    mounts_at_boot_with(root, &[], &mut StartSoFar::default())
 }
 
 /// The same when boot loaders on other partitions have the kernel's line, which
 /// can ask for mounts too.
-pub fn mounts_at_boot_with(root: &Path, beside: &[Beside]) -> Vec<BootMount> {
+pub fn mounts_at_boot_with(
+    root: &Path,
+    beside: &[Beside],
+    starts: &mut StartSoFar,
+) -> Vec<BootMount> {
     let tree = Tree::at(root);
     changed_at_start(&tree);
-    crate::facts::mounts::at_boot(&tree, &Startup::with(&tree, beside))
+    let startup = Startup::once_more(&tree, beside, &mut starts.0);
+    crate::facts::mounts::at_boot(&tree, &startup)
 }
 
 /// Whether the system in `root` hands over to another one while it starts, by
@@ -177,11 +198,16 @@ pub fn kernel_lines(root: &Path) -> Vec<KernelLine> {
 
 /// Hold the system against every rule.
 pub fn look(look: &Look<'_>) -> Seen {
-    look_at(&Tree::at(look.root), look)
+    look_with(look, StartSoFar::default())
 }
 
-pub(crate) fn look_at(tree: &Tree, look: &Look<'_>) -> Seen {
-    let (lists, slow, hangs_on) = Slow::read(tree, look.beside);
+/// The same for whoever has asked for its start before.
+pub fn look_with(look: &Look<'_>, starts: StartSoFar) -> Seen {
+    look_at(&Tree::at(look.root), look, starts)
+}
+
+pub(crate) fn look_at(tree: &Tree, look: &Look<'_>, starts: StartSoFar) -> Seen {
+    let (lists, slow, hangs_on) = Slow::read(tree, look.beside, starts.0);
     let facts = Facts::with(tree, look, lists, slow);
     let rules = crate::rules::all(&facts);
     Seen {

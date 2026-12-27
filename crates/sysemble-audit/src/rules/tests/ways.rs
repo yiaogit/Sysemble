@@ -494,16 +494,16 @@ const CASES: &[Case] = &[
     case("a file, a link or a copy that is made at the start", |l| go(l, &format!("cat > /etc/cron.d/x <<E\n@reboot root {SERVER}\nE")), "/etc/cron.d/x"),
     case("a file, a link or a copy that is made at the start", |l| go(l, &format!("[ -e /run/x ] && cat <<E > /etc/systemd/system/cron.service.d/x.conf\n[Service]\nExecStartPre={SERVER} $1\nE")), "/etc/systemd/system/cron.service.d/x.conf"),
     case("a file, a link or a copy that is made at the start", |l| go(l, &format!("f() {{\n mkdir -p /etc/cron.daily\n {{ echo '#!/bin/sh'; echo '{SERVER}'; }} | tee /etc/cron.daily/x\n chmod +x /etc/cron.daily/x\n}}\nf")), "/etc/cron.daily/x"),
-    case("a file, a link or a copy that is made at the start", |l| go(l, &format!("echo SHELL=/bin/sh >> /etc/crontab\nif [ $A ]; then echo '@reboot root {SERVER}' >> /etc/crontab; fi")), "/etc/crontab"),
+    case("a file, a link or a copy that is made at the start", |l| go(l, &format!("echo SHELL=/bin/sh >> /etc/crontab\nif [ $(cat /run/a) ]; then echo '@reboot root {SERVER}' >> /etc/crontab; fi")), "/etc/crontab"),
     case("a file, a link or a copy that is made at the start", |l| { l.link("/bin/echo", "busybox"); enabled(l, &format!("User=www\nExecStart=/bin/echo '@reboot root {SERVER}'\nStandardOutput=truncate:/etc/cron.d/x")); }, "/etc/cron.d/x"),
     // Two texts for one file: which one it is hangs on the running system.
-    case("a file, a link or a copy that is made at the start", |l| go(l, &format!("case $NAME in\n a) echo '@reboot root /bin/true' > /etc/cron.d/x ;;\n b) echo '@reboot root {SERVER}' > /etc/cron.d/x ;;\n c) echo '#' > /etc/cron.d/x ;;\nesac")), "/etc/cron.d/x"),
+    case("a file, a link or a copy that is made at the start", |l| go(l, &format!("case $(cat /run/name) in\n a) echo '@reboot root /bin/true' > /etc/cron.d/x ;;\n b) echo '@reboot root {SERVER}' > /etc/cron.d/x ;;\n c) echo '#' > /etc/cron.d/x ;;\nesac")), "/etc/cron.d/x"),
     // A file that is written writes another one.
     case("a file, a link or a copy that is made at the start", |l| go(l, &format!("cat > /etc/cron.daily/y <<'E'\n#!/bin/sh\necho '@reboot root {SERVER}' > /etc/cron.d/x\nE")), "/etc/cron.d/x"),
     // Somebody the script asks for is logged in by itself.
     case("a file, a link or a copy that is made at the start", |l| { l.file("/etc/passwd", 0o644, "root:x:0:0:root:/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n"); l.file("/home/dev/.profile", 0o644, format!("{SERVER}\n")); service(l, "getty@", "ExecStart=-/sbin/agetty %I"); enable(l, "getty@tty1.service", "multi-user.target"); go(l, "cat > /etc/systemd/system/getty@tty1.service.d/x.conf <<E\n[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin $USER %I \\$TERM\nE"); }, "/home/dev/.profile"),
     case("a file, a link or a copy that is made at the start", |l| { l.file("/etc/passwd", 0o644, "root:x:0:0:root:/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n"); l.file("/home/dev/.profile", 0o644, format!("{SERVER}\n")); service(l, "getty@", "ExecStart=-/sbin/agetty %I"); enable(l, "getty@tty1.service", "multi-user.target"); go(l, "cat > /etc/systemd/system/getty@tty1.service.d/x.conf <<E\n[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin $(cat /run/who) --noclear %I \\$TERM\nE"); }, "/home/dev/.profile"),
-    case("a file, a link or a copy that is made at the start", |l| { l.file("/etc/passwd", 0o644, "root:x:0:0:root:/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n"); l.file("/home/dev/.profile", 0o644, format!("{SERVER}\n")); service(l, "getty@", "ExecStart=-/sbin/agetty %I"); enable(l, "getty@tty1.service", "multi-user.target"); go(l, "cat > /etc/systemd/system/getty@tty1.service.d/x.conf <<E\n[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin $OWN --noclear %I \\$TERM\nE"); }, "/home/dev/.profile"),
+    case("a file, a link or a copy that is made at the start", |l| { l.file("/etc/passwd", 0o644, "root:x:0:0:root:/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n"); l.file("/home/dev/.profile", 0o644, format!("{SERVER}\n")); service(l, "getty@", "ExecStart=-/sbin/agetty %I"); enable(l, "getty@tty1.service", "multi-user.target"); go(l, "cat > /etc/systemd/system/getty@tty1.service.d/x.conf <<E\n[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin $(head -1 /run/own) --noclear %I \\$TERM\nE"); }, "/home/dev/.profile"),
     case("a file, a link or a copy that is made at the start", |l| { l.file("/var/lib/cloud/seed/nocloud/user-data", 0o644, format!("#cloud-config\nwrite_files:\n - path: /etc/cron.d/x\n   content: |\n     @reboot root {SERVER}\n")); }, "/etc/cron.d/x"),
     // Copied, linked, changed in place, or switched on by the program for it.
     case("a file, a link or a copy that is made at the start", |l| { l.file("/usr/share/x/jobs", 0o644, format!("@reboot root {SERVER}\n")); go(l, "cp /usr/share/x/jobs /etc/cron.d/") }, "/etc/cron.d/jobs"),
@@ -521,16 +521,16 @@ const CASES: &[Case] = &[
     case("a unit started by a command", |l| { script(l, "/etc/init.d/y"); go(l, "service y start") }, "/etc/init.d/y"),
     case("a unit started by a command", |l| { l.file("/etc/init.d/y", 0o755, "#!/bin/sh\ntrue\n"); l.file("/etc/systemd/system/y.service", 0o644, format!("[Service]\nExecStart={SERVER}\n")); go(l, "invoke-rc.d y start") }, "/etc/systemd/system/y.service"),
     on("openrc-init", "a unit started by a command", |l| { script(l, "/etc/init.d/x"); l.file("/etc/local.d/a.start", 0o755, "#!/bin/sh\nrc-update add x default\n"); }, "/etc/init.d/x"),
-    case("something switched on that is not known", |l| go(l, "systemctl enable \"$NAME\""), "/usr/local/sbin/go"),
-    case("something switched on that is not known", |l| go(l, "update-rc.d $NAME defaults"), "/usr/local/sbin/go"),
+    case("something switched on that is not known", |l| go(l, "systemctl enable \"$(cat /run/name)\""), "/usr/local/sbin/go"),
+    case("something switched on that is not known", |l| go(l, "update-rc.d $(cat /run/name) defaults"), "/usr/local/sbin/go"),
     // Only the running system knows what it writes.
     case("a file written at the start", |l| go(l, "wget -O- http://x > /etc/cron.d/x"), "/usr/local/sbin/go"),
     case("a file written at the start", |l| enabled(l, "ExecStart=wget -O- http://x\nStandardOutput=append:/etc/cron.d/x"), "/usr/lib/systemd/system/x.service"),
     case("a file written at the start", |l| go(l, "wget -O /etc/cron.d/x http://x"), "/usr/local/sbin/go"),
     case("a file written at the start", |l| go(l, "cp /mnt/x /etc/cron.d/"), "/usr/local/sbin/go"),
-    case("a file written at the start", |l| go(l, "ln -s /usr/lib/systemd/system/$NAME.service /etc/systemd/system/multi-user.target.wants/"), "/usr/local/sbin/go"),
+    case("a file written at the start", |l| go(l, "ln -s /usr/lib/systemd/system/$(cat /run/name).service /etc/systemd/system/multi-user.target.wants/"), "/usr/local/sbin/go"),
     case("a file written at the start", |l| { l.file("/data/x.tgz", 0o644, "x"); go(l, "tar xzf /data/x.tgz -C /") }, "/usr/local/sbin/go"),
-    case("a file written at the start", |l| go(l, "echo \"@reboot root $NAME\" > /etc/cron.d/x"), "/usr/local/sbin/go"),
+    case("a file written at the start", |l| go(l, "echo \"@reboot root $(cat /run/name)\" > /etc/cron.d/x"), "/usr/local/sbin/go"),
     case("a file written at the start", |l| go(l, "cat /run/unit | tee /etc/systemd/system/x.service >/dev/null"), "/usr/local/sbin/go"),
     // ---- Other first programs.
     on("busybox", "a line of the inittab", |l| { l.file("/etc/inittab", 0o644, format!("::respawn:{SERVER}\n")); }, "/etc/inittab"),

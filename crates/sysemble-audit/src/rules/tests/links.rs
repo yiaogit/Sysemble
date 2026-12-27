@@ -262,3 +262,191 @@ fn where_the_usual_directories_are_links_the_same_is_said() {
         }
     }
 }
+
+/// What a rule names of this system: only the places.
+fn places(little: &Little, id: &str) -> Vec<String> {
+    let rules = little.look(None);
+    let found = of(&rules, id).findings.iter();
+    found.map(|one| one.what.clone()).collect()
+}
+
+const OWNERS: &str = "system-files-owned-by-root";
+const ORIGIN: &str = "every-file-has-an-origin";
+
+/// With a package that has the files of [`good`].
+fn with_packages() -> Little {
+    let little = good();
+    let own = "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
+               /etc/init.d/rcS\n";
+    let status = "Package: all\nStatus: install ok installed\nVersion: 1\n";
+    little.file("/var/lib/dpkg/status", 0o644, status).file(
+        "/var/lib/dpkg/info/all.list",
+        0o644,
+        own,
+    );
+    little
+}
+
+/// Any directory and any file can be somewhere else, and not only those that a
+/// list names. By the name of the link it is what it would be without one.
+#[test]
+fn whatever_a_link_leads_to_goes_by_its_name() {
+    // The link, what it says, where that is, and a file in it.
+    for (link, says, real, file) in [
+        (
+            "/etc/openvpn",
+            "/keep/openvpn",
+            "/keep/openvpn",
+            "/server.conf",
+        ),
+        (
+            "/etc/openvpn",
+            "../var/etc/vpn",
+            "/var/etc/vpn",
+            "/server.conf",
+        ),
+        ("/etc/openvpn", "/data/vpn", "/data/vpn", "/deep/er.conf"),
+        ("/usr/share/app", "/big/app", "/big/app", "/data.bin"),
+        ("/opt/app", "/srv/app", "/srv/app", "/lib/data.bin"),
+        (
+            "/usr/lib/app/plugins",
+            "/home/plugins",
+            "/home/plugins",
+            "/x",
+        ),
+        // A whole one of the usual directories, in another usual one.
+        ("/opt", "/data", "/data", "/app/data.bin"),
+        // Only one file.
+        ("/etc/vpn.conf", "/keep/vpn.conf", "/keep/vpn.conf", ""),
+        ("/usr/local/bin/x", "/data/bin/x", "/data/bin/x", ""),
+    ] {
+        let little = with_packages();
+        let path = format!("{real}{file}");
+        little.file(&path, 0o644, "x").owner(&path, 990, 990);
+        assert_eq!(places(&little, OWNERS), [""; 0], "{path}");
+        little.link(link, says);
+        assert_eq!(places(&little, OWNERS), [&path[..]], "{link}");
+    }
+    // A link that leads to another one, in a directory that is one itself.
+    let little = with_packages();
+    let path = "/keep/etc/app.d/x";
+    little
+        .file(path, 0o644, "x")
+        .owner(path, 990, 990)
+        .link("/keep/app", "etc/app.d")
+        .link("/etc/app", "/keep/app");
+    assert_eq!(places(&little, OWNERS), [path]);
+}
+
+/// What services write is theirs, wherever the room for it is.
+#[test]
+fn what_services_write_elsewhere_needs_no_origin() {
+    for (link, real) in [
+        ("/var/lib/mysql", "/ssd/mysql"),
+        ("/var/log/app", "/keep/log"),
+        ("/var/cache/app", "/ssd/for-app"),
+        ("/etc/app", "/keep/app"),
+        ("/srv/site", "/ssd/www"),
+        ("/home/dora", "/ssd/dora"),
+    ] {
+        let little = with_packages();
+        let path = format!("{real}/one");
+        little.file(&path, 0o600, "x");
+        assert_eq!(places(&little, ORIGIN), [&path[..]], "{real}");
+        little.link(link, real);
+        assert_eq!(places(&little, ORIGIN), [""; 0], "{link}");
+        // A program among it is one all the same, but for those of people.
+        little.file(&path, 0o755, linked().bytes());
+        let is_somebodys = link.starts_with("/srv") || link.starts_with("/home");
+        let wanted = if is_somebodys { vec![] } else { vec![path] };
+        assert_eq!(places(&little, ORIGIN), wanted, "{link}");
+    }
+}
+
+/// A place that says itself what it is for is that, whatever leads there.
+#[test]
+fn a_place_with_a_name_of_its_own_keeps_it() {
+    for (link, real) in [
+        ("/etc/httpd/logs", "/var/log/httpd"),
+        ("/etc/httpd/run", "/run/httpd"),
+        ("/usr/share/tomcat/work", "/var/cache/tomcat"),
+        ("/etc/app/mine", "/etc/app"),
+    ] {
+        let little = with_packages();
+        let path = format!("{real}/one");
+        little.file(&path, 0o644, "x").owner(&path, 990, 990);
+        let before = places(&little, OWNERS);
+        little.link(link, real);
+        assert_eq!(places(&little, OWNERS), before, "{link}");
+    }
+    // What somebody made for himself says nothing of what it leads to.
+    for link in ["/home/alice/app", "/root/app", "/mnt/app", "/tmp/app"] {
+        let little = with_packages();
+        little.file("/ssd/app/run", 0o755, linked().bytes());
+        little.link(link, "/ssd/app");
+        assert_eq!(places(&little, ORIGIN), ["/ssd/app/run"], "{link}");
+        little.link(link.replace("app", "bin").as_str(), "/usr/bin");
+        little.file("/usr/bin/more", 0o644, "x");
+        let wanted = ["/ssd/app/run", "/usr/bin/more"];
+        assert_eq!(places(&little, ORIGIN), wanted, "{link}");
+    }
+    // Nor does a link of a system that is only kept on this one.
+    let little = with_packages();
+    little
+        .file("/keep/app/one", 0o644, "x")
+        .dir("/srv/other/usr/bin", 0o755)
+        .link("/srv/other/etc/app", "/keep/app");
+    assert_eq!(places(&little, ORIGIN), ["/keep/app/one"]);
+}
+
+/// The table about files that not everybody may change goes by the same names, and
+/// so do the directories in which programs are for others.
+#[test]
+fn the_other_lists_go_by_these_names_too() {
+    let little = with_packages();
+    let unit = "/keep/units/one.service";
+    little
+        .file(unit, 0o666, "[Service]\nExecStart=/bin/true\n")
+        .link("/etc/systemd/system", "/keep/units");
+    assert_eq!(places(&little, "sensitive-files-protected"), [unit]);
+    let little = good();
+    let code = crate::elf::make::Make::program(94).bytes();
+    little.file("/vendor/fw/dsp.elf", 0o755, code);
+    let rule = "programs-fit-the-machine";
+    assert_eq!(places(&little, rule), ["/vendor/fw/dsp.elf"]);
+    little.link("/lib/firmware", "/vendor/fw");
+    assert_eq!(places(&little, rule), [""; 0]);
+}
+
+/// A system can show a directory in another place without a link.
+#[test]
+fn what_is_shown_in_another_place_goes_by_that_one() {
+    let little = with_packages();
+    let path = "/keep/etc-app/app.conf";
+    little.file(path, 0o644, "x").owner(path, 990, 990);
+    assert_eq!(places(&little, OWNERS), [""; 0]);
+    little.dir("/etc/app", 0o755).file(
+        "/etc/fstab",
+        0o644,
+        "/keep/etc-app /etc/app none bind 0 0\n",
+    );
+    assert_eq!(places(&little, OWNERS), [path]);
+}
+
+/// Whoever has a directory on the way to what is elsewhere decides what is there.
+#[test]
+fn what_lies_above_something_of_the_systems_is_roots_too() {
+    let little = with_packages();
+    little
+        .file("/keep/all/openvpn/server.conf", 0o644, "x")
+        .file("/keep/other/x", 0o644, "x")
+        .owner("/keep/all", 990, 990)
+        .owner("/keep/other", 990, 990);
+    assert_eq!(places(&little, OWNERS), [""; 0]);
+    little.link("/etc/openvpn", "/keep/all/openvpn");
+    assert_eq!(places(&little, OWNERS), ["/keep/all"]);
+    let rules = little.look(None);
+    let why = &of(&rules, OWNERS).findings[0].why;
+    let says = "put something else in the place of `/keep/all/openvpn`, which `/etc/openvpn` leads";
+    assert!(why.contains(says), "{why}");
+}

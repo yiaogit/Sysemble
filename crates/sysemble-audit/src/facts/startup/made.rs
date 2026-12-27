@@ -2,24 +2,25 @@
 //! something themselves: a crontab, a unit, a profile. Where the script says
 //! what they are they are read as if they were there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::by_a_list;
 use super::earlier::Earlier;
 use super::not_there::{Made, Makes};
 use super::shell::UNKNOWN;
-use super::{hooks, Happens, Startup};
+use super::{hooks, Happens, Started, Startup};
 use crate::facts::start_accounts::MARK;
 use crate::facts::start_files;
 use crate::look::Beside;
 use crate::text::shown;
-use crate::tree::{split, tell, Later, Then, Touched, Tree};
+use crate::tree::{tell, Later, Then, Touched, Tree};
 
 /// Of two texts for one file each is read, and of what is written by a file
 /// that is written: so many times the whole start is read again.
 const ROUNDS: usize = 6;
 /// No system makes more of them by itself.
 const FILES_MAX: usize = 1000;
+const BYTES: u64 = 1 << 20;
 
 /// What a file is that a script puts somewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub(crate) struct Written {
 /// All that one file can be, and how much of that was read.
 #[derive(Default)]
 struct Texts {
+    /// What it is on the disk, and is read in any case.
+    there: Option<What>,
     all: Vec<(Vec<u8>, What)>,
     read: usize,
 }
@@ -60,14 +63,18 @@ impl What {
         }
     }
 
-    /// Whether each line of another text stands in this one, too: whoever reads
-    /// this one has read that.
-    fn has_all_of(&self, other: &What) -> bool {
+    /// Whether each line of another text for this file that may start something
+    /// stands in this one, too: whoever reads this one has read that.
+    fn has_all_of(&self, other: &What, path: &[u8]) -> bool {
         /// Longer ones are not compared.
         const MOST: usize = 64 * 1024;
         let (What::Text(own), What::Text(other)) = (self, other) else {
             return self == other;
         };
+        let (own, other) = (
+            hooks::what_counts(path, own),
+            hooks::what_counts(path, other),
+        );
         if own.len().max(other.len()) > MOST {
             return own == other;
         }
@@ -90,13 +97,14 @@ impl Startup {
     /// `beside` is what boot loaders have on partitions that the system never
     /// mounts: a word there starts something as well.
     pub fn with(tree: &Tree, beside: &[Beside]) -> Startup {
-        Startup::with_what_is_left(tree, beside).0
+        Startup::once_more(tree, beside, &mut Earlier::default())
     }
 
-    /// The same, and what somebody can take from it who reads the start of a
-    /// copy of this disk.
-    pub fn with_what_is_left(tree: &Tree, beside: &[Beside]) -> (Startup, Earlier) {
-        Startup::after(tree, beside, None)
+    /// The same for whoever may ask for it again, of this disk or of a copy: what
+    /// can be taken from this time is left in `earlier`. What was put on the disk
+    /// since the last time that one was told.
+    pub fn once_more(tree: &Tree, beside: &[Beside], earlier: &mut Earlier) -> Startup {
+        Startup::after(tree, beside, earlier, None)
     }
 
     /// The start of a copy, in which only these places are something else.
@@ -106,45 +114,76 @@ impl Startup {
         earlier: &Earlier,
         touched: &Touched,
     ) -> Startup {
-        Startup::after(copy, beside, Some((earlier, touched))).0
+        let mut own = Earlier::of_a_copy(earlier);
+        Startup::after(copy, beside, &mut own, Some((earlier, touched)))
     }
 
     fn after(
         tree: &Tree,
         beside: &[Beside],
+        earlier: &mut Earlier,
         of_the_disk: Option<(&Earlier, &Touched)>,
-    ) -> (Startup, Earlier) {
-        let mut gone_through = Earlier::new();
-        let once =
-            |makes: &Makes, own: &mut Earlier| Startup::once(tree, beside, makes, own, of_the_disk);
+    ) -> Startup {
+        earlier.is_asked();
+        let found = Startup::so_closely(tree, beside, earlier, of_the_disk);
+        if earlier.in_general || !earlier.is_dear {
+            return found;
+        }
+        earlier.in_general = true;
+        Startup::so_closely(tree, beside, earlier, of_the_disk)
+    }
+
+    /// Unless this goes through all only in general it ends where it takes too
+    /// long.
+    fn so_closely(
+        tree: &Tree,
+        beside: &[Beside],
+        gone_through: &mut Earlier,
+        of_the_disk: Option<(&Earlier, &Touched)>,
+    ) -> Startup {
+        let is_last = gone_through.in_general;
+        let before = tree.written_later();
+        gone_through.begin();
+        gone_through.on_a_disk_with(tree, before.clone(), of_the_disk);
+        let disk = of_the_disk.map(|(earlier, _)| earlier);
+        let once = |makes: &Makes, own: &mut Earlier| Startup::once(tree, beside, makes, own, disk);
         // In a copy mostly the same is made: then one reading is enough.
         let same = of_the_disk.and_then(|(earlier, _)| {
             let makes = Makes::with(beside, earlier.made.clone());
-            let found = once(&makes, &mut gone_through);
-            let is_so = makes.is_what_they_make(&found.started, &found.asked);
+            let found = once(&makes, gone_through);
+            let is_so = makes.is_what_they_make(tree, &found.started, &found.asked);
             is_so.then_some((makes, found))
         });
         let (makes, mut found) = same.unwrap_or_else(|| {
             // As if nothing were there that is not on the disk, and then with
-            // what is made by all that is started so.
-            let mut makes = Makes::with(beside, Made::default());
-            let mut found = once(&makes, &mut gone_through);
+            // what is made by all that is started so. What stands in the files
+            // that are read in is known from the last time.
+            let sets = std::mem::take(&mut gone_through.made.sets);
+            let mut makes = Makes::with(beside, Made::with(sets));
+            let mut found = once(&makes, gone_through);
             for round in 0.. {
-                if !makes.and(&found.started, &found.asked) {
+                if gone_through.is_dear && !is_last {
+                    makes.made.read_in(tree, &found.started, &found.asked);
+                    gone_through.made.sets = std::mem::take(&mut makes.made.sets);
+                    break;
+                }
+                if !makes.and(tree, &found.started, &found.asked) {
                     break;
                 }
                 makes.made.any = round >= ROUNDS;
-                found = once(&makes, &mut gone_through);
+                found = once(&makes, gone_through);
                 if makes.made.any {
                     break;
                 }
             }
             (makes, found)
         });
+        if gone_through.is_dear && !is_last {
+            return found;
+        }
         for says in makes.not_looked_at(&found.asked) {
             tell(&mut found.elsewhere, says);
         }
-        let before = tree.written_later();
         let mut texts: BTreeMap<Vec<u8>, Texts> = BTreeMap::new();
         let mut unread = BTreeSet::new();
         let mut new = found.writes(tree);
@@ -167,15 +206,24 @@ impl Startup {
                     unread.insert((is_aside, by, b"/etc".to_vec()));
                     continue;
                 }
-                let own = texts.entry(place).or_default();
-                if own.all.iter().any(|(_, other)| other.has_all_of(&what)) {
+                let own = texts.entry(place.clone()).or_insert_with(|| {
+                    let is_read = hooks::goes_by_keys(&path)
+                        || tree.stat(&place).is_some_and(|(_, meta)| meta.starts());
+                    let says = || tree.says(&place, BYTES, &mut Vec::new());
+                    Texts {
+                        there: is_read.then(says).flatten().map(What::Text),
+                        ..Texts::default()
+                    }
+                });
+                let mut known = own.there.iter().chain(own.all.iter().map(|(_, one)| one));
+                if known.any(|other| other.has_all_of(&what, &path)) {
                     continue;
                 }
                 let read = own.read;
                 let mut index = 0;
                 own.all.retain(|(_, other)| {
                     index += 1;
-                    index <= read || !what.has_all_of(other)
+                    index <= read || !what.has_all_of(other, &path)
                 });
                 // One more than are read tells that there are more.
                 if own.all.len() <= ROUNDS {
@@ -193,7 +241,7 @@ impl Startup {
                 break;
             }
             let mut then = before.clone();
-            for (path, own) in &mut texts {
+            for (path, own) in texts.iter_mut().filter(|(_, own)| !own.all.is_empty()) {
                 own.read = (own.read + 1).min(own.all.len());
                 let (by, what) = &own.all[own.read - 1];
                 let by = shown(by);
@@ -205,10 +253,13 @@ impl Startup {
                 then.insert(path.clone(), later);
                 found.made.insert(path.clone(), by);
             }
-            gone_through.on_another(places_of(tree, &then, &before));
+            gone_through.on_a_disk_with(tree, then.clone(), of_the_disk);
             tree.is_other_later(then);
-            let again = once(&makes, &mut gone_through);
+            let again = once(&makes, gone_through);
             tree.is_other_later(before.clone());
+            if gone_through.is_dear && !is_last {
+                return found;
+            }
             new = again.writes(tree);
             found.and(again);
         }
@@ -231,7 +282,7 @@ impl Startup {
         }
         gone_through.made = makes.made;
         found.by_lists = by_a_list::read(tree, &found.started);
-        (found, gone_through)
+        found
     }
 
     fn writes(&self, tree: &Tree) -> Vec<Written> {
@@ -251,21 +302,27 @@ impl Startup {
             (&mut self.started, other.started),
             (&mut self.perhaps, other.perhaps),
         ] {
-            let there: BTreeSet<(Vec<u8>, Vec<Vec<u8>>)> = own
+            let there: HashSet<(&[u8], &[Vec<u8>])> = own
                 .iter()
-                .map(|one| (one.by.clone(), one.words.clone()))
+                .map(|one| (&one.by[..], &one.words[..]))
                 .collect();
-            let new = other.into_iter();
-            own.extend(new.filter(|one| !there.contains(&(one.by.clone(), one.words.clone()))));
+            let is_new = |one: &Started| !there.contains(&(&one.by[..], &one.words[..]));
+            let new: Vec<Started> = other.into_iter().filter(is_new).collect();
+            own.extend(new);
         }
         self.scripts.extend(other.scripts);
         self.by_root.extend(other.by_root);
+        self.given.extend(other.given);
         self.ways.extend(other.ways);
         self.writers.extend(other.writers);
         self.in_front.extend(other.in_front);
         self.closed.extend(other.closed);
+        self.logs_in.extend(other.logs_in);
         for (name, unit) in other.units.found {
             self.units.found.entry(name).or_insert(unit);
+        }
+        for (path, asks) in other.conditions {
+            self.conditions.entry(path).or_insert(asks);
         }
         for (path, how) in other.other_scripts {
             self.other_scripts.entry(path).or_insert(how);
@@ -287,30 +344,6 @@ impl Startup {
             }
         }
     }
-}
-
-/// Where the disk is something else with these than with those, and with the
-/// directories that are made for that.
-fn places_of(
-    tree: &Tree,
-    then: &BTreeMap<Vec<u8>, Later>,
-    before: &BTreeMap<Vec<u8>, Later>,
-) -> Touched {
-    let mut touched = Touched::default();
-    for (path, later) in then {
-        if before.get(path) == Some(later) {
-            continue;
-        }
-        let mut place = &path[..];
-        loop {
-            touched.add(place.to_vec());
-            place = split(place).0;
-            if place.len() < 2 || tree.entry(place).is_ok() {
-                break;
-            }
-        }
-    }
-    touched
 }
 
 /// A text without its marks: a variable as it is written, and one for what a

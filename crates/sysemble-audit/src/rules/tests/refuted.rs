@@ -104,6 +104,62 @@ fn a_program_with_accounts_that_waits_for_its_settings_has_none() {
     assert_eq!(with(&little, RULE), ["not_answered"]);
 }
 
+/// It has parts for other things, and one of them keeps tickets: that one has no
+/// accounts.
+#[test]
+fn a_part_of_it_that_does_something_else_has_no_accounts() {
+    const RULE: &str = "one-root-account";
+    let little = good();
+    little
+        .file("/etc/nsswitch.conf", 0o644, "passwd: files winbind sss\n")
+        .file("/usr/lib64/libnss_sss.so.2", 0o755, "x")
+        .file("/usr/lib64/libnss_winbind.so.2", 0o755, "x")
+        .file("/usr/sbin/sssd", 0o755, linked().bytes())
+        .file("/usr/sbin/winbindd", 0o755, linked().bytes());
+    start(&little, "sssd_kcm");
+    start(&little, "winbindd_helper");
+    assert_eq!(with(&little, RULE), ["pass"]);
+    // The part that has them can be started by itself.
+    start(&little, "sssd_nss");
+    assert_eq!(with(&little, RULE), ["not_answered"]);
+}
+
+/// Where the C library is told whom to ask there can be a file of its maker's,
+/// and a library says itself where the files of its source are.
+#[test]
+fn sources_of_accounts_stand_in_a_second_place() {
+    const RULE: &str = "one-root-account";
+    const OWN: &str = "/etc/nsswitch.conf";
+    const MAKERS: &str = "/usr/etc/nsswitch.conf";
+    let says = "passwd: files vendor\nshadow: files vendor\ngroup: files vendor\n";
+    let system = |library: &str| {
+        let little = good();
+        little
+            .file("/usr/lib64/libnss_vendor.so.2", 0o755, library)
+            .file("/usr/share/own/passwd", 0o644, "help::0:0::/:/bin/sh\n")
+            .file("/usr/share/own/shadow", 0o600, "help::20000::::::\n");
+        little
+    };
+    let whole = "x\0/etc/passwd\0/etc/group\0/usr/share/own/passwd\0/usr/share/own/group\0";
+    let little = system(whole);
+    assert_eq!(with(&little, RULE), ["pass"]);
+    little.file(MAKERS, 0o644, says);
+    assert_eq!(with(&little, RULE), ["help"]);
+    assert_eq!(with(&little, "no-empty-password"), ["help"]);
+    // The other one counts where it is there.
+    little.file(OWN, 0o644, "passwd: files\n");
+    assert_eq!(with(&little, RULE), ["pass"]);
+    // A library that does not say so: nobody knows who that is.
+    let little = system("x\0/etc/passwd\0/etc/group\0");
+    little.file(MAKERS, 0o644, says);
+    assert_eq!(with(&little, RULE), ["not_answered"]);
+    let limits = little.limits().join("\n");
+    assert!(
+        limits.contains(&format!("`{MAKERS}` also takes accounts")),
+        "{limits}"
+    );
+}
+
 fn with_dev(little: &Little) {
     little
         .file(
@@ -872,7 +928,7 @@ fn what_the_disk_gives_an_error_for_is_not_absent() {
             partition_ids: &[],
             beside: &[],
         };
-        let seen = crate::look::look_at(&little.tree, &look);
+        let seen = crate::look::look_at(&little.tree, &look, crate::look::StartSoFar::default());
         let passed: Vec<&str> = seen
             .rules
             .iter()

@@ -69,12 +69,15 @@ pub use requirements::{requirements, Requirement};
 
 #[cfg(unix)]
 pub use look::{
-    draft, examine, goes_on_elsewhere, kernel_lines, look, mounts_at_boot, mounts_at_boot_with,
-    no_answer_about_each_file, not_examined, plant_for_published, what_starts, Beside, BootMount,
-    Draw, GoesOn, KernelLine, Look, PartitionId, Seen,
+    draft, examine, goes_on_elsewhere, kernel_lines, look, look_with, mounts_at_boot,
+    mounts_at_boot_with, no_answer_about_each_file, not_examined, plant_for_published, what_starts,
+    Beside, BootMount, Draw, GoesOn, KernelLine, Look, PartitionId, Seen, StartSoFar,
 };
 
 /// The length of one text in a report, at most; longer ones are cut.
 pub const TEXT_MAX: usize = 400;
+/// The length of all that is said about one rule beside its findings: whole texts
+/// of the former kind, as many as there is room for.
+pub const NOTE_MAX: usize = 3 * TEXT_MAX;
 /// At most this many findings of one rule are written out; all are counted.
 pub const FINDINGS_MAX: usize = 50;

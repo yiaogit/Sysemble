@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::hooks::LOGIN;
-use super::shell::{Variables, Words};
+use super::shell::{Variables, Words, MARK};
 use super::systemd::{Units, Walk};
-use super::{Happens, How, Reader};
+use super::{Happens, How, LoggedIn, Reader};
 use crate::text::shown;
 use crate::tree::join;
 
@@ -99,11 +100,21 @@ impl Reader<'_> {
         all.len()
     }
 
+    /// Somebody is logged in by itself, as this file says.
+    pub(super) fn logs_in(&mut self, by: &[u8], user: &[u8], how: How) {
+        self.found.logs_in.insert(LoggedIn {
+            by: by.to_vec(),
+            user: user.to_vec(),
+            only: how.only.map(|only| Arc::clone(&self.only[only.0])),
+        });
+        self.profile_of(user, how);
+    }
+
     /// What the shell of somebody reads who is logged in by itself.
     pub(super) fn profile_of(&mut self, user: &[u8], how: How) {
         /// So many accounts are looked at when it can be any of them.
         const ANYBODY: usize = 1000;
-        if user.contains(&b'$') {
+        if user.contains(&b'$') || user.contains(&MARK) {
             // `agetty --autologin $USER`, written by a script that asks who.
             let _ = self.account(b"root");
             let all = self.accounts.clone().unwrap_or_default();

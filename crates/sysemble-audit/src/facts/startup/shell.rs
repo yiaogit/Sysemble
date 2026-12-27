@@ -19,9 +19,10 @@ use std::sync::Arc;
 
 pub(crate) use self::line::{FIPS, LINE};
 use self::run::Runner;
-pub(crate) use self::run::{is_of_the_shell, is_only_of_the_shell, Disk};
+pub(crate) use self::run::{is_of_the_shell, is_only_of_the_shell, only_sets, DIALOGS};
+pub(crate) use self::run::{Disk, File, Files};
 pub(crate) use self::twice::first_and_last;
-pub(crate) use self::variables::{Variables, Words, UNKNOWN};
+pub(crate) use self::variables::{Tables, Variables, Words, UNKNOWN};
 use crate::facts::start_names::plain;
 
 /// What stands around a command, for whoever asks where the text goes that it
@@ -95,11 +96,15 @@ pub(crate) struct Command {
     pub after: Vec<Joint>,
     /// The text that it is given to read, with marks: `<<EOF`.
     pub reads: Vec<u8>,
+    /// What it is given for itself alone, with marks: `x=1 y`.
+    pub sets: Vec<(Vec<u8>, Vec<u8>)>,
     /// The function it is in that nobody is seen to call.
     pub function: Option<Arc<[u8]>>,
     /// Why it is not run each time that its script is: `only where …`. The
     /// commands that are never run are left out.
     pub only: Option<Arc<str>>,
+    /// The same for the branches around that one, from the outermost on.
+    pub around: Vec<Arc<str>>,
     /// It is run, and why it is not told the same each time: a variable in it
     /// has another value in another branch.
     pub only_so: Option<Arc<str>>,
@@ -118,13 +123,20 @@ pub(crate) struct Command {
 pub(crate) const MARK: u8 = 0;
 
 /// A text without the marks, as all others see it: a variable as it is written,
-/// and nothing for what a command puts out.
+/// and nothing for what a command puts out where that is all of it. With
+/// something around it that keeps a sign: `$(mktemp -d)/etc` is not `/etc`.
 pub(crate) fn unmarked(text: &[u8]) -> Vec<u8> {
+    let is_all = text.len() > 1
+        && text.starts_with(&[MARK])
+        && text[1..].iter().position(|b| *b == MARK) == Some(text.len() - 2);
     let parts = text.split(|b| *b == MARK).enumerate();
-    let seen = parts.filter(|(index, part)| {
-        index % 2 == 0 || !(part.starts_with(b"$(") || part.starts_with(b"`"))
+    let seen = parts.map(|(index, part)| match part {
+        _ if index % 2 == 0 => part,
+        [b'$', b'(', ..] | [b'`', ..] if is_all => &[],
+        [b'$', b'(', ..] | [b'`', ..] => b"$()",
+        _ => part,
     });
-    seen.flat_map(|(_, part)| part.iter().copied()).collect()
+    seen.flatten().copied().collect()
 }
 
 /// A script with more in it is not read to its end.
@@ -897,6 +909,24 @@ mod tests {
             ),
             // The shell takes a number for it, and goes on.
             ("exec {x}> /run/x; a", "exec > /run/x; a"),
+        ] {
+            assert_eq!(goes(script), wanted, "{script}");
+        }
+    }
+
+    /// Braces make several words of one, before anything else is done with it.
+    #[test]
+    fn a_word_with_braces_is_several() {
+        for (script, wanted) in [
+            ("a /x/{b,c}/d", "a|/x/b/d|/x/c/d"),
+            ("a {b,c}{1,2}", "a|b1|b2|c1|c2"),
+            ("a x{b,c{1,2},}y", "a|xby|xc1y|xc2y|xy"),
+            ("x=1; a {$x,b}.{c,d}", "a|{1,b}.c|{1,b}.d"),
+            ("for i in {b,c}; do a $i; done", "a|b; a|c"),
+            // These are none.
+            ("a {b} {} {,", "a|{b}|{}|{,"),
+            ("a '{b,c}' \"{b,c}\" \\{b,c}", "a|{b,c}|{b,c}|{b,c}"),
+            ("x={b,c}; a \"$x\"", "a|{b,c}"),
         ] {
             assert_eq!(goes(script), wanted, "{script}");
         }

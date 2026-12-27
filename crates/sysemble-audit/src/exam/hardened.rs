@@ -648,7 +648,7 @@ impl Examiner<'_> {
             });
         }
         let mut udev = ["systemd-udevd", "udev"].into_iter();
-        if udev.any(|service| self.system.services.contains(service)) {
+        if udev.any(|service| self.is_started(service)) {
             one(draw, "in a rule for a device", &|key, value, draw| {
                 let line = format!(
                     "ACTION==\"add\", SYSCTL{{{}}}=\"{value}\"\n",

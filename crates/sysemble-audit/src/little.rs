@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::look::Look;
+use crate::look::{Look, StartSoFar};
 use crate::report::RuleResult;
 use crate::system::SystemDeclaration;
 use crate::tree::{split, within, Kind, Meta, Tree};
@@ -404,6 +404,17 @@ impl Little {
         self
     }
 
+    /// Another name for a file that is there.
+    pub fn also(&self, path: &str, of: &str) -> &Little {
+        let above = std::str::from_utf8(split(path.as_bytes()).0).unwrap();
+        if std::fs::symlink_metadata(self.path(above)).is_err() {
+            self.dir(above, 0o755);
+        }
+        std::fs::hard_link(self.path(of), self.written(path.as_bytes())).unwrap();
+        self.tree.forget();
+        self
+    }
+
     /// A directory is somewhere else, and its name is a link that says so.
     pub fn leads(&self, name: &str, says: &str, real: &str) -> &Little {
         let above = std::str::from_utf8(split(real.as_bytes()).0).unwrap();
@@ -506,7 +517,7 @@ impl Little {
             partition_ids: &[],
             beside: &[],
         };
-        crate::look::look_at(&self.tree, &look).limits
+        crate::look::look_at(&self.tree, &look, StartSoFar::default()).limits
     }
 
     pub fn look_with(
@@ -523,7 +534,7 @@ impl Little {
             partition_ids,
             beside: &[],
         };
-        crate::look::look_at(&self.tree, &look).rules
+        crate::look::look_at(&self.tree, &look, StartSoFar::default()).rules
     }
 }
 

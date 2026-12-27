@@ -409,9 +409,9 @@ impl Reader<'_> {
         }
     }
 
-    /// What cloud-init makes, by all its settings.
-    pub(super) fn cloud_makes(&mut self, settings: &Settings) {
-        // It was done on this disk: the accounts stand in `/etc/passwd`.
+    /// Whether cloud-init is switched off, or was there before: then the accounts
+    /// stand in `/etc/passwd`.
+    pub(super) fn cloud_is_over(&mut self) -> bool {
         const DONE: &[u8] = b"/var/lib/cloud/instance/sem/config_users_groups";
         let words = self.found.kernel_line.words();
         let policy = self.says(b"/etc/cloud/ds-identify.cfg").unwrap_or_default();
@@ -419,7 +419,13 @@ impl Reader<'_> {
         let switched_off = self.tree.stat(b"/etc/cloud/cloud-init.disabled").is_some()
             || words.iter().any(|word| word.text == "cloud-init=disabled")
             || policy.any(|line| line == b"policy: disabled");
-        if switched_off || self.tree.stat(DONE).is_some() {
+        switched_off || self.tree.stat(DONE).is_some()
+    }
+
+    /// What cloud-init makes, by all its settings; `is_given` where it finds data
+    /// for this machine on this disk.
+    pub(super) fn cloud_makes(&mut self, settings: &Settings, is_given: bool) {
+        if self.cloud_is_over() {
             return;
         }
         // With one source in the list that one is taken, and with data for it
@@ -428,14 +434,24 @@ impl Reader<'_> {
         let sources = sources
             .iter()
             .filter(|one| !one.eq_ignore_ascii_case("none"));
-        let perhaps = sources.count() != 1 && self.tree.list(b"/var/lib/cloud/seed").is_empty();
+        let has_seed = is_given || !self.tree.list(b"/var/lib/cloud/seed").is_empty();
+        let perhaps = sources.count() != 1 && !has_seed;
         let mut found: Vec<(Vec<u8>, Makes)> = Vec::new();
-        for (place, account) in settings.accounts() {
-            found.push((place, Makes::Account(account)));
+        let (mut accounts, passwords) = (settings.accounts(), settings.passwords());
+        for (place, whose, password) in passwords {
+            // One that it makes gets its password there, whatever stands beside
+            // its name.
+            let its = accounts.iter_mut().find(|(_, one)| one.name == whose);
+            match its.filter(|_| password != Password::None) {
+                Some((by, one)) => {
+                    one.password = password;
+                    one.is_in(&place, by);
+                }
+                None => found.push((place, Makes::PasswordOf(whose, password))),
+            }
         }
-        for (place, whose, password) in settings.passwords() {
-            found.push((place, Makes::PasswordOf(whose, password)));
-        }
+        let accounts = accounts.into_iter();
+        found.extend(accounts.map(|(place, one)| (place, Makes::Account(one))));
         if let Some((place, node)) = settings.get(&["ssh_pwauth"]) {
             let yes = is_yes(Some(node));
             found.extend(yes.map(|yes| (place.to_vec(), Makes::SshPasswords(yes))));

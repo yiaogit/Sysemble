@@ -130,6 +130,14 @@ fn own_names(facts: &Facts) -> BTreeSet<String> {
     names.collect()
 }
 
+/// Whether the kernel gives a disk or a part of it this name, or udev by what is
+/// in it: `/dev/sda1`, `/dev/disk/by-uuid/…`. No script makes one, whatever else it
+/// puts into `/dev`.
+fn is_the_kernels(source: &[u8]) -> bool {
+    let below = source.strip_prefix(b"/dev/").map(String::from_utf8_lossy);
+    below.is_some_and(|name| name.starts_with("disk/by-") || Device::read(&name).is_some())
+}
+
 /// Whether a list of partitions that the system makes at its first start is on
 /// the disk: `repart.d(5)`. Then one that is not there can still come.
 fn makes_partitions(facts: &Facts) -> bool {
@@ -857,6 +865,8 @@ fn holds_more(facts: &Facts, opened: &[(Taken, When)]) -> bool {
 
 /// Without a finding, and why that is no defect:
 /// * what may be missing (`nofail`, `noauto`): the boot does not wait for it;
+/// * what a script mounts only where something is so: it asks first, and nobody
+///   waits for it;
 /// * what has no disk behind it, and what comes from another machine: it cannot
 ///   be on this one;
 /// * swap that is a file or a partition here;
@@ -896,7 +906,8 @@ pub(crate) fn fstab(facts: &Facts) -> Verdict {
     let mut seen = BTreeSet::new();
     for mount in &facts.mounts.mounts {
         let is_openwrts = mount.by == b"/etc/config/fstab";
-        if mount.can_be_absent() || !seen.insert((&mount.source, &mount.at)) || is_openwrts {
+        let may_not_come = mount.can_be_absent() || mount.only.is_some();
+        if may_not_come || !seen.insert((&mount.source, &mount.at)) || is_openwrts {
             continue;
         }
         asked.any = true;
@@ -911,7 +922,8 @@ pub(crate) fn fstab(facts: &Facts) -> Verdict {
         if FROM_ELSEWHERE.contains(&&*kind) {
             elsewhere.push(what.clone());
         } else if !WITHOUT_A_DISK.contains(&&*kind) {
-            let made_first = mount.may_be_made_first();
+            let made_first = mount.may_be_made_first()
+                || !is_the_kernels(&mount.source) && facts.is_made_at_start(&mount.source);
             wrong.extend(asked.missing(facts, &mount.source, made_first));
         }
         if let Some(why) = no_place(facts, mount, systemd) {
@@ -1066,7 +1078,8 @@ fn source(facts: &Facts, wanted: &[u8]) -> Source {
 }
 
 /// Whether the directory it is to be mounted on is missing. systemd makes it,
-/// and so does `mount` when the line says so, but not BusyBox's.
+/// and so does `mount` when the line says so, but not BusyBox's. A script often
+/// makes it one line before.
 fn no_place(facts: &Facts, mount: &Mount, systemd: bool) -> Option<String> {
     let says_so = mount.options.iter().any(|option| {
         let option = option.to_ascii_lowercase();
@@ -1089,6 +1102,7 @@ fn no_place(facts: &Facts, mount: &Mount, systemd: bool) -> Option<String> {
         .tree
         .place(&mount.at)
         .is_ok_and(|place| facts.tree.entry(&place).is_ok());
+    let there = there || facts.is_made_at_start(&mount.at);
     (!there).then(|| {
         format!(
             "There is no directory `{}` to mount it on",

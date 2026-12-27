@@ -213,7 +213,10 @@ fn a_script_that_opens_nothing_is_no_finding() {
         assert_eq!(with(&little, rule), ["pass"], "{rule}");
     }
     let limits = little.limits().join("; ");
-    assert!(!limits.contains("only the running system"), "{limits}");
+    assert!(
+        !limits.contains("which or to what is not known here"),
+        "{limits}"
+    );
 }
 
 /// What a list says and what a script does are both held against the rules,

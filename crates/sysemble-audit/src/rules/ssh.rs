@@ -117,17 +117,17 @@ pub(crate) const TABLE: &[Setting] = &[
         &["permituserenvironment"], By(variables)),
     set(row!("GSSAPIAuthentication", Low,
         "Logging in by way of Kerberos is off",
-        "Where the server was built with it, everybody on the network reaches code that is only of use together with a Kerberos server.",
+        "Where the server was built for Kerberos, everybody on the network reaches code that is only of use together with a Kerberos server.",
         [etsi "MI-PDDI-3", nist "CM-7"], ["sshd_disable_gssapi_auth"]),
         &["gssapiauthentication"], By(kerberos)),
     set(row!("Protocol", High,
         "Only the second version of the protocol is spoken",
-        "What is sent with the first one can be read and changed on the way.",
+        "What is sent with the first version of the protocol can be read and changed on the way.",
         [etsi "MI-CRYP", nist "AC-17(2)"], ["sshd_allow_only_protocol2"]),
         &["protocol"], By(protocol)),
     set(row!("Ciphers", Medium,
         "The server takes no cipher that is known to be weak",
-        "Parts of what is sent with one can be worked out by whoever listens long enough, or changes it on the way.",
+        "Parts of what is sent with a weak cipher can be worked out by whoever listens long enough, or changes it on the way.",
         [etsi "MI-CRYP", nist "AC-17(2)", nist "SC-13"], ["sshd_use_strong_ciphers"]),
         &["ciphers"], Without(&["3des", "des", "arcfour", "blowfish", "cast128", "cbc", "none"],
             BuiltIn(&["arcfour", "aes128-cbc", "3des-cbc"], Some((6, 7))))),
@@ -138,7 +138,7 @@ pub(crate) const TABLE: &[Setting] = &[
         &["macs"], By(checksums)),
     set(row!("KexAlgorithms", Medium,
         "The server takes no key exchange that is known to be weak",
-        "Whoever records a connection now can read it once the agreement is broken.",
+        "Whoever records a connection now can read it once the way in which its key was agreed on is broken.",
         [etsi "MI-CRYP", nist "AC-17(2)", nist "SC-13"], ["sshd_use_strong_kex"]),
         &["kexalgorithms"], Without(&["group1-", "sha1"],
             BuiltIn(&["diffie-hellman-group14-sha1"], Some((8, 2))))),
@@ -154,7 +154,7 @@ pub(crate) const TABLE: &[Setting] = &[
         &["logingracetime"], By(time_to_log_in)),
     set(row!("MaxStartups", Low,
         "No more than sixty connections at once wait for somebody to log in",
-        "Each of them takes memory and a process, and nobody needs an account for that.",
+        "Each connection on which nobody has logged in yet takes memory and a process, and nobody needs an account for that.",
         [etsi "MI-AVNT", etsi "MI-RLIM", nist "SC-5"], ["sshd_set_maxstartups"]),
         &["maxstartups"], By(startups)),
     set(row!("MaxSessions", Low,
@@ -907,18 +907,19 @@ fn all_forwarding_off(ssh: &OpenSsh) -> bool {
         .is_some_and(|line| line.is("yes"))
 }
 
+/// The server passes no windows on without this program.
+fn has_xauth(facts: &Facts, ssh: &OpenSsh) -> bool {
+    let told = ssh.first_of(&["xauthlocation"]);
+    match told.map(|line| line.values.first()) {
+        Some(path) => path.is_some_and(|path| facts.tree.stat(path).is_some()),
+        None => command(facts.tree, b"xauth").is_some(),
+    }
+}
+
 fn windows(facts: &Facts, ssh: &OpenSsh) -> Answer {
     let row = row_called("X11Forwarding");
     let on = ssh.counting(row.keys).find(|line| line.is("yes"));
-    // The server passes none on without this program.
-    let xauth = match ssh
-        .first_of(&["xauthlocation"])
-        .map(|line| line.values.first())
-    {
-        Some(path) => path.is_some_and(|path| facts.tree.stat(path).is_some()),
-        None => command(facts.tree, b"xauth").is_some(),
-    };
-    let Some(line) = on.filter(|_| xauth) else {
+    let Some(line) = on.filter(|_| has_xauth(facts, ssh)) else {
         return Answer::Holds;
     };
     // Up to 9.9 the one line for all of them left out the windows. Which of
@@ -961,50 +962,55 @@ fn forwarding(_: &Facts, ssh: &OpenSsh) -> Answer {
     }
 }
 
-fn blank_passwords(_: &Facts, dropbear: &Dropbear) -> Answer {
-    match &dropbear.options {
-        Some(options) if options.contains('B') && !options.contains('s') => {
-            row_called("PermitEmptyPasswords").fails(&format!(
-                "`{}` starts Dropbear with `-B`",
-                shown(&dropbear.by)
-            ))
-        }
-        Some(_) => Answer::Holds,
-        None => Answer::NotHere,
+/// What is wrong with one of the commands that start Dropbear, by the letters
+/// that it is told: the first one that is not good.
+fn by_letters(
+    dropbear: &Dropbear,
+    is_good: impl Fn(&str) -> bool,
+    fails: impl Fn(&str, &str) -> Answer,
+) -> Answer {
+    if dropbear.told.is_empty() {
+        return Answer::NotHere;
     }
+    let mut told = dropbear.told.iter();
+    let bad = told.find(|(letters, _)| !is_good(letters));
+    bad.map_or(Answer::Holds, |(letters, by)| fails(letters, &shown(by)))
+}
+
+fn blank_passwords(_: &Facts, dropbear: &Dropbear) -> Answer {
+    let is_good = |letters: &str| !letters.contains('B') || letters.contains('s');
+    by_letters(dropbear, is_good, |_, by| {
+        row_called("PermitEmptyPasswords").fails(&format!("`{by}` starts Dropbear with `-B`"))
+    })
 }
 
 fn any_passwords(facts: &Facts, dropbear: &Dropbear) -> Answer {
-    match (&dropbear.options, passwords_declared(facts)) {
-        (Some(options), Some(false)) if !options.contains('s') => {
-            row_called("PasswordAuthentication").fails(&format!(
-                "`{}` starts Dropbear without `-s`, and no account is declared to log in with one",
-                shown(&dropbear.by)
-            ))
-        }
-        (Some(_), Some(_)) => Answer::Holds,
-        _ => Answer::NotHere,
-    }
+    let Some(declared) = passwords_declared(facts) else {
+        return Answer::NotHere;
+    };
+    let is_good = |letters: &str| declared || letters.contains('s');
+    by_letters(dropbear, is_good, |_, by| {
+        row_called("PasswordAuthentication").fails(&format!(
+            "`{by}` starts Dropbear without `-s`, and no account is declared to log in with one"
+        ))
+    })
 }
 
 fn root_by_dropbear(facts: &Facts, dropbear: &Dropbear) -> Answer {
-    let Some(options) = &dropbear.options else {
-        return Answer::NotHere;
-    };
-    let good = match root_declared(facts) {
+    let login = root_declared(facts);
+    let is_good = |letters: &str| match login {
         Login::Password => true,
-        Login::Key => options.contains(['w', 'g', 's']),
-        Login::None => options.contains('w'),
+        Login::Key => letters.contains(['w', 'g', 's']),
+        Login::None => letters.contains('w'),
     };
-    match good {
-        true => Answer::Holds,
-        false => root_gets_in(
+    by_letters(dropbear, is_good, |letters, by| {
+        root_gets_in(
             facts,
-            !options.contains(['g', 's']),
+            !letters.contains(['g', 's']),
             Some(with_a_key()),
-            &format!("`{}` starts Dropbear without `-w`", shown(&dropbear.by)),
-        ),
-    }
+            &format!("`{by}` starts Dropbear without `-w`"),
+        )
+    })
 }
 
 /// Both servers may be there: what is wrong with one is wrong.
@@ -1034,13 +1040,8 @@ fn when_it_runs(ssh: &OpenSsh) -> String {
     };
     let mut listens = ssh.all("listenaddress").peekable();
     let only_here = listens.peek().is_some() && listens.all(is_here);
-    let starts = match (&ssh.only, ssh.is_started) {
-        (_, false) => " Nothing was found that starts this server.".to_string(),
-        (Some(only), true) => format!(" It is started {only}."),
-        (None, true) => String::new(),
-    };
     let here = " It listens to nobody but this machine itself.";
-    starts + if only_here { here } else { "" }
+    ssh.comes.says() + if only_here { here } else { "" }
 }
 
 /// Whether a file of the server is meant.
@@ -1104,7 +1105,14 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
                     answer => answer,
                 });
         let of_dropbear = match (dropbear, one.dropbear) {
-            (Some(dropbear), Some(judge)) => judge(facts, dropbear),
+            (Some(dropbear), Some(judge)) => match judge(facts, dropbear) {
+                Answer::Fails(mut all) => {
+                    let when = dropbear.comes.says();
+                    all.iter_mut().for_each(|(_, why)| why.push_str(&when));
+                    Answer::Fails(all)
+                }
+                answer => answer,
+            },
             _ => Answer::NotHere,
         };
         (&one.row, joined(of_open_ssh, of_dropbear))
@@ -1153,6 +1161,16 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
         verdict = verdict.noting(
             "Whether the SSH server takes passwords goes by where this system starts for the \
              first time: `cloud-init` switches them off where it finds its data.",
+        );
+    }
+    let has_none = |ssh: &&OpenSsh| {
+        let mut on = ssh.counting(&["x11forwarding"]);
+        on.any(|line| line.is("yes")) && !has_xauth(facts, ssh)
+    };
+    if open_ssh.as_ref().filter(has_none).is_some() {
+        verdict = verdict.noting(
+            "`X11Forwarding yes` passes nothing on: `xauth`, which the server starts for that, is \
+             not on the disk.",
         );
     }
     if passwords_declared(facts).is_none() {

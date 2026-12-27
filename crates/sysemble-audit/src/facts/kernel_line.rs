@@ -74,8 +74,10 @@ struct Line {
     doubt: bool,
     /// The device tree it hands over.
     tree: Option<String>,
-    /// The files of the initial memory disk it hands over.
+    /// The files of the initial memory disk it hands over, and the file that
+    /// says so where that is another one than its own.
     memory: Vec<String>,
+    memory_by: Option<String>,
     /// The partitions its boot loader looks for before.
     searches: Vec<String>,
 }
@@ -415,7 +417,8 @@ impl KernelLines {
     pub fn memory_disks(&self) -> BTreeSet<(String, String)> {
         let mut found = BTreeSet::new();
         for line in self.lines.iter().filter(|line| line.default) {
-            let own = line.memory.iter().map(|file| (file.as_str(), &line.by));
+            let by = line.memory_by.as_ref().unwrap_or(&line.by);
+            let own = line.memory.iter().map(|file| (file.as_str(), by));
             let told = line.told.iter();
             let told = told.filter_map(|told| Some((told.text.strip_prefix("initrd=")?, &told.by)));
             for (files, by) in own.chain(told) {

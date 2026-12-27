@@ -509,6 +509,7 @@ fn at_the_next_start(facts: &Facts, path: &[u8]) -> Option<&'static str> {
     ];
     let startup = &facts.startup;
     let decides = &startup.decides;
+    let called = &facts.tree.called(path)[..];
     // Whoever can change a directory can put another file in the place of one.
     let below = || [path, b"/"].concat()..;
     let is_in = |one: Option<&Vec<u8>>| one.is_some_and(|one| within(one, path));
@@ -519,8 +520,8 @@ fn at_the_next_start(facts: &Facts, path: &[u8]) -> Option<&'static str> {
         || is_in(startup.scripts.range(below()).next())
         || is_in(decides.range(below()).next().map(|(one, _)| one));
     let units = [&b"/etc/systemd/system"[..], b"/etc/systemd/user"];
-    let has_units = path == b"/etc/systemd" || units.iter().any(|place| within(path, place));
-    let has_settings = SETTINGS.iter().any(|place| within(path, place)) && !has_units;
+    let has_units = called == b"/etc/systemd" || units.iter().any(|place| within(called, place));
+    let has_settings = SETTINGS.iter().any(|place| within(called, place)) && !has_units;
     match (is_followed, has_settings) {
         (true, _) => Some("Whoever can has it do whatever he wants as root at the next start."),
         (_, true) => Some(
@@ -532,7 +533,8 @@ fn at_the_next_start(facts: &Facts, path: &[u8]) -> Option<&'static str> {
 
 /// What follows on this disk when one of them is open.
 fn follows(facts: &Facts, kind: &Kind, path: &[u8], can: Can, there: &mut There) -> String {
-    let below = |place: &str| within(path, place.as_bytes());
+    let called = &facts.tree.called(path)[..];
+    let below = |place: &str| within(called, place.as_bytes());
     let why = match kind.row.id {
         "cron" if path.ends_with(b".allow") || path.ends_with(b".deny") => {
             return "Whoever can decides who may have commands run by the clock.".to_string();
@@ -547,11 +549,11 @@ fn follows(facts: &Facts, kind: &Kind, path: &[u8], can: Can, there: &mut There)
         }
         "startup" => at_the_next_start(facts, path),
         "login-shells" if below("/etc/skel") => Some(for_new_accounts(path)),
-        "login-shells" if path.starts_with(b"/etc/environment") => Some(
+        "login-shells" if called.starts_with(b"/etc/environment") => Some(
             "Whoever can chooses the variables that everybody's programs start with, and with some \
              of them which code they run.",
         ),
-        "library-settings" if path.starts_with(b"/etc/ld.so.conf") => Some(
+        "library-settings" if called.starts_with(b"/etc/ld.so.conf") => Some(
             "Whoever can has his own code run in every program that starts, once `ldconfig` has \
              run again.",
         ),
@@ -630,10 +632,17 @@ fn entries(facts: &Facts, kind: &Kind, unsure: &mut Vec<String>) -> Vec<usize> {
                 continue;
             };
             found.push(first);
-            let inside = |entry: &&Entry| within(&entry.path, &all[first].path);
-            let many = all[first + 1..].iter().take_while(inside).count();
-            let whole = below.is_some() && all[first].meta.is_directory();
-            found.extend((first + 1..=first + many).filter(|_| whole));
+            if below.is_none() || !all[first].meta.is_directory() {
+                continue;
+            }
+            // With what links in it lead to, where that goes by their names.
+            let led = facts.tree.led_to_from(&path).into_iter();
+            let led = led.filter_map(|real| facts.walk.find(&real));
+            for start in std::iter::once(first).chain(led) {
+                let inside = |entry: &&Entry| within(&entry.path, &all[start].path);
+                let many = all[start..].iter().take_while(inside).count();
+                found.extend(start..start + many);
+            }
         }
     }
     if kind.row.id == "service-secrets" {

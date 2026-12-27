@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use super::grub::Around;
 use super::script::{Script, Start};
 use super::{image, pair, told_by, words, Line, Reader, ENTRIES_MAX, FILE_MAX};
 use crate::text::shown;
-use crate::tree::{join, name, split, tell};
+use crate::tree::{join, split, tell};
 
 /// Files with values for variables of U-Boot.
 const VARIABLES: &[&str] = &["uEnv.txt", "armbianEnv.txt", "orangepiEnv.txt"];
@@ -27,6 +28,8 @@ struct Label {
     words: Option<String>,
     tree: Option<String>,
     memory: Vec<String>,
+    /// It leads to another file with a menu of its own.
+    other: Option<Vec<u8>>,
     default: bool,
 }
 
@@ -60,60 +63,86 @@ impl Reader<'_> {
             "EFI/syslinux/syslinux.cfg",
         ]);
         for path in files {
-            let Some(text) = self.text(&path) else {
-                continue;
-            };
-            let mut labels = Labels::default();
-            self.labels(&path, &text, &mut labels, 0);
-            let by = shown(&path);
-            let Labels {
-                all,
-                words: common,
-                default,
-                timeout,
-            } = labels;
-            // What is started when the time is up, else the one marked as such,
-            // else the one that is named, else the first.
-            let named = |wanted: &str| {
-                let label = wanted.split_whitespace().next().unwrap_or_default();
-                let mut own = all.iter();
-                own.position(|one| !label.is_empty() && one.name.eq_ignore_ascii_case(label))
-            };
-            let chosen = timeout
-                .as_deref()
-                .and_then(named)
-                .or_else(|| all.iter().position(|one| one.default))
-                .or_else(|| default.as_deref().and_then(named));
-            let direct = default.filter(|_| chosen.is_none());
-            if let Some((kernel, told)) = direct.as_deref().and_then(|line| line.split_once(' ')) {
-                // A kernel with its words instead of a label.
-                if !kernel.to_ascii_lowercase().ends_with(".c32") && all.is_empty() {
-                    self.lines
-                        .push(Line::new("extlinux", &by, "", kernel, words(told), true));
-                }
-            }
-            let first = all.iter().position(Label::is_linux);
-            for (index, one) in all.iter().enumerate().take(ENTRIES_MAX) {
-                if !one.is_linux() {
-                    continue;
-                }
-                let title = if one.title.is_empty() {
-                    &one.name
-                } else {
-                    &one.title
-                };
-                let told = match one.words.as_deref() {
-                    Some("-") => "",
-                    Some(own) => own,
-                    None => &common,
-                };
-                let default = chosen.or(first) == Some(index);
-                let mut line = Line::new("extlinux", &by, title, &one.kernel, words(told), default);
-                line.tree.clone_from(&one.tree);
-                line.memory.clone_from(&one.memory);
-                self.lines.push(line);
+            if let Some(text) = self.text(&path) {
+                let lines = self.of_syslinux(&path, &text, 0);
+                self.lines.extend(lines);
             }
         }
+    }
+
+    /// All kernels of one file and of those it leads to.
+    fn of_syslinux(&mut self, path: &[u8], text: &str, deep: usize) -> Vec<Line> {
+        const DEEP: usize = 8;
+        let mut found = Vec::new();
+        let by = shown(path);
+        if deep > DEEP {
+            let says = format!("`{by}` leads to more menus than are read");
+            tell(&mut self.unseen, says);
+            return found;
+        }
+        let mut labels = Labels::default();
+        self.labels(path, text, &mut labels, 0);
+        let Labels {
+            all,
+            words: common,
+            default,
+            timeout,
+        } = labels;
+        // What is started when the time is up, else the one marked as such,
+        // else the one that is named, else the first.
+        let named = |wanted: &str| {
+            let label = wanted.split_whitespace().next().unwrap_or_default();
+            let mut own = all.iter();
+            own.position(|one| !label.is_empty() && one.name.eq_ignore_ascii_case(label))
+        };
+        let chosen = timeout
+            .as_deref()
+            .and_then(named)
+            .or_else(|| all.iter().position(|one| one.default))
+            .or_else(|| default.as_deref().and_then(named));
+        let direct = default.filter(|_| chosen.is_none());
+        if let Some((kernel, told)) = direct.as_deref().and_then(|line| line.split_once(' ')) {
+            // A kernel with its words instead of a label.
+            if !kernel.to_ascii_lowercase().ends_with(".c32") && all.is_empty() {
+                found.push(Line::new("extlinux", &by, "", kernel, words(told), true));
+            }
+        }
+        let first = all
+            .iter()
+            .position(|one| one.is_linux() || one.other.is_some());
+        for (index, one) in all.iter().enumerate().take(ENTRIES_MAX) {
+            let is_default = chosen.or(first) == Some(index);
+            if let Some(other) = &one.other {
+                if self.tree.stat(other).is_none() && is_default {
+                    self.not_there(&by, vec![shown(other)]);
+                }
+                if let Some(text) = self.text(other) {
+                    let lines = self.of_syslinux(other, &text, deep + 1).into_iter();
+                    found.extend(lines.map(|line| Line {
+                        default: line.default && is_default,
+                        ..line
+                    }));
+                }
+            }
+            if !one.is_linux() {
+                continue;
+            }
+            let title = if one.title.is_empty() {
+                &one.name
+            } else {
+                &one.title
+            };
+            let told = match one.words.as_deref() {
+                Some("-") => "",
+                Some(own) => own,
+                None => &common,
+            };
+            let mut line = Line::new("extlinux", &by, title, &one.kernel, words(told), is_default);
+            line.tree.clone_from(&one.tree);
+            line.memory.clone_from(&one.memory);
+            found.push(line);
+        }
+        found
     }
 
     fn labels(&mut self, path: &[u8], text: &str, labels: &mut Labels, deep: usize) {
@@ -126,13 +155,19 @@ impl Reader<'_> {
                 key = format!("menu {}", own.to_ascii_lowercase());
                 value = rest.trim();
             }
-            if key.ends_with("include") {
+            let of_a_file = || -> Vec<u8> {
                 let (directory, _) = split(path);
                 let file = value.split_whitespace().next().unwrap_or_default();
-                let file = match file.strip_prefix('/') {
-                    Some(_) => file.as_bytes().to_vec(),
-                    None => join(directory, file.as_bytes()),
-                };
+                let beside = join(directory, file.trim_start_matches('/').as_bytes());
+                match file.strip_prefix('/') {
+                    Some(_) if self.tree.stat(file.as_bytes()).is_some() => file.into(),
+                    // From the root of the partition it lies on.
+                    Some(_) => self.named(file).unwrap_or(beside),
+                    None => beside,
+                }
+            };
+            if key.ends_with("include") {
+                let file = of_a_file();
                 if deep > 8 {
                     let path = shown(path);
                     tell(
@@ -167,6 +202,7 @@ impl Reader<'_> {
                 ("initrd", Some(label)) => label.memory.push(value.to_string()),
                 ("menu label", Some(label)) => label.title = value.replace('^', ""),
                 ("menu default", Some(label)) => label.default = true,
+                ("config", Some(label)) => label.other = Some(of_a_file()),
                 _ => {}
             }
         }
@@ -246,9 +282,7 @@ impl Reader<'_> {
         let files = self.files(&["config.txt", "cmdline.txt"]);
         let directories: BTreeSet<&[u8]> = files.iter().map(|path| split(path).0).collect();
         for directory in directories {
-            let settings = self
-                .text(&join(directory, b"config.txt"))
-                .unwrap_or_default();
+            let settings = self.with_what_it_includes(directory, b"config.txt", 0);
             // What stands under a heading counts for some boards only.
             let (mut for_all, mut files) = (true, vec!["cmdline.txt".to_string()]);
             let (mut prefixes, mut memory) = (vec![String::new()], Vec::new());
@@ -297,6 +331,7 @@ impl Reader<'_> {
                     let told = words(text.lines().next().unwrap_or_default());
                     let mut line = Line::new("firmware", &shown(&path), "", "", told, true);
                     line.memory.clone_from(&memory);
+                    line.memory_by = Some(shown(&join(directory, b"config.txt")));
                     self.lines.push(line);
                 }
             }
@@ -317,6 +352,28 @@ impl Reader<'_> {
                 }
             }
         }
+    }
+
+    /// The settings for that firmware, with those of a file in the place of the
+    /// line that asks for it: `include more.txt`.
+    fn with_what_it_includes(&mut self, directory: &[u8], file: &[u8], deep: usize) -> String {
+        const DEEP: usize = 8;
+        let text = self.text(&join(directory, file)).unwrap_or_default();
+        let mut whole = String::new();
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("include"), Some(more)) if deep < DEEP => {
+                    let more = self.with_what_it_includes(directory, more.as_bytes(), deep + 1);
+                    whole.push_str(&more);
+                }
+                _ => {
+                    whole.push_str(line);
+                    whole.push('\n');
+                }
+            }
+        }
+        whole
     }
 
     pub(super) fn u_boot(&mut self) {
@@ -377,22 +434,26 @@ impl Reader<'_> {
 
     /// The kernel a script of U-Boot comes to in the end.
     fn last_start(&mut self, path: &[u8], text: &str) -> Option<Start> {
-        let tree = self.tree;
+        let around = Around::new(self.tree, path);
         let beside = |file: &str| -> Option<String> {
-            let path = join(split(path).0, name(file.as_bytes()));
-            let bytes = tree.says(&path, FILE_MAX, &mut Vec::new())?;
-            Some(String::from_utf8_lossy(&bytes).into_owned())
+            let bytes = around.bytes(file)?;
+            let text = || String::from_utf8_lossy(&bytes).into_owned();
+            Some(image::wrapped_script(&bytes).unwrap_or_else(text))
         };
         let mut script = Script::new(Some(&beside));
         script.run(text);
+        let by = shown(path);
         if !script.whole {
-            let by = shown(path);
-            tell(
-                &mut self.unseen,
-                format!("`{by}` has more in it than is read"),
-            );
+            let says = format!("`{by}` has more in it than is read");
+            tell(&mut self.unseen, says);
         }
-        script.starts.pop()
+        for why in around.unread.borrow().iter() {
+            tell(&mut self.unseen, why.clone());
+        }
+        let missing = script.missing.iter().cloned().collect();
+        let start = script.starts.pop();
+        self.not_there(&by, missing);
+        start
     }
 
     /// The first GRUB, whose menu has another form.
@@ -401,6 +462,7 @@ impl Reader<'_> {
             let text = self.text(&path).unwrap_or_default();
             let by = shown(&path);
             let (mut wanted, mut all) = (Some(0), Vec::new());
+            let mut others = Vec::new();
             for (key, value) in text.lines().filter_map(pair) {
                 match key.as_str() {
                     // `saved`: the number is in a file only it writes.
@@ -411,6 +473,8 @@ impl Reader<'_> {
                             line.memory.push(value.to_string());
                         }
                     }
+                    // It leads to another menu.
+                    "configfile" if !all.is_empty() => others.push((all.len() - 1, value)),
                     "kernel" => {
                         if let Some(line) = all.last_mut() {
                             let mut told = words(value).into_iter();
@@ -419,6 +483,14 @@ impl Reader<'_> {
                         }
                     }
                     _ => {}
+                }
+            }
+            for (index, file) in others {
+                if wanted.is_none_or(|wanted| wanted == index) {
+                    let file = shown(file.as_bytes());
+                    let says =
+                        format!("`{by}` leads to the menu in `{file}`, and that is not read");
+                    tell(&mut self.unseen, says);
                 }
             }
             for (index, mut line) in all.into_iter().enumerate().take(ENTRIES_MAX) {

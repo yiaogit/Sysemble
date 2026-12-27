@@ -5,6 +5,10 @@
 # in the test anyway or were looked at to mend the rules.
 #
 #   bash tools/generality/by-lot.sh <tree the rules are fixed at> <list> [<how many>]
+#   bash tools/generality/by-lot.sh --disks <tree> [<how many>]
+#
+# The second puts the whole disks that fetch.sh has for this into the order of
+# the lot, all of them or so many of the first.
 #
 # The tree is what `git rev-parse HEAD^{tree}` says: it is the same in every
 # repository that has these files. Prints names that fetch.sh takes. The order
@@ -15,9 +19,18 @@
 # file is there already it is read instead of the index on the net. LOT_INDEX
 # names a file to read instead of the net.
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n 2,18p "$0" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n 2,22p "$0" >&2; exit 2; }
+disks=""
+[ "$1" != --disks ] || { disks=yes; shift; set -- "$1" "" "${2:-99}"; }
 tree=$1 list=$2 many=${3:-3}
 printf '%s' "$tree" | grep -qxE '[0-9a-f]{40}' || { echo "by-lot: the whole number of the tree is needed, 40 digits" >&2; exit 2; }
+number() { printf '%s%s' "$tree" "$1" | sha256sum | cut -c1-64; }
+# The names that come in, in the order of the lot.
+in_order() { while read -r name; do printf '%s %s\n' "$(number "$1$name")" "$name"; done | sort | cut -d' ' -f2; }
+if [ -n "$disks" ]; then
+  bash "$(dirname "$0")/fetch.sh" --list | sed -n 's/^draw: //p' | tr ' ' '\n' | in_order "" | head -n "$many"
+  exit
+fi
 case "$(uname -m)" in aarch64 | arm64) processor=arm64 ;; *) processor=amd64 ;; esac
 if [ ! -s "$list" ]; then
   index=$(mktemp)
@@ -31,10 +44,7 @@ if [ ! -s "$list" ]; then
     | .key | split(":") | select(.[2] == $processor and .[3] == "default") | "\(.[0]) \(.[1])"' "$index" | sort -u >"$list"
 fi
 all=$(cat "$list")
-in_the_test='debian|ubuntu|fedora|alpine|openwrt|rockylinux|archlinux|opensuse|voidlinux|nixos|amazonlinux|gentoo|openeuler'
-number() { printf '%s%s' "$tree" "$1" | sha256sum | cut -c1-64; }
-# The names that come in, in the order of the lot.
-in_order() { while read -r name; do printf '%s %s\n' "$(number "$1$name")" "$name"; done | sort | cut -d' ' -f2; }
+in_the_test='debian|ubuntu|fedora|alpine|openwrt|rockylinux|archlinux|opensuse|voidlinux|nixos|amazonlinux|gentoo|openeuler|devuan|kali'
 names=$(printf '%s\n' "$all" | cut -d' ' -f1 | sort -u | grep -vxE "$in_the_test" | in_order "" | head -n "$many")
 [ "$(printf '%s\n' "$names" | grep -c .)" -eq "$many" ] || { echo "by-lot: the index has fewer than $many" >&2; exit 1; }
 for name in $names; do

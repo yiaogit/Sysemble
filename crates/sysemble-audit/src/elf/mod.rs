@@ -487,6 +487,32 @@ impl<'a, B: Bytes + ?Sized> Strings<'a, B> {
     }
 }
 
+/// What `uname -m` puts out where programs with such a head run. With 32 bits it
+/// has several names, and the kernel may have 64 all the same.
+pub(crate) fn uname_of(head: &[u8]) -> Option<&'static str> {
+    let is_little = match head.get(..6)? {
+        [0x7f, b'E', b'L', b'F', 2, 1] => true,
+        [0x7f, b'E', b'L', b'F', 2, 2] => false,
+        _ => return None,
+    };
+    let number = [*head.get(18)?, *head.get(19)?];
+    let machine = match is_little {
+        true => u16::from_le_bytes(number),
+        false => u16::from_be_bytes(number),
+    };
+    Some(match (machine, is_little) {
+        (X86_64, _) => "x86_64",
+        (AARCH64, true) => "aarch64",
+        (AARCH64, false) => "aarch64_be",
+        (RISCV, _) => "riscv64",
+        (21, true) => "ppc64le",
+        (21, false) => "ppc64",
+        (22, _) => "s390x",
+        (258, _) => "loongarch64",
+        _ => return None,
+    })
+}
+
 /// What a machine is called: as in a declaration where that has a name for it.
 /// Which of ARM's versions with 32 bits a program is for its head does not say.
 pub(crate) fn machine_name(machine: u16, wide: bool) -> String {

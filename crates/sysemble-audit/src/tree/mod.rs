@@ -283,8 +283,9 @@ pub(crate) struct Tree {
     steps: Mutex<HashMap<Vec<u8>, Step>>,
     /// What is something else once the system has started.
     other_later: Mutex<BTreeMap<Vec<u8>, Later>>,
-    /// Which of the usual directories are links, and where these lead.
-    links: Mutex<Option<usual::Links>>,
+    /// By which names the system goes to what is on the disk, once the links are
+    /// known that say so.
+    links: Mutex<Option<usual::Known>>,
     /// While somebody wants to know: what is asked of it, for a part of what
     /// he does last.
     asked: Mutex<Vec<Asked>>,

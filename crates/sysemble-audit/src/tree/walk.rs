@@ -38,6 +38,8 @@ pub(crate) struct Walk {
     pub damaged: bool,
     /// Places that are left out because they are no part of a disk.
     pub left_out: Vec<String>,
+    /// The links by whose names the system may go to what is somewhere else.
+    pub links: Vec<Vec<u8>>,
     /// The directories that could not be read, or only in part.
     unread: Vec<Vec<u8>>,
     /// Those the kernel makes up.
@@ -183,8 +185,31 @@ fn go_through(
             }
         }
     }
+    walk.links = links(tree, &walk, &from, earlier);
     walk.sum_up();
     (walk, from)
+}
+
+/// Those that lead somewhere else, by a walk that has all entries. In a copy only
+/// the links are asked that are new there: it has the others from the first time.
+fn links(
+    tree: &Tree,
+    walk: &Walk,
+    from: &[Option<usize>],
+    earlier: Option<Earlier<'_>>,
+) -> Vec<Vec<u8>> {
+    let is_a_link = |entry: &Entry| entry.meta.kind == Kind::Link;
+    let known = earlier.map_or(&[][..], |(known, _)| &known.walk.links);
+    let known = known.iter().filter(|path| {
+        let now = walk.find(path);
+        now.is_some_and(|now| is_a_link(&walk.entries[now]) && from[now].is_some())
+    });
+    let is_new = |index: usize| from.get(index).is_none_or(Option::is_none);
+    let all = walk.entries.iter().enumerate();
+    let new = all.filter(|(index, entry)| is_a_link(entry) && is_new(*index));
+    let new = new.map(|(_, entry)| &entry.path);
+    let new = new.filter(|path| tree.leads_elsewhere(path));
+    known.chain(new).cloned().collect()
 }
 
 impl Walk {

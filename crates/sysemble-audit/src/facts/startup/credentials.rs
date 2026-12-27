@@ -226,12 +226,12 @@ impl Reader<'_> {
         let text = text.unwrap_or_default();
         let makes = match name {
             b"agetty.autologin" if starts => {
-                self.profile_of(text.trim_ascii(), How::root());
+                self.logs_in(by, text.trim_ascii(), How::root());
                 return;
             }
             b"login.noauth" if starts => {
                 if matches!(text.trim_ascii(), b"1" | b"yes" | b"true" | b"on") {
-                    self.profile_of(b"root", How::root());
+                    self.logs_in(by, b"root", How::root());
                 }
                 return;
             }

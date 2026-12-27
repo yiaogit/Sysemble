@@ -63,7 +63,7 @@ pub(super) const MODULES: &[&[u8]] = &[b"/usr/lib/modules", b"/lib/modules"];
 const SMALLEST: u64 = 64 * 1024;
 
 /// What an image for U-Boot begins with.
-const UBOOT: &[u8] = &[0x27, 0x05, 0x19, 0x56];
+pub(crate) const UBOOT: &[u8] = &[0x27, 0x05, 0x19, 0x56];
 /// What a kernel for 32-bit ARM has at 0x24. It unpacks itself, and its head does
 /// not say with what.
 const ZIMAGE: Option<usize> = Some(0x016f_2818);
@@ -195,6 +195,8 @@ pub(crate) struct Kernels {
     pub configs: Vec<Config>,
     /// What could not be read, and why.
     pub unseen: Vec<String>,
+    /// Files that are called like a kernel, and cannot be one that is read here.
+    pub no_kernels: Vec<String>,
 }
 
 impl Kernels {
@@ -245,6 +247,7 @@ impl Kernels {
         self.modules.extend(more.modules);
         self.configs.extend(more.configs);
         self.unseen.extend(more.unseen);
+        self.no_kernels.extend(more.no_kernels);
         self
     }
 
@@ -268,6 +271,10 @@ impl Kernels {
             };
             // A text beside it, or the key it was signed with.
             let other = meta.size < SMALLEST || real.ends_with(b".hmac");
+            if meta.is_file() && meta.size == 0 && name_version(&path).is_some() {
+                let says = format!("`{}` is called like a kernel, and is empty", shown(&path));
+                tell(&mut found.no_kernels, says);
+            }
             if meta.is_file() && !other && seen.insert(real.clone()) {
                 let head = head(tree, &real).unwrap_or_default();
                 let file = tree.open(&real).ok();
@@ -338,9 +345,8 @@ impl Kernels {
                 }
             }
         }
-        found.unseen = unseen;
         // Where nobody wrote it down the kernel may have it inside, or a module
-        // of its own.
+        // of its own. What more modules are built with has it as well.
         let mut inside = Vec::new();
         let mut shut = Vec::new();
         for kernel in found.without_config() {
@@ -348,7 +354,12 @@ impl Kernels {
             let modules = found.modules.iter().find(its);
             let module = modules.and_then(|modules| modules.names.get("configs"));
             let mut places = [Some(&kernel.path), module].into_iter().flatten();
-            if let Some(bytes) = places.find_map(|path| config_inside(tree, path)) {
+            let inside_it = places.find_map(|path| config_inside(tree, path));
+            let to_build = || {
+                let place = join(&modules?.directory, b"build/.config");
+                tree.says(&place, CONFIG_MAX, &mut unseen)
+            };
+            if let Some(bytes) = inside_it.or_else(to_build) {
                 let mut config = Config::read(&kernel.path, &bytes);
                 config.version = kernel.version.clone();
                 inside.push(config);
@@ -364,6 +375,7 @@ impl Kernels {
             let its = found.kernels.iter_mut().find(|kernel| kernel.path == path);
             its.unwrap().config_in = Some(config_in);
         }
+        found.unseen = unseen;
         found
     }
 
@@ -428,7 +440,9 @@ fn modules(tree: &Tree, unseen: &mut Vec<String>) -> Vec<Modules> {
                 let paths = bytes.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
                 paths.filter_map(|path| module_name(name(path))).collect()
             });
-            one.asked_by = list(b"modules.alias").map(|bytes| aliases(&bytes));
+            // `depmod` writes a line above them in any case.
+            let asked_by = list(b"modules.alias").filter(|bytes| !bytes.is_empty());
+            one.asked_by = asked_by.map(|bytes| aliases(&bytes));
             one.needs = needs(&list(b"modules.dep").unwrap_or_default());
             let lines = list(b"modules.softdep").unwrap_or_default();
             let lines = lines.split(|b| *b == b'\n').take(LINES);
@@ -1051,6 +1065,12 @@ fn out_of(packed: &[u8], is_whole: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// All of a file that is packed with gzip, where that is no longer than what is
+/// read of a configuration.
+pub(crate) fn unpacked(packed: &[u8]) -> Option<Vec<u8>> {
+    out_of(packed, true)
+}
+
 /// How long the head of something packed with gzip is: ten bytes, and what
 /// they announce.
 fn behind_the_head(bytes: &[u8]) -> Option<usize> {
@@ -1422,6 +1442,30 @@ mod tests {
             let found = Kernels::read(&little.tree);
             assert_eq!(found.configs.len(), 1);
         }
+    }
+
+    /// What modules of others are built with has the configuration as well, and
+    /// says it only of its own kernel.
+    #[test]
+    fn a_configuration_that_others_build_with_counts_where_there_is_no_other() {
+        let text = "# Linux/arm64 6.9.4 Kernel Configuration\nCONFIG_A=y\n";
+        let little = Little::new();
+        little
+            .file("/boot/vmlinuz-6.9.4", 0o644, make("6.9.4"))
+            .file("/lib/modules/6.9.4/kernel/x.ko", 0o644, "x")
+            .file("/lib/modules/6.9.4/build/.config", 0o644, text)
+            .file("/lib/modules/6.1.0/build/.config", 0o644, "CONFIG_A=n\n");
+        let found = Kernels::read(&little.tree);
+        let configs: Vec<_> = found
+            .configs
+            .iter()
+            .map(|one| one.version.as_deref())
+            .collect();
+        assert_eq!(configs, [Some("6.9.4")]);
+        assert!(found.configs[0].is("CONFIG_A", "y"));
+        little.file("/boot/config-6.9.4", 0o644, text.replace("=y", "=m"));
+        let found = Kernels::read(&little.tree);
+        assert!(found.configs.len() == 1 && found.configs[0].is("CONFIG_A", "m"));
     }
 
     /// Nobody looks for a version in what is packed: what is there is not whole.

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use super::kernel::without_a_kernel;
 use super::table::{row, verdict, Answer, Row};
 use super::Verdict;
 use crate::catalogue::Severity;
@@ -387,18 +388,18 @@ pub(crate) const TABLE: &[Setting] = &[
             the program: whoever knows where one of them lies knows it of both.")),
     set(row!("kernel-pointers", Medium,
         "The kernel shows its addresses to nobody who has not every right",
-        "Whoever knows them need not guess in an attack on the kernel.",
+        "Whoever knows the kernel's addresses need not guess in an attack on it.",
         [nist "SC-30", nist "CM-6(a)", cra "(2)(j)", etsi "MI-ISO-1"], ["sysctl_kernel_kptr_restrict"]),
         // The source: 0, a hardened kernel: 2.
         &["kernel/kptr_restrict"], one_or_two, Plainly("0")).harms(shown_pointers),
     set(row!("kernel-messages", Low,
         "No file gives everybody the kernel's messages that only root was to read",
-        "They tell which faults the machine has, and some give away where something lies in the kernel.",
+        "The kernel's messages tell which faults the machine has, and some give away where something lies in the kernel.",
         [nist "SI-11(b)", cra "(2)(j)", etsi "MI-ISO-1"], ["sysctl_kernel_dmesg_restrict"]),
         &["kernel/dmesg_restrict"], one, AsBuilt),
     set(row!("performance-counters", Low,
         "Programs measure the kernel only with more rights",
-        "How long something takes tells what it works on, and that part of the kernel had many holes.",
+        "How long something takes in the kernel tells what it works on, and the part that measures that had many holes.",
         [nist "AC-6", cra "(2)(j)", etsi "MI-ISO-6"], ["sysctl_kernel_perf_event_paranoid"]),
         // The source: 2, and 1 before 4.6. Debian takes 3 and Ubuntu 4.
         &["kernel/perf_event_paranoid"], |value| number(value).is_some_and(|value| value >= 2), Since((4, 6), "2"))
@@ -412,7 +413,7 @@ pub(crate) const TABLE: &[Setting] = &[
         &["kernel/yama/ptrace_scope"], |value| matches!(value, "1" | "2" | "3"), Differs).with("CONFIG_SECURITY_YAMA"),
     set(row!("programs-for-the-kernel", Medium,
         "No file lets everybody give the kernel programs to run",
-        "Holes in what checks them have been found again and again.",
+        "Every program can give the kernel programs to run, and holes in what checks these have been found again and again.",
         [nist "AC-6", nist "SC-7(10)", cra "(2)(j)", etsi "MI-ISO-1"],
         ["sysctl_kernel_unprivileged_bpf_disabled", "sysctl_kernel_unprivileged_bpf_disabled_accept_default"]),
         // Once it is 1 the kernel takes nothing else.
@@ -425,12 +426,12 @@ pub(crate) const TABLE: &[Setting] = &[
         &["net/core/bpf_jit_harden"], one_or_two, Differs).with("CONFIG_BPF_JIT").harms(translates),
     set(row!("first-addresses", Medium,
         "No file lets programs use the first addresses",
-        "A mistake in the kernel that leads there makes it work with what a program put there, unless the processor forbids it.",
+        "A mistake in the kernel that leads to the first addresses makes it work with what a program put there, unless the processor forbids it.",
         [nist "SI-16", cra "(2)(k)", etsi "MI-ISO-2"], ["sysctl_vm_mmap_min_addr"]),
         &["vm/mmap_min_addr"], |value| number(value).is_some_and(|value| value >= 32768), AsBuilt),
     set(row!("after-a-mistake", Low,
         "No file makes the kernel go on after a mistake of its own",
-        "It goes on in a state nobody has thought of, and an attack gets to try again.",
+        "After a mistake of its own the kernel goes on in a state nobody has thought of, and an attack gets to try again.",
         [nist "SC-24", etsi "MI-CSFR"], ["sysctl_kernel_panic_on_oops"]),
         &["kernel/panic_on_oops"], one, AsBuilt).harms(by_a_program_for_mistakes),
     set(row!("emergency-keys", Low,
@@ -454,14 +455,14 @@ pub(crate) const TABLE: &[Setting] = &[
             not his, and have a program with more rights change it by that name.")),
     set(row!("files-of-others", Medium,
         "Nobody writes into a file or pipe somebody else put into a directory open to all",
-        "Whoever put it there first reads what a program with more rights writes.",
+        "Whoever puts a file or a pipe into a directory open to all first can read what a program with more rights then writes to it.",
         [nist "AC-6(1)", nist "CM-6(a)", cra "(2)(f)", etsi "MI-ISO-4"],
         ["sysctl_fs_protected_regular", "sysctl_fs_protected_fifos"]),
         // The source: 0, a hardened kernel: 2. What Debian changes for links it does not for these.
         &["fs/protected_regular", "fs/protected_fifos"], one_or_two, Plainly("0")).came_with((4, 19)),
     set(row!("memory-dumps", Medium,
         "A program with more rights leaves no copy of its memory that others can read",
-        "Password hashes and keys can be in it.",
+        "A program with more rights that ends by a mistake leaves a copy of its memory that others can read: password hashes and keys can be in it.",
         [nist "SI-11(a)", cra "(2)(e)", etsi "MI-ACSD"], ["sysctl_fs_suid_dumpable"]),
         // The source: 0, always. Who wants such copies (2) says so in a file.
         &["fs/suid_dumpable"], |value| matches!(value, "0" | "2"), Is("0")).harms(keeps_copies),
@@ -482,7 +483,7 @@ pub(crate) const TABLE: &[Setting] = &[
         .harms(redirected).unless(a_program_listens),
     set(row!("ways-of-the-sender", Medium,
         "A packet does not say by which way it is to go",
-        "With it somebody can get past a firewall, or have answers to an address that is not his.",
+        "With a packet that says by which way it is to go somebody can get past a firewall, or have answers to an address that is not his.",
         [nist "CM-7(a)", nist "SC-7(a)", cis "4.8", cra "(2)(j)", etsi "MI-ISO-1"],
         ["sysctl_net_ipv4_conf_all_accept_source_route"]),
         // The source: 0. This one alone forbids it; the kernel wants both. For IPv6 0 and 1 are the same:
@@ -518,7 +519,7 @@ pub(crate) const TABLE: &[Setting] = &[
         .but(|key, _| key.ends_with("bogus_error_responses").then_some("Wrong answers from others fill the log.")),
     set(row!("floods", Medium,
         "The kernel answers under a flood of connections that are never finished",
-        "Whoever sends enough of them keeps everybody else out.",
+        "Whoever begins enough connections and finishes none keeps everybody else out.",
         [nist "SC-5(1)", nist "SC-5(2)", cra "(2)(h)", etsi "MI-RLIM"], ["sysctl_net_ipv4_tcp_syncookies"]),
         // The source: 1 for a kernel that can do it, and that has to be asked for when it is built.
         &["net/ipv4/tcp_syncookies"], one_or_two, Is("1")).with("CONFIG_SYN_COOKIES"),
@@ -533,7 +534,7 @@ pub(crate) const TABLE: &[Setting] = &[
 /// and the disk does not tell which this one is.
 pub(crate) fn settings(facts: &Facts) -> Verdict {
     if facts.kernels.kernels.is_empty() {
-        return Verdict::not_applicable(NO_KERNEL);
+        return without_a_kernel(facts, "");
     }
     let (mut untold, mut open) = (Vec::new(), Vec::new());
     let answers: Vec<(&Row, Answer)> = TABLE
@@ -551,9 +552,10 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
         1 => "it",
         _ => "them",
     };
+    let place = facts.sysctl.place(facts.tree);
     verdict.noting(format!(
-        "Nothing on the disk sets {}, and kernels differ in what they take by themselves; set \
-         {them} in `/etc/sysctl.d`.",
+        "Nothing was found that sets {}, and kernels differ in what they take by themselves; set \
+         {them} in `{place}`.",
         listed(&untold, 8)
     ))
 }

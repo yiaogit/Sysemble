@@ -6,14 +6,17 @@
 //! new comes of it. What a program makes without being told stands on no disk:
 //! below `/run` and among what the kernel shows nobody knows what there is.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
+use super::made::What;
+use super::shell::only_sets;
 use super::Started;
-use crate::facts::start_files::{targets, Target};
+use crate::facts::start_files::{has_a_name, targets, written, Target};
 use crate::look::Beside;
 use crate::text::{fits, has_pattern, shown};
-use crate::tree::{join, made_later, split, within, Tree};
+use crate::tree::{join, made_later, name, split, within, Tree};
 
 /// The names on a partition, some directories deep.
 #[derive(Debug, Default)]
@@ -62,7 +65,17 @@ pub(crate) struct Made {
     mounted: BTreeSet<Vec<u8>>,
     /// More is made than was followed.
     pub any: bool,
+    /// The names of variables that systemd gives each service from then on:
+    /// `systemctl set-environment x=1`.
+    pub given: BTreeSet<Vec<u8>>,
+    /// Files that a script reads in and that these commands write: the variables
+    /// that each sets, or nothing where that is not all that it does or nobody
+    /// knows.
+    pub sets: BTreeMap<Vec<u8>, Option<Sets>>,
 }
+
+/// Variables that get some value, and whether that is exported.
+pub(crate) type Sets = BTreeSet<(Vec<u8>, bool)>;
 
 /// What may be there all the same once the system starts.
 pub(super) struct Makes<'b> {
@@ -71,20 +84,52 @@ pub(super) struct Makes<'b> {
 }
 
 /// What was asked for and is not there: paths, and patterns that none fits.
+/// Those of the second kind are read in.
 #[derive(Debug, Default)]
-pub(super) struct Asked(pub BTreeSet<Vec<u8>>);
+pub(super) struct Asked(pub BTreeSet<Vec<u8>>, pub BTreeSet<Vec<u8>>);
 
 impl Made {
+    pub fn with(sets: BTreeMap<Vec<u8>, Option<Sets>>) -> Made {
+        Made {
+            sets,
+            ..Made::default()
+        }
+    }
+
+    /// What stands in the files that are asked for to be read in.
+    pub(super) fn read_in(&mut self, tree: &Tree, started: &[Started], asked: &Asked) {
+        if asked.1.is_empty() {
+            return;
+        }
+        for one in written(tree, started, |path| asked.1.contains(path)) {
+            let sets = match &one.what {
+                Some(What::Text(text)) => only_sets(text),
+                _ => None,
+            };
+            match self.sets.entry(one.path) {
+                Entry::Vacant(entry) => _ = entry.insert(sets),
+                Entry::Occupied(mut entry) => {
+                    let both = entry.get_mut().take().zip(sets);
+                    entry.insert(both.map(|(own, more)| &own | &more));
+                }
+            }
+        }
+    }
+
     fn and(&mut self, started: &[Started]) {
         let all = targets(started);
         for target in all.made {
             match target {
+                // `touch "$1"` makes something, and nobody knows what: that it is
+                // just what another script asks for is no doubt to be had.
+                Target::Path(path) if !has_a_name(&path) => continue,
                 Target::Path(path) if has_pattern(&path) => self.fitting.insert(path),
                 Target::Path(path) => self.paths.insert(path),
                 Target::Below(path) => self.below.insert(path),
             };
         }
         self.mounted.extend(all.mounted);
+        self.given.extend(started.iter().flat_map(given_to_all));
     }
 
     fn has(&self, path: &[u8]) -> bool {
@@ -119,6 +164,20 @@ impl Made {
     }
 }
 
+/// `systemctl set-environment x=1`, `systemctl import-environment x`
+fn given_to_all(one: &Started) -> Vec<Vec<u8>> {
+    let is_it = |word: &Vec<u8>| name(word) == b"systemctl";
+    let words = one.words.iter().skip_while(|word| !is_it(word)).skip(1);
+    let is_of_a_user = words.clone().any(|word| word == b"--user");
+    let sets = |word: &&Vec<u8>| word.ends_with(b"-environment") && !word.starts_with(b"un");
+    let words = words.filter(|word| !word.starts_with(b"-") && !is_of_a_user);
+    let mut words = words.skip_while(|word| !sets(word));
+    // `import-environment` without a name takes all that there are.
+    words.next();
+    let name = |word: &Vec<u8>| word.split(|b| *b == b'=').next().unwrap_or(word).to_vec();
+    words.map(name).collect()
+}
+
 impl<'b> Makes<'b> {
     pub fn with(beside: &'b [Beside], made: Made) -> Makes<'b> {
         Makes { beside, made }
@@ -141,18 +200,31 @@ impl<'b> Makes<'b> {
 
     /// Take what these commands make, too. Whether something that was asked for
     /// is among it that was not before.
-    pub fn and(&mut self, started: &[Started], asked: &Asked) -> bool {
+    pub fn and(&mut self, tree: &Tree, started: &[Started], asked: &Asked) -> bool {
         let before: Vec<&Vec<u8>> = asked.0.iter().filter(|path| !self.can_make(path)).collect();
+        let (given, sets) = (self.made.given.len(), self.made.sets.clone());
         self.made.and(started);
-        before.into_iter().any(|path| self.can_make(path))
+        self.made.read_in(tree, started, asked);
+        given < self.made.given.len()
+            || sets != self.made.sets
+            || before.into_iter().any(|path| self.can_make(path))
+    }
+
+    /// The variables that a file sets which is written by these commands, where
+    /// that is all that it does.
+    pub fn sets(&self, path: &[u8]) -> Option<&Sets> {
+        self.made.sets.get(path)?.as_ref()
     }
 
     /// Whether these commands make just that, as far as somebody asked for it.
-    pub fn is_what_they_make(&self, started: &[Started], asked: &Asked) -> bool {
+    pub fn is_what_they_make(&self, tree: &Tree, started: &[Started], asked: &Asked) -> bool {
         let mut own = Makes::with(self.beside, Made::default());
         own.made.and(started);
+        own.made.read_in(tree, started, asked);
         let is_the_same = |path: &Vec<u8>| own.can_make(path) == self.can_make(path);
-        asked.0.iter().all(is_the_same)
+        own.made.given == self.made.given
+            && asked.0.iter().all(is_the_same)
+            && asked.1.iter().all(|path| own.sets(path) == self.sets(path))
     }
 
     /// What was taken not to be there although something is mounted over it

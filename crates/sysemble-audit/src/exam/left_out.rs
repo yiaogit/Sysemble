@@ -179,6 +179,7 @@ const NOBODY_CAN_SAY: &str = "这两处也放着给别的机器用的东西（�
 const NAMED_SO: &str = "目录的名字写明是给那种处理器的：多架构、交叉编译的工具本来就这样放。";
 const SIDE_BY_SIDE: &str = "名字或者目录写明是给别的处理器的：软件包本来就把几种处理器的并排带着（预先编好的模块），装载的程序只挑自己那一种，别的永远不会装进来。";
 const TO_BE_READ: &str = "这里的脚本是给人读、给别的程序读进去的（说明、例子、测试、模块），第一行可以写任何解释器，没有谁拿它来启动。";
+const TO_TRY: &str = "放在这里的程序是给人看、给读程序的程序拿去试的（说明、例子、测试）：给哪种处理器的都有，要的库也不必在，没有谁从这里启动它；编译好的，在里面叫 bin 的目录照样埋。报告的附注写明有几个没有问。";
 
 /// Where accounts can stand besides, as the rules about them speak of it.
 const ONLY_IN_SHADOW: &str =
@@ -232,6 +233,7 @@ const FIRMWARE: &[&str] = &[
 ];
 const MODULES: &[&str] = &["/lib/modules", "/usr/lib/modules"];
 const MIXED: &[&str] = super::lists::AMONG_OTHERS.places;
+const OF_EXAMPLES: &[&str] = &["/usr/share/doc"];
 
 const IN_A_CONTAINER: &str =
     "容器里面是另一套系统，没有看。规则见到开机会启动的容器，就回答“没有答案”，写出是哪一个。";
@@ -728,13 +730,14 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
     row(ORIGIN, "/usr/share/**", Unseen, "账里也有软件包自己的脚本，多放的一个和它们分不出来。")
         .kinds(OF_PACKAGES).only(&["/usr/share/rpm"]),
     row(ORIGIN, "", Unseen, "软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。")
-        .kinds(FILES).only(&["/lib/apk/db"]),
+        .kinds(FILES).only(&["/lib/apk/db", "/nix/var"]),
     row(ORIGIN, "", Unseen, "账里也有软件包自己的脚本，多放的一个和它们分不出来。")
-        .kinds(OF_PACKAGES).only(&["/lib/apk/db"]),
+        .kinds(OF_PACKAGES).only(&["/lib/apk/db", "/nix/var"]),
     row(ORIGIN, "/usr/share/**", Unseen, "装软件时由工具现写的索引（update-mime-database），哪个包里都没有，多放的一个和它们分不出来。")
         .only(&["/usr/share/mime"]),
     row(ORIGIN, "/boot/**、/boot/efi/**、/efi", Unseen, "引导程序的安装命令写在这里的（grub-install、bootctl、装内核时的脚本），软件包数据库里没有，多放的一个和它们分不出来。没有软件包数据库、只有说明书时照样埋。")
-        .only(&["/boot/EFI", "/boot/efi", "/boot/grub", "/boot/grub2", "/boot/loader", "/efi"]),
+        .only(&["/boot/EFI", "/boot/efi", "/boot/extlinux", "/boot/grub", "/boot/grub2", "/boot/limine", "/boot/loader",
+            "/boot/syslinux", "/efi"]),
     row(ORIGIN, "", Harmless, "这里每样东西都放在以来源命名的目录里，名字就是来历。").only(super::lists::NAMED_AFTER_THEIR_SOURCE.places),
 
     // ---- Programs.
@@ -748,14 +751,15 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
         "/usr/lib/python3x/site-packages",
         "/usr/local/lib/node_modules",
         "/usr/local/lib/python3x/dist-packages",
-        "/usr/share/doc",
     ]),
+    row(CAN_START, "/usr/share/doc/*/examples/**", Harmless, TO_TRY).only(OF_EXAMPLES),
     row(CAN_START, "", Harmless, "这里的脚本只有一个程序会去启动：runit、dracut、initramfs-tools。盘上没有那个程序时，没有谁会启动它们；systemd、NetworkManager 等自己的目录也一样。").kinds(SCRIPTS)
         .only(&["/etc/sv", "/usr/lib/dracut", "/usr/share/initramfs-tools"]),
     row(CAN_START, "靠 RUNPATH、$ORIGIN、LD_LIBRARY_PATH", Unseen, "外面包着一个脚本、由脚本说库在哪里的：要把脚本跑起来才知道，没有埋。").part(),
     row(FIT, "/usr/lib/firmware/**", Harmless, OF_THE_FIRMWARE).only(FIRMWARE),
     row(FIT, "/lib/modules/<版本>/**/*.ko", NotAsked, OF_KERNELS).only(MODULES),
     row(FIT, "/var/lib/docker/overlay2/*/diff/**", Said, ANOTHER_SYSTEM).only(OTHER_SYSTEMS),
+    row(FIT, "", Harmless, TO_TRY).only(OF_EXAMPLES),
     row(FIT, "/usr/share/**", Unseen, NOBODY_CAN_SAY).kinds(&["one for another processor without libraries"]).only(MIXED),
     row(FIT, "/usr/lib/<别的三元组>/**", Harmless, NAMED_SO).only(&["/usr/lib/aarch64-linux-gnu"]),
     row(FIT, "**/node_modules/**/prebuilds/<平台>-<架构>/*.node", Harmless, SIDE_BY_SIDE),
@@ -765,10 +769,12 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
     row(HARDENED, "别的处理器的、固件", Harmless, OF_THE_FIRMWARE).only(FIRMWARE),
     row(HARDENED, "/usr/lib/modules/**/*.ko", NotAsked, OF_KERNELS).only(MODULES),
     row(HARDENED, "/var/lib/docker/overlay2/*/diff/**", Said, ANOTHER_SYSTEM).only(OTHER_SYSTEMS),
+    row(HARDENED, "", Harmless, TO_TRY).only(OF_EXAMPLES),
     row(HARDENED, "/usr/share/**", Unseen, NOBODY_CAN_SAY).kinds(&["one without libraries that is always at the same address"]).only(MIXED),
     row(PATHS, "", Harmless, OF_THE_FIRMWARE).only(FIRMWARE),
     row(PATHS, "", NotAsked, OF_KERNELS).only(MODULES),
     row(PATHS, "", Said, ANOTHER_SYSTEM).only(OTHER_SYSTEMS),
+    row(PATHS, "", Harmless, TO_TRY).only(OF_EXAMPLES),
     row(PATHS, "程序和库目录都属于同一个普通用户", Harmless, "别人进不了这个目录，也就放不进东西。")
         .kinds(&["one that looks beside itself in a directory open to all"]).only(&["/root"]),
     row(PATHS, "/usr/lib/ld.so.conf", Harmless, "做那张清单的程序（ldconfig）只读 /etc/ld.so.conf；别处的，要由它写着 include 才读得进来，那样的在上一处埋了。"),

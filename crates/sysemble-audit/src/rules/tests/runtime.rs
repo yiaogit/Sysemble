@@ -101,7 +101,7 @@ fn a_value_that_kernels_differ_in_is_known_only_when_something_sets_it() {
     }
     let note = answer(&unset).note.unwrap();
     for says in [
-        "Nothing on the disk sets",
+        "Nothing was found that sets",
         "`kernel.yama.ptrace_scope`",
         "`fs.protected_symlinks`",
         "kernels differ in what they take by themselves",
@@ -652,7 +652,11 @@ fn what_is_told_once_the_system_runs_counts_as_well() {
     };
     let rc = |line: &str| format!("#!/bin/sh\nudevd --daemon\ntuned -d\n{line}\n");
     const RC: &str = "/etc/init.d/rcS";
-    let lines = |line: &str| told(&[(RC, &rc(line))]);
+    let lines = |line: &str| {
+        let little = told(&[(RC, &rc(line))]);
+        little.tools();
+        little
+    };
     for line in [
         "echo 0 > /proc/sys/kernel/randomize_va_space",
         "echo -n \"0\" >/proc/sys/kernel/randomize_va_space",
@@ -740,6 +744,7 @@ fn what_is_told_once_the_system_runs_counts_as_well() {
         // Nobody gives this script anything, and the kernel takes no nothing.
         "sysctl -w kernel.randomize_va_space=$1",
         "echo $1 > /proc/sys/kernel/randomize_va_space",
+        "sysctl -w kernel.randomize_va_space=$(cat /etc/not-there)",
     ] {
         assert_eq!(with(&lines(line), RULE), ["pass"], "{line}");
     }
@@ -759,10 +764,10 @@ fn what_is_told_once_the_system_runs_counts_as_well() {
 
     // What only the running system knows is no answer.
     for line in [
-        "sysctl -w kernel.randomize_va_space=$(cat /etc/level)",
+        "sysctl -w kernel.randomize_va_space=$(cat /run/level)",
         "sysctl -w \"kernel.randomize_va_space=$LEVEL\"",
-        "cat /etc/level > /proc/sys/kernel/randomize_va_space",
-        "echo \"$(cat /etc/level)\" > /proc/sys/kernel/randomize_va_space",
+        "cat /run/level > /proc/sys/kernel/randomize_va_space",
+        "echo \"$(cat /run/level)\" > /proc/sys/kernel/randomize_va_space",
     ] {
         let little = lines(line);
         assert_eq!(with(&little, RULE), ["not_answered"], "{line}");
@@ -770,6 +775,190 @@ fn what_is_told_once_the_system_runs_counts_as_well() {
         let says = "sets `kernel.randomize_va_space` to is known only once it runs";
         assert!(note.contains(says), "{line}: {note}");
     }
+}
+
+/// Of a file whose name a script puts together those count that fit. Where nobody
+/// can tell which one it is there is no answer.
+#[test]
+fn settings_in_a_file_whose_name_a_script_puts_together_count() {
+    const KEY: &str = "kernel.randomize_va_space";
+    let with_a_file = |script: &str, file: &str| {
+        let little = with_kernel(OURS);
+        little
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{script}\n"))
+            .file(file, 0o644, format!("# ours\n{KEY} = 0\n"))
+            .tools();
+        little
+    };
+    const OF_THE_MACHINE: &str =
+        "arch=\"$(uname -m)\"\nif [ -f \"/etc/sysctl-${arch}.conf\" ]; then\n\
+                                  sysctl -q -p /etc/sysctl-${arch}.conf\nfi";
+    for (script, file) in [
+        (OF_THE_MACHINE, "/etc/sysctl-x86_64.conf"),
+        ("sysctl -p /etc/ours/`/bin/uname -m`", "/etc/ours/x86_64"),
+        (
+            "sysctl -p /etc/ours-$(uname -r).conf",
+            "/etc/ours-6.12.1.conf",
+        ),
+        (
+            "for i in $(ls /etc/ours.d); do sysctl -p /etc/ours.d/$i; done",
+            "/etc/ours.d/1",
+        ),
+        ("cd /etc/ours && sysctl -p ./x.conf", "/etc/ours/x.conf"),
+        ("sysctl -qp/etc/ours.conf", "/etc/ours.conf"),
+        (
+            "sysctl -e -p /etc/other.conf /etc/ours.conf",
+            "/etc/ours.conf",
+        ),
+        ("sysctl -p - < /etc/ours.conf", "/etc/ours.conf"),
+        ("sysctl -p $ROOT/etc/ours.conf", "/etc/ours.conf"),
+        ("cat /etc/ours.conf | sysctl -q -p -", "/etc/rc.d/more"),
+        (
+            "/usr/lib/systemd/systemd-sysctl /etc/ours.conf",
+            "/etc/ours.conf",
+        ),
+    ] {
+        let little = with_a_file(script, file);
+        little.file("/etc/ours.conf", 0o644, format!("{KEY} = 0\n"));
+        assert_eq!(with(&little, RULE), [KEY], "{script}");
+        assert!(why(&little, RULE).contains("sets it to `0`"), "{script}");
+    }
+    // The lines of a list on this disk are known.
+    for script in [
+        "while read -r line; do\n case $line in ''|'#'*) continue ;; esac\n sysctl -q -w \"$line\"\n\
+         done < /etc/list",
+        "grep = /etc/list | while read one; do sysctl -w $one; done",
+        "for one in $(cat /etc/list); do sysctl -w \"$one\"; done",
+        "sysctl -w $(cat /etc/list)",
+    ] {
+        let little = with_a_file(script, "/etc/x");
+        little.file("/etc/list", 0o644, format!("{KEY}=0\n"));
+        assert_eq!(with(&little, RULE), [KEY], "{script}");
+        little.file("/etc/list", 0o644, format!("{KEY}=2\n"));
+        assert_eq!(with(&little, RULE), ["pass"], "{script}");
+    }
+    let given = format!("sysctl -p - <<EOF\n{KEY}=0\nEOF");
+    assert_eq!(with(&with_a_file(&given, "/etc/x"), RULE), [KEY]);
+
+    // The one for another machine is not read.
+    for file in ["/etc/sysctl-riscv64.conf", "/etc/sysctl-.conf"] {
+        assert_eq!(with(&with_a_file(OF_THE_MACHINE, file), RULE), ["pass"]);
+    }
+    for script in [
+        "sysctl -p $(find /etc -name '*.ours')",
+        "sysctl -p /etc/$(cat /run/which)",
+        "own-tool | while read line; do sysctl -w \"$line\"; done",
+        "while IFS='=' read a b; do sysctl -w \"$a=$b\"; done < /etc/ours",
+        "own-tool | sysctl -p -",
+    ] {
+        let little = with_a_file(script, "/etc/ours");
+        assert_eq!(with(&little, RULE), ["not_answered"], "{script}");
+        let note = answer(&little).note.unwrap_or_default();
+        assert!(
+            note.contains("tells the kernel something that is not known here: `sysctl -"),
+            "{script}: {note}"
+        );
+    }
+    // A question tells it nothing.
+    for script in ["sysctl $(cat /etc/ours)", "sysctl -n \"$x\"", "sysctl -a"] {
+        assert_eq!(with(&with_a_file(script, "/etc/ours"), RULE), ["pass"]);
+    }
+}
+
+/// However a script writes it there, and in which order.
+#[test]
+fn what_a_script_writes_among_the_settings_counts() {
+    const KEY: &str = "kernel.randomize_va_space";
+    const ITS: &str = "/proc/sys/kernel/randomize_va_space";
+    let with_a_script = |script: &str| {
+        let little = with_kernel(OURS);
+        let script = script.replace("ITS", ITS).replace("KEY", KEY);
+        little
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{script}\n"))
+            .file("/sbin/sysctl", 0o755, linked().bytes())
+            .tools();
+        little
+    };
+    for script in [
+        "echo 0 | tee ITS >/dev/null",
+        "echo 0 | tee -a /tmp/x ITS",
+        "cd /proc/sys/kernel; echo 0 > randomize_va_space",
+        "cd /proc/sys && printf '%d\\n' 0 > kernel/randomize_va_space",
+        "printf '%s\\n' 0 >ITS",
+        "cat <<EOF >ITS\n0\nEOF",
+        "for one in $(find /proc/sys/kernel -name randomize_va_space); do echo 0 >\"$one\"; done",
+        "echo 0 | tee $(ls /proc/sys/*/randomize_va_space)",
+        "echo 0 >/tmp/x; cp /tmp/x ITS",
+        "echo 0 >>ITS",
+        // The last one counts, where it is said each time.
+        "sysctl -w KEY=2\nsync\nsysctl -w KEY=0",
+        "sysctl -w KEY=0\nif [ -e /run/quiet ]; then sysctl -w KEY=2; fi",
+        "sysctl -w KEY=0\n(sleep 9; rm /tmp/x) &",
+        "calm() { sysctl -w KEY=0; }\ncalm",
+    ] {
+        let little = with_a_script(script);
+        assert_eq!(with(&little, RULE), [KEY], "{script}");
+        assert!(why(&little, RULE).contains("sets it to `0`"), "{script}");
+    }
+    for script in [
+        "printf '%s\\n' 2 >ITS",
+        "echo 2 | tee ITS",
+        "sysctl -w KEY=0\nsync\nsysctl -w KEY=2",
+        "echo 0 >ITS\nsync\nsysctl -w KEY=2",
+        // Nobody calls it.
+        "calm() { sysctl -w KEY=0; echo 0 >ITS; }\ntrue",
+        "for one in /proc/sys/kernel/{randomize_va_space,x}; do echo 2 >$one; done",
+        "echo sysctl -w KEY=0; logger sysctl KEY=0",
+        "echo 0 | tee /tmp/randomize_va_space",
+    ] {
+        assert_eq!(with(&with_a_script(script), RULE), ["pass"], "{script}");
+    }
+    // What was there before is written back.
+    for script in [
+        "old=$(sysctl -n KEY)\nsysctl -w KEY=0\nsync\nsysctl -w KEY=$old",
+        "for one in $(grep -l 2 -r /proc/sys/kernel); do echo 0 >$one; done",
+        "find /proc/sys/kernel -name 'rand*' | while read -r one; do echo 0 >\"$one\"; done",
+        "find /proc/sys/kernel -name 'rand*' -exec sh -c 'echo 0 >$1' _ {} \\;",
+    ] {
+        assert_eq!(
+            with(&with_a_script(script), RULE),
+            ["not_answered"],
+            "{script}"
+        );
+    }
+    let both = "for one in {all,default}; do sysctl -w net.ipv4.conf.$one.accept_redirects=1; done";
+    let found = with(&with_a_script(both), RULE);
+    for one in ["all", "default"] {
+        assert!(found.contains(&format!("net.ipv4.conf.{one}.accept_redirects")));
+    }
+    let every = "for one in `find /proc/sys/net/ipv4/conf -name route_localnet`; do\n\
+                 echo 1 >$one\ndone";
+    let found = with(&with_a_script(every), RULE);
+    assert!(
+        found.contains(&"net.ipv4.conf.all.route_localnet".to_string()),
+        "{found:?}"
+    );
+}
+
+/// A rule for a device can start a command for it, and what is done before a
+/// driver is loaded as well: at every start.
+#[test]
+fn what_a_device_has_started_tells_the_kernel_too() {
+    const KEY: &str = "kernel.randomize_va_space";
+    let little = with_kernel(OURS);
+    for program in ["/usr/sbin/udevd", "/usr/sbin/sysctl"] {
+        little.file(program, 0o755, linked().bytes());
+    }
+    little
+        .file("/etc/init.d/rcS", 0o755, "#!/bin/sh\nudevd --daemon\n")
+        .file("/etc/ours.conf", 0o644, format!("{KEY} = 0\n"));
+    assert_eq!(with(&little, RULE), ["pass"]);
+    little.file(
+        "/etc/udev/rules.d/9.rules",
+        0o644,
+        "ACTION==\"add\", SUBSYSTEM==\"net\", RUN+=\"/usr/sbin/sysctl -q -p /etc/ours.conf\"\n",
+    );
+    assert_eq!(with(&little, RULE), [KEY]);
 }
 
 /// [`a_kernel`] with a program that the start script has run, and these files.
@@ -1002,7 +1191,7 @@ fn an_older_kernel_may_not_have_what_a_file_sets() {
         found.unwrap().why
     };
     assert!(
-        of(&little).starts_with("`4.14.9` does not have this setting. Whoever put it there"),
+        of(&little).starts_with("`4.14.9` does not have this setting. Whoever puts a file"),
         "{}",
         of(&little)
     );

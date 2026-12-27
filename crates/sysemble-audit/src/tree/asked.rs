@@ -75,6 +75,11 @@ impl Tree {
         (done, asked)
     }
 
+    /// What somebody noted who did the same before: nobody asks for it once more.
+    pub fn also_asked(&self, asked: Arc<Asked>) {
+        self.note(|whole| whole.parts.push(asked));
+    }
+
     pub(super) fn is_noting(&self) -> bool {
         self.noting.load(Ordering::Relaxed)
     }

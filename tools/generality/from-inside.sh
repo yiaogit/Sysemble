@@ -14,6 +14,9 @@
 #   OpenRC    as a file in /etc/local.d of a copy
 #   OpenWrt   typed at its console, which asks for no password
 #
+# One that asks a person for something at its first start does not get up here
+# by itself. It is started as after that: `first` below says what is left out.
+#
 # A disk without a partition for the firmware has no boot loader: its kernel,
 # when it has one, is handed over by the emulator, and so it is where the boot
 # loader ends in the firmware (DIRECT=1 does so in any case). One that its maker
@@ -82,6 +85,13 @@ in_a_copy() { # a command that changes it, and its words
   cp --sparse=always --reflink=auto "$disk" "$start"
   WRITABLE=1 bash "$here/mounted.sh" "$start" "$about" bash -c "$@"
 }
+first=""
+if [ "$system" = ipfire ]; then
+  # The first start gives its partition the whole disk, starts again, and then
+  # waits at the screen for names, passwords and network cards.
+  # shellcheck disable=SC2016 # ROOT is for the command, not for here
+  first='rm -f "$ROOT/.partresize"; : >"$ROOT/var/ipfire/main/firstsetup_ok"; '
+fi
 case "$system" in
   openwrt) typed=1 ;;
   alpine)
@@ -94,7 +104,7 @@ case "$system" in
     unit=$(printf '[Unit]\nDescription=What is there\nAfter=multi-user.target cloud-final.service\n[Service]\nType=oneshot\nExecStart=/bin/sh -c '\''%s'\''\n' "${enter//\$/\$\$}" | base64 -w0)
     if [ "$of_systemd" = 0 ]; then
       # shellcheck disable=SC2016 # ROOT is for the command, not for here
-      in_a_copy '
+      in_a_copy "$first"'
         printf "#!/bin/sh\n%s\n" "$1" >"$ROOT/etc/what-is-there"
         chmod 755 "$ROOT/etc/what-is-there"
         # BusyBox has nothing in the first two fields.

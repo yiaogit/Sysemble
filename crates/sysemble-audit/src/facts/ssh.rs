@@ -2,7 +2,8 @@
 
 use super::search::Word;
 use super::startup::shell::MARK;
-use super::startup::{is_wrapped, Started, Startup};
+use super::startup::starts::{Comes, Sought};
+use super::startup::{Started, Startup};
 use crate::text::shown;
 use crate::tree::{join, made_later, name, split, tell, Found, Tree};
 
@@ -55,11 +56,8 @@ pub(crate) struct OpenSsh {
     /// Its settings; `Absent` when it has no file and all are the built-in
     /// ones.
     pub config: Found<Vec<Directive>>,
-    /// Whether something was found that starts it.
-    pub is_started: bool,
-    /// Where all that starts it does so only under a condition, the first one:
-    /// `only where …`.
-    pub only: Option<String>,
+    /// When it is started, as far as files say so.
+    pub comes: Comes,
 }
 
 impl OpenSsh {
@@ -101,9 +99,10 @@ impl OpenSsh {
 
 #[derive(Debug)]
 pub(crate) struct Dropbear {
-    /// The letters it is started with; `None` when nothing here starts it.
-    pub options: Option<String>,
-    pub by: Vec<u8>,
+    /// The letters that each command tells it which starts it, and in which file
+    /// they stand; nothing when none here does so.
+    pub told: Vec<(String, Vec<u8>)>,
+    pub comes: Comes,
 }
 
 #[derive(Debug, Default)]
@@ -123,11 +122,11 @@ impl Ssh {
     /// else than usual is known by its name.
     pub fn read(tree: &Tree, startup: &Startup, programs: &[&[u8]]) -> Ssh {
         let commands = |called: &'static str| {
-            let starts = move |one: &&Started| is_its_program(one, called);
+            let is_one = move |own: &[u8]| own == called.as_bytes();
+            let starts = move |one: &&Started| startup.starts_one(one, &is_one);
             startup.started.iter().filter(starts)
         };
-        let told =
-            |called: &'static str| commands(called).filter_map(move |one| Told::by(one, called));
+        let told = |called: &'static str| commands(called).filter_map(Told::by);
         let usual = |called: &str| {
             PROGRAMS.iter().find_map(|directory| {
                 let there = tree.stat(format!("{directory}/{called}").as_bytes());
@@ -150,17 +149,17 @@ impl Ssh {
                 .or_else(|| elsewhere(called).next().map(|path| (path, false)))
         };
         let open_ssh_is = OPEN_SSH
+            .called
             .iter()
             .find_map(|called| Some((*called, first(called)?)));
         if let Some((called, (server, is_usual))) = open_ssh_is {
-            for called in OPEN_SSH {
+            for called in OPEN_SSH.called {
                 let others = elsewhere(called).filter(|path| *path != server);
                 found.others.extend(others);
             }
             let told = told(called).collect();
             let mut its = open_ssh(tree, &server, is_usual, told, &mut unseen);
-            its.is_started = startup.started.iter().any(is_about_a_server);
-            its.only = only_where(startup, called);
+            its.comes = startup.comes(&OPEN_SSH, &|one| Told::by(one).is_some());
             found.open_ssh = Some(its);
         }
         let there = tree.stat(b"/etc/ssh/sshd_config").is_some();
@@ -169,7 +168,9 @@ impl Ssh {
             found
                 .others
                 .extend(elsewhere("dropbear").filter(|path| *path != server));
-            found.dropbear = Some(dropbear(tree, commands("dropbear").next(), &mut unseen));
+            let started: Vec<&Started> = commands("dropbear").collect();
+            let comes = startup.comes(&DROPBEAR, &|_| true);
+            found.dropbear = Some(dropbear(tree, &started, comes, &mut unseen));
         }
         found.unseen = unseen;
         found
@@ -218,73 +219,15 @@ fn release_in(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// What the server of OpenSSH is called. Alpine has it twice more, built with
 /// other libraries, and its start script takes one of these when it is there.
-const OPEN_SSH: &[&str] = &["sshd", "sshd.pam", "sshd.krb5"];
+const OPEN_SSH: Sought = Sought {
+    called: &["sshd", "sshd.pam", "sshd.krb5"],
+    scripts: &["ssh", "sshd", "sshd@", "ssh@", "openssh", "opensshd"],
+};
 
-/// Whether a command has to do with a server of OpenSSH that is to run: by the
-/// name of a program, or of the unit or the script that it stands in. A command
-/// that nobody could follow to its end is one, too.
-fn is_about_a_server(one: &Started) -> bool {
-    const UNITS: [&[u8]; 5] = [b"ssh", b"sshd", b"sshd@", b"ssh@", b"opensshd"];
-    let is_one = |word: &Vec<u8>| {
-        OPEN_SSH
-            .iter()
-            .any(|called| name(word) == called.as_bytes())
-    };
-    let by = name(&one.by);
-    let by = by.strip_suffix(b".service").unwrap_or(by);
-    UNITS.contains(&by) || one.words.iter().any(is_one)
-}
-
-/// Whether what a command starts is called so: `mkdir /run/sshd` only makes a
-/// directory of that name.
-fn is_its_program(one: &Started, called: &str) -> bool {
-    let is_one = |path: &[u8]| name(path) == called.as_bytes();
-    let is_said = || one.words.iter().any(|word| is_one(word));
-    let own = || one.words.iter().find(|word| !is_wrapped(word));
-    let program = one.program.as_deref();
-    program
-        .is_some_and(|program| is_one(program) || is_said() && own().is_some_and(|own| is_one(own)))
-}
-
-/// Why the server is not started each time, where every command that starts it
-/// says so.
-fn only_where(startup: &Startup, called: &str) -> Option<String> {
-    let starts = |one: &&Started| is_its_program(one, called) && Told::by(one, called).is_some();
-    let all = || startup.started.iter().filter(starts);
-    // One in a function that nobody calls is no reason where there are others.
-    let mut each: Vec<&str> = Vec::new();
-    for one in all().filter(|one| !one.uncalled) {
-        let only = one.only.as_deref()?;
-        if !each.contains(&only) {
-            each.push(only);
-        }
-    }
-    // Both branches of a script start it.
-    let is_other = |only: &&str| {
-        let test = only.strip_suffix(" succeeds");
-        test.is_some_and(|test| each.contains(&&*format!("{test} fails")))
-    };
-    if each.iter().any(is_other) {
-        return None;
-    }
-    match &each[..] {
-        [] => {
-            let one = all().next()?;
-            let called = one
-                .function
-                .as_deref()
-                .map_or_else(String::new, |function| {
-                    format!(" `{}` of `{}`", shown(function), shown(&one.by))
-                });
-            Some(format!(
-                "only by a function{called} that nothing is seen to call"
-            ))
-        }
-        [one] => Some(one.to_string()),
-        [one, other] => Some(format!("{one}, or {other}")),
-        [one, others @ ..] => Some(format!("{one}, or in {} other cases", others.len())),
-    }
-}
+const DROPBEAR: Sought = Sought {
+    called: &["dropbear"],
+    scripts: &["dropbear", "dropbear@"],
+};
 
 /// What a command says to the server that it starts.
 #[derive(Debug, Default)]
@@ -301,33 +244,10 @@ struct Told<'a> {
 impl Told<'_> {
     /// `None` when the command starts no server: with some options it only looks
     /// at its settings, or says which version it is.
-    fn by<'a>(one: &'a Started, called: &str) -> Option<Told<'a>> {
+    fn by(one: &Started) -> Option<Told<'_>> {
         const WITH_ANOTHER_WORD: &[u8] = b"CEbcfghkopu";
         const ONLY_LOOKS: &[u8] = b"GTVt?";
-        let words = match one.open.is_empty() {
-            true => &one.words,
-            false => &one.open,
-        };
-        let ends = |word: &&[u8]| [&b"--stop"[..], b"--signal", b"-K"].contains(word);
-        let is_it = |word: &Vec<u8>| name(word) == called.as_bytes();
-        let at = words.iter().position(is_it)?;
-        if words[..at]
-            .iter()
-            .map(Vec::as_slice)
-            .any(|word| ends(&word))
-        {
-            return None;
-        }
-        // `start-stop-daemon --exec /usr/sbin/sshd --pidfile /run/x -- -D`: only
-        // there others stand in between.
-        let starts_others = |word: &Vec<u8>| {
-            let called = name(word);
-            called == b"daemon" || called.ends_with(b"-daemon")
-        };
-        let behind = &words[at + 1..];
-        let own = behind.iter().position(|word| word == b"--");
-        let own = own.filter(|_| words[..at].iter().any(starts_others));
-        let mut words = behind[own.map_or(0, |own| own + 1)..].iter();
+        let mut words = told_by(one).iter();
         let mut told = Told {
             by: &one.by,
             ..Told::default()
@@ -362,12 +282,32 @@ impl Told<'_> {
     }
 }
 
+/// What a command tells the program that it starts, with marks.
+fn told_by(one: &Started) -> &[Vec<u8>] {
+    let Some((before, behind)) = one.at.and_then(|at| {
+        let words = one.with_marks();
+        Some((words.get(..at)?, words.get(at + 1..)?))
+    }) else {
+        return &[];
+    };
+    let has = |called: &[u8]| before.iter().any(|word| name(word) == called);
+    let own = behind.iter().position(|word| word == b"--");
+    // `start-stop-daemon --exec /usr/sbin/sshd --pidfile /run/x -- -D`: only
+    // there others stand in between.
+    let is_told = has(b"start-stop-daemon") || has(b"supervise-daemon");
+    match own.filter(|_| is_told || has(b"daemon")) {
+        Some(own) => &behind[own + 1..],
+        None if is_told => &[],
+        None => behind,
+    }
+}
+
 /// Whether nobody gives a script this variable: it only asks for it, and so does
 /// all that it reads in. Scripts ask for one that a file of settings may have,
 /// and go on without that file. `$1` is given by who calls it.
 fn is_set_by_nobody(tree: &Tree, by: &[u8], word: &[u8]) -> bool {
     const MOST: u64 = 1 << 20;
-    let word: Vec<u8> = word.iter().copied().filter(|b| *b != MARK).collect();
+    let word = unmarked(word);
     let own = word.strip_prefix(b"$").unwrap_or_default();
     let own = own
         .strip_prefix(b"{")
@@ -447,20 +387,11 @@ fn open_ssh(
     let base = named.first().map(|path| split(path).0.to_vec());
     let there = |path: &&Vec<u8>| tree.place(path).is_ok_and(|p| tree.entry(&p).is_ok());
     let usual = named.iter().find(there).or(named.first());
-    let said = |word: &[u8]| {
-        shown(
-            &word
-                .iter()
-                .copied()
-                .filter(|b| *b != MARK)
-                .collect::<Vec<u8>>(),
-        )
-    };
+    let said = |word: &[u8]| shown(&unmarked(word));
     let not_known = |why: String| OpenSsh {
         release,
         config: Found::Unread(why),
-        is_started: false,
-        only: None,
+        comes: Comes::NotSeen,
     };
     // One command after the other. Nothing starts it: it goes by its own file.
     let mut paths: Vec<(&[u8], Option<&Vec<u8>>)> = Vec::new();
@@ -468,13 +399,11 @@ fn open_ssh(
     for one in &told {
         let open = one.open.as_ref();
         if let Some(word) = open.filter(|word| !is_set_by_nobody(tree, one.by, word)) {
-            let says = "to the SSH server, and what that is only the running system knows";
-            let says = format!("`{}` says `{}` {says}", shown(one.by), said(word));
-            tell(unseen, says);
+            tell(unseen, says_what_nobody_knows(one.by, &said(word)));
         }
         for line in &one.lines {
             if line.contains(&MARK) {
-                let says = "which only the running system knows whole";
+                let says = "which is not known here as a whole";
                 let line = said(line);
                 let by = shown(one.by);
                 tell(unseen, format!("`{by}` has the setting `{line}`, {says}"));
@@ -495,7 +424,7 @@ fn open_ssh(
         return not_known(format!("`{}` {why}", shown(server)));
     };
     if path.contains(&MARK) {
-        let why = "and which file that is only the running system knows";
+        let why = "and nothing here says which file that is";
         let by = shown(by);
         return not_known(format!(
             "`{by}` starts the SSH server with the settings in `{}`, {why}",
@@ -535,8 +464,7 @@ fn open_ssh(
     OpenSsh {
         release,
         config,
-        is_started: false,
-        only: None,
+        comes: Comes::NotSeen,
     }
 }
 
@@ -627,38 +555,49 @@ impl Reader<'_> {
     }
 }
 
-fn dropbear(tree: &Tree, started: Option<&Started>, unseen: &mut Vec<String>) -> Dropbear {
+/// The letters of `-s`, `-Rsg`; not the words behind `-p` and the like. A word
+/// that only the running system knows can have any of them in it.
+fn letters_of(one: &Started) -> (String, Option<&Vec<u8>>) {
+    const WITH_ANOTHER_WORD: &[u8] = b"prbPWKIcDGTl";
+    let mut letters = String::new();
+    let mut open = None;
+    let mut words = told_by(one).iter();
+    while let Some(word) = words.next() {
+        let Some(options) = word.strip_prefix(b"-") else {
+            open = open.or(word.contains(&MARK).then_some(word));
+            continue;
+        };
+        let end = options.iter().position(|b| WITH_ANOTHER_WORD.contains(b));
+        letters.push_str(&shown(&options[..end.map_or(options.len(), |end| end + 1)]));
+        if end.is_some_and(|end| end + 1 == options.len()) {
+            words.next();
+        }
+    }
+    (letters, open)
+}
+
+fn dropbear(tree: &Tree, started: &[&Started], comes: Comes, unseen: &mut Vec<String>) -> Dropbear {
+    const OF_OPENWRT: &[u8] = b"/etc/config/dropbear";
+    let own = tree.says(OF_OPENWRT, CONFIG_MAX, unseen);
     let mut found = Dropbear {
-        options: started.map(|one| {
-            // `-s`, `-Rsg`; not the words behind `-p` and the like.
-            let mut letters = String::new();
-            let mut words = one
-                .words
-                .iter()
-                .skip_while(|word| name(word) != b"dropbear")
-                .skip(1);
-            while let Some(word) = words.next() {
-                let Some(options) = word.strip_prefix(b"-") else {
-                    continue;
-                };
-                letters.push_str(&shown(options));
-                if matches!(
-                    options,
-                    [
-                        ..,
-                        b'p' | b'r' | b'b' | b'P' | b'W' | b'K' | b'I' | b'c' | b'D'
-                    ]
-                ) {
-                    words.next();
-                }
-            }
-            letters
-        }),
-        by: started.map(|one| one.by.clone()).unwrap_or_default(),
+        told: Vec::new(),
+        comes,
     };
-    // OpenWrt keeps them in a file of its own.
-    if let Some(bytes) = tree.says(b"/etc/config/dropbear", CONFIG_MAX, unseen) {
-        let mut letters = found.options.take().unwrap_or_default();
+    for one in started {
+        let (letters, open) = letters_of(one);
+        let open = open.filter(|word| own.is_none() && !is_set_by_nobody(tree, &one.by, word));
+        if let Some(word) = open {
+            let word = shown(&unmarked(word));
+            tell(unseen, says_what_nobody_knows(&one.by, &word));
+        }
+        let told = (letters, one.by.clone());
+        if !found.told.contains(&told) {
+            found.told.push(told);
+        }
+    }
+    // OpenWrt keeps them in a file of its own, and starts one for each section.
+    if let Some(bytes) = own {
+        let mut more = String::new();
         for section in super::uci::sections(&bytes) {
             let said = [
                 ("PasswordAuth", 's'),
@@ -666,12 +605,24 @@ fn dropbear(tree: &Tree, started: Option<&Started>, unseen: &mut Vec<String>) ->
                 ("RootLogin", 'w'),
             ];
             let off = said.iter().filter(|(option, _)| section.is_off(option));
-            letters.extend(off.map(|(_, letter)| letter));
+            more.extend(off.map(|(_, letter)| letter));
         }
-        found.options = Some(letters);
-        found.by = b"/etc/config/dropbear".to_vec();
+        let first = found.told.first().map(|(letters, _)| letters.clone());
+        let letters = first.unwrap_or_default() + &more;
+        found.told = vec![(letters, OF_OPENWRT.to_vec())];
+        found.comes = Comes::Always;
     }
     found
+}
+
+/// Without the marks.
+fn unmarked(word: &[u8]) -> Vec<u8> {
+    word.iter().copied().filter(|b| *b != MARK).collect()
+}
+
+fn says_what_nobody_knows(by: &[u8], word: &str) -> String {
+    let says = "to the SSH server, and nothing here says what stands for that";
+    format!("`{}` says `{word}` {says}", shown(by))
 }
 
 #[cfg(test)]
@@ -724,6 +675,14 @@ mod tests {
         assert!(ssh.dropbear.is_some());
     }
 
+    /// Why OpenSSH's server is not started each time.
+    fn only(ssh: &Ssh) -> Option<String> {
+        match &ssh.open_ssh.as_ref()?.comes {
+            Comes::Only(only) => Some(only.clone()),
+            _ => None,
+        }
+    }
+
     /// A system whose first program is a shell that runs these lines.
     fn started_by(lines: &str) -> Little {
         let little = Little::new();
@@ -774,12 +733,15 @@ mod tests {
         sure("sshd -oPermitRootLogin=no", "no");
         sure("sshd -o 'PermitRootLogin no' -E /var/log/x -D", "no");
         // What only the running system knows is said, and takes no part.
-        let knows = "only the running system knows";
+        let is_told = |says: &str| {
+            let mut words = ["nothing here says", "not known here"].iter();
+            words.any(|word| says.contains(word))
+        };
         let why = root("sshd -f \"$1\"").unwrap_err();
-        assert!(why.contains("`$1`") && why.contains(knows), "{why}");
+        assert!(why.contains("`$1`") && is_told(&why), "{why}");
         for lines in ["sshd -D $1", "sshd -o \"PermitRootLogin $1\""] {
             let (_, unseen) = root(lines).unwrap();
-            assert!(unseen.contains(knows), "{lines}: {unseen}");
+            assert!(is_told(&unseen), "{lines}: {unseen}");
         }
         let (first, unseen) = root("sshd\nsshd -p 23 -f /etc/own").unwrap();
         assert_eq!(first, "yes");
@@ -798,10 +760,10 @@ mod tests {
         };
         let its = "mkdir /run/sshd\n chmod 0755 /run/sshd";
         let lines = format!("if [ ! -d /run/sshd ]; then\n {its}\nfi\nsshd -D");
-        assert_eq!(ssh(&lines).open_ssh.unwrap().only, None);
+        assert_eq!(only(&ssh(&lines)), None);
         let lines =
             format!("[ -e /run/x ] || exit 0\nif [ ! -d /run/sshd ]; then\n {its}\nfi\nsshd -D");
-        let only = ssh(&lines).open_ssh.unwrap().only.unwrap();
+        let only = only(&ssh(&lines)).unwrap();
         assert!(only.contains("`[ -e /run/x ]` succeeds"), "{only}");
         // It is asked for its settings, with a file that a loop over its own
         // options may have left empty.
@@ -810,7 +772,7 @@ mod tests {
                     for key in $(sshd -G -f \"$f\" | cut -d' ' -f2); do ls $key; done";
         for lines in [format!("{asks}\nsshd -D"), "sshd -G -f --\nsshd -D".into()] {
             let open_ssh = ssh(&lines).open_ssh.unwrap();
-            assert_eq!(open_ssh.only, None, "{lines}");
+            assert_eq!(open_ssh.comes, Comes::Always, "{lines}");
             assert!(open_ssh.value("permitrootlogin").unwrap().is("yes"));
         }
         // Neither is one of these a server, where there is none.
@@ -825,7 +787,7 @@ mod tests {
     /// Why it is not started each time is only said where that is so.
     #[test]
     fn what_starts_it_may_all_be_under_conditions() {
-        let only = |lines: &str| read(&started_by(lines)).open_ssh.unwrap().only;
+        let only = |lines: &str| only(&read(&started_by(lines)));
         for (lines, wanted) in [
             // One of the two is run each time.
             ("if [ -e /run/x ]; then sshd -D; else sshd -D -e; fi", None),
@@ -919,19 +881,20 @@ mod tests {
     fn dropbear_is_told_by_letters_or_by_openwrts_file() {
         let little = Little::new();
         little.file("/usr/sbin/dropbear", 0o755, "");
-        assert!(read(&little).dropbear.unwrap().options.is_none());
+        assert!(read(&little).dropbear.unwrap().told.is_empty());
+        let told = |little: &Little| read(little).dropbear.unwrap().told[0].0.clone();
         little.file(
             "/etc/inittab",
             0o644,
             "::respawn:/usr/sbin/dropbear -F -p 22 -sB\n",
         );
-        assert_eq!(read(&little).dropbear.unwrap().options.unwrap(), "FpsB");
+        assert_eq!(told(&little), "FpsB");
         little.file(
             "/etc/config/dropbear",
             0o644,
             "config dropbear\n\toption PasswordAuth 'off'\n\toption RootPasswordAuth 'on'\n\
              \toption RootLogin '0'\n",
         );
-        assert_eq!(read(&little).dropbear.unwrap().options.unwrap(), "FpsBsw");
+        assert_eq!(told(&little), "FpsBsw");
     }
 }

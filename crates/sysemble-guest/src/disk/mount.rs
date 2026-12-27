@@ -29,6 +29,9 @@ const LAYER: &str = "size=512m,mode=0700";
 /// Nothing can be laid over a vfat. Up to so many bytes of what is on one are
 /// kept in memory instead, for copies that can be written to.
 const DOUBLE_MAX: u64 = 128 << 20;
+/// Where there is more, so many of its largest files are in each copy as they
+/// are: kernels, and initial memory disks.
+const AS_THEY_ARE_MAX: usize = 32;
 /// The inode of the root of every subvolume of btrfs.
 const SUBVOLUME_INODE: u64 = 256;
 
@@ -439,12 +442,28 @@ impl Tree {
             .collect()
     }
 
-    /// Whether there is anything in the directory `at`, which what the system
-    /// mounts there hides from it.
+    /// Whether there is anything in the directory `at`.
     pub fn has_something_at(&self, at: &str) -> bool {
         inside(&self.root, at)
             .and_then(|place| fs::read_dir(place).ok())
             .is_some_and(|mut entries| entries.next().is_some())
+    }
+
+    /// Whether there are files below the directory `at`, which what the system
+    /// mounts there hides from it: directories with nothing in them are none.
+    pub fn has_files_at(&self, at: &str) -> bool {
+        const MOST: usize = 10_000;
+        let (mut ahead, mut seen) = (Vec::from_iter(inside(&self.root, at)), 0);
+        while let Some(directory) = ahead.pop() {
+            for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+                seen += 1;
+                if seen > MOST || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    return true;
+                }
+                ahead.push(entry.path());
+            }
+        }
+        false
     }
 
     /// Put another place of the system at `at`, as a bind mount does; with
@@ -649,11 +668,18 @@ pub struct Copies<'a> {
     tree: &'a Tree,
     layer: PathBuf,
     /// The files of a vfat once more, by the number of what was placed.
-    doubles: BTreeMap<usize, PathBuf>,
+    doubles: BTreeMap<usize, Double>,
     count: AtomicUsize,
     /// Where nothing can be written, and why.
     pub limits: Vec<String>,
     _mounts: Mounts,
+}
+
+/// What is on a vfat, in memory.
+struct Double {
+    place: PathBuf,
+    /// Files that are too large for that: they are empty in there.
+    as_they_are: Vec<PathBuf>,
 }
 
 /// One of them.
@@ -680,7 +706,7 @@ impl Drop for Fresh {
 impl Copies<'_> {
     /// The files of a file system in memory, with the owners and rights it
     /// shows. It knows no difference between `a` and `A`; its double does.
-    fn double(&self, index: usize, from: &Path) -> Result<PathBuf, String> {
+    fn double(&self, index: usize, from: &Path) -> Result<Double, String> {
         let mut bytes = 0;
         let mut ahead = vec![PathBuf::new()];
         let mut all = Vec::new();
@@ -693,9 +719,20 @@ impl Copies<'_> {
                 if meta.is_dir() {
                     ahead.push(path.clone());
                 }
-                bytes += meta.len();
-                all.push((path, meta.is_dir()));
+                let length = if meta.is_dir() { 0 } else { meta.len() };
+                bytes += length;
+                all.push((path, meta.is_dir(), length));
             }
+        }
+        let mut large: Vec<_> = all.iter().filter(|(_, is_dir, _)| !is_dir).collect();
+        large.sort_by_key(|(_, _, length)| std::cmp::Reverse(*length));
+        let mut as_they_are = Vec::new();
+        for (path, _, length) in large.into_iter().take(AS_THEY_ARE_MAX) {
+            if bytes <= DOUBLE_MAX {
+                break;
+            }
+            bytes -= length;
+            as_they_are.push(path.clone());
         }
         if bytes > DOUBLE_MAX {
             return Err(format!(
@@ -708,11 +745,12 @@ impl Copies<'_> {
             same_rights(from, &double)?;
             // A directory comes before what is in it.
             all.sort();
-            for (path, is_directory) in &all {
+            for (path, is_directory, _) in &all {
                 let (from, to) = (from.join(path), double.join(path));
                 match is_directory {
                     true => fs::create_dir(&to)?,
-                    false => fs::copy(&from, &to).map(|_| ())?,
+                    false if as_they_are.contains(path) => _ = File::create(&to)?,
+                    false => _ = fs::copy(&from, &to)?,
                 }
                 same_rights(&from, &to)?;
             }
@@ -720,7 +758,10 @@ impl Copies<'_> {
         };
         let mut done = done;
         done().map_err(|error| format!("what is on it cannot be kept in memory: {error}"))?;
-        Ok(double)
+        Ok(Double {
+            place: double,
+            as_they_are,
+        })
     }
 
     /// A new one, in which nothing was written yet.
@@ -755,7 +796,7 @@ impl Copies<'_> {
                     .map_err(|error| error.to_string())?;
                 continue;
             }
-            let lower = double.unwrap_or(&volume.alone);
+            let lower = double.map_or(&volume.alone, |double| &double.place);
             let (upper, work) = to_write_in(layer, index, lower)?;
             let options = format!(
                 "lowerdir={},upperdir={},workdir={}",
@@ -771,6 +812,11 @@ impl Copies<'_> {
                         volume.at.display()
                     )
                 })?;
+            for path in double.iter().flat_map(|double| &double.as_they_are) {
+                tree.mounts
+                    .bind(&volume.alone.join(path), &target.join(path))
+                    .map_err(|error| format!("`{}` is not in the copy: {error}", path.display()))?;
+            }
         }
         Ok(copy)
     }
@@ -952,15 +998,25 @@ mod tests {
         };
         let from = work.join("partition");
         let double = copies.double(1, &from).unwrap();
-        assert_eq!(fs::read(double.join("EFI/kernel")).unwrap(), b"k");
-        let its = fs::metadata(double.join("EFI")).unwrap();
+        assert_eq!(fs::read(double.place.join("EFI/kernel")).unwrap(), b"k");
+        let its = fs::metadata(double.place.join("EFI")).unwrap();
         assert_eq!(its.permissions().mode() & 0o7777, 0o700);
+        assert!(double.as_they_are.is_empty());
         // Holes count as well: what is copied has none.
-        let large = File::create(from.join("large")).unwrap();
-        large.set_len(DOUBLE_MAX + 1).unwrap();
-        let why = copies.double(2, &from).unwrap_err();
+        let large = |name: String, length: u64| {
+            let file = File::create(from.join(name)).unwrap();
+            file.set_len(length).unwrap();
+        };
+        large("large".to_string(), DOUBLE_MAX + 1);
+        let double = copies.double(2, &from).unwrap();
+        assert_eq!(double.as_they_are, [Path::new("large")]);
+        assert_eq!(fs::metadata(double.place.join("large")).unwrap().len(), 0);
+        assert_eq!(fs::read(double.place.join("EFI/kernel")).unwrap(), b"k");
+        // So many of them do not fit all the same.
+        (0..AS_THEY_ARE_MAX * 2).for_each(|name| large(name.to_string(), DOUBLE_MAX / 16));
+        let why = copies.double(3, &from).err().unwrap();
         assert!(why.contains("more than are kept in memory"), "{why}");
-        assert!(!layer.join("double-2").exists());
+        assert!(!layer.join("double-3").exists());
         fs::remove_dir_all(work).unwrap();
     }
 
@@ -989,9 +1045,28 @@ mod tests {
         assert_eq!(fs::read_dir(work.join("copies")).unwrap().count(), 0);
         assert_eq!(fs::read_dir(work.join("layer")).unwrap().count(), 0);
 
-        // One that is too large is there as it is, and that is said.
-        let large = File::create(work.join("partition/large")).unwrap();
-        large.set_len(DOUBLE_MAX + 1).unwrap();
+        // A file that is too large is in each copy as it is, beside what is
+        // written there.
+        let of_length = |name: &str, length: u64| {
+            let file = File::create(work.join("partition").join(name)).unwrap();
+            file.set_len(length).unwrap();
+        };
+        of_length("large", DOUBLE_MAX + 1);
+        let copies = tree.copies().unwrap();
+        assert_eq!(copies.limits, [""; 0]);
+        let copy = copies.fresh().unwrap();
+        let boot = copy.as_ref().join("boot");
+        assert_eq!(
+            fs::metadata(boot.join("large")).unwrap().len(),
+            DOUBLE_MAX + 1
+        );
+        fs::write(boot.join("EFI/planted"), "x").unwrap();
+        assert!(!work.join("partition/EFI/planted").exists());
+        drop((copy, copies));
+        assert_eq!(fs::read_dir(work.join("copies")).unwrap().count(), 0);
+
+        // Where there are too many of them, that is said.
+        (0..AS_THEY_ARE_MAX * 2).for_each(|name| of_length(&name.to_string(), DOUBLE_MAX / 16));
         let copies = tree.copies().unwrap();
         assert!(copies.limits[0].contains("nothing was planted at `/boot`"));
         let copy = copies.fresh().unwrap();

@@ -9,12 +9,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::bodies::{Body, Whose};
-use super::conditions::{answer, either, is_one};
+use super::conditions::{either, is_one, Asks};
 use super::line::{finds, goes_by_the_line, is_told};
-use super::options::sorted;
+use super::options::{next_option, sorted};
 use super::sums::{self, names, sum, Sum};
 use super::syntax::{number, Arm, Document, How, Joined, Kind, List, Loop, Node, Of, Over};
 use super::syntax::{Parser, Part, Pipe, Seen, Set, Statement, Word};
@@ -29,6 +29,11 @@ pub(crate) trait Disk {
     /// Where a file really is, and its text: one that a script reads in.
     /// `None` in it when there is none, and else when nobody knows.
     fn read_in(&self, path: &[u8]) -> Option<Option<(Vec<u8>, Vec<u8>)>>;
+    /// Of a file that is only made later: the variables that it sets when it is
+    /// read in, where that is all it does, and whether each is exported.
+    fn sets(&self, _: &[u8]) -> Option<Vec<(Vec<u8>, bool)>> {
+        None
+    }
     /// `[ -x path ]`. Nobody knows of what may only be made later.
     fn is(&self, sign: u8, path: &[u8]) -> Option<bool>;
     /// The files that fit a pattern. Nobody knows of those made later.
@@ -50,6 +55,39 @@ pub(crate) trait Disk {
     }
     /// A script reads one of these in a way that is not followed here.
     fn line_is_lost(&self) {}
+    /// What `uname -m` puts out, where every kernel that can start this says the
+    /// same.
+    fn machine(&self) -> Option<&'static str> {
+        None
+    }
+    /// What a link says: nothing in it where there is none, and else when nobody
+    /// knows.
+    fn link(&self, _: &[u8]) -> Option<Option<Vec<u8>>> {
+        None
+    }
+    /// Where a path really is, all links in it followed.
+    fn real(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    /// Whether what stands in functions that nobody calls has to be gone through:
+    /// for a script that is read for the first time.
+    fn and_uncalled(&self) -> bool {
+        true
+    }
+    /// Whether it has a terminal at this one of what it reads from and puts out.
+    /// Nobody knows of one that is there.
+    fn terminal(&self, _number: u8) -> Option<bool> {
+        None
+    }
+    /// Whether there are so many scripts that each is soon gone through in
+    /// general: [`super::bodies::GENERAL`].
+    fn in_general(&self) -> bool {
+        false
+    }
+    /// A file with this in it, in its parts. A script itself has no path.
+    fn parts(&self, _path: &[u8], text: &[u8]) -> Arc<File> {
+        Arc::new(File::of(text))
+    }
 }
 
 /// Commands in commands, functions in functions, and all of that together. In
@@ -89,6 +127,10 @@ const READS: &[&str] = &[
     "basename", "dirname", "readlink", "realpath", "expr", "seq", "date", "uname", "id", "which",
     "type", "stat", "getent", "tty", "locale", "hostname", "whoami", "kill", "wait", "tput",
 ];
+
+/// Programs that show a question on a terminal or a desktop, and can do nothing
+/// without one.
+pub(crate) const DIALOGS: &[&str] = &["whiptail", "dialog", "zenity", "yad", "kdialog"];
 
 /// Those of the first ones that neither write nor start anything, wherever what
 /// they say goes.
@@ -202,6 +244,8 @@ pub(crate) fn is_only_of_the_shell(word: &[u8]) -> bool {
 pub(super) struct Only {
     then: Arc<str>,
     otherwise: Arc<str>,
+    /// What has to be so for the branch that this one stands in.
+    around: Option<Rc<Only>>,
 }
 
 /// Whether something is run when its script is.
@@ -219,6 +263,7 @@ impl Runs {
         Runs::Only(Rc::new(Only {
             then: then.into(),
             otherwise: otherwise.into(),
+            around: None,
         }))
     }
 
@@ -268,6 +313,18 @@ impl Runs {
         }
     }
 
+    /// The same for a branch that stands in this one, with what that hangs on.
+    fn with(&self, inner: &Runs) -> Runs {
+        match (self, inner) {
+            (Runs::Only(own), Runs::Only(inner)) => Runs::Only(Rc::new(Only {
+                then: Arc::clone(&inner.then),
+                otherwise: Arc::clone(&inner.otherwise),
+                around: Some(Rc::clone(own)),
+            })),
+            _ => self.and(inner),
+        }
+    }
+
     fn not(&self) -> Runs {
         match self {
             Runs::Yes => Runs::No,
@@ -275,6 +332,7 @@ impl Runs {
             Runs::Only(only) => Runs::Only(Rc::new(Only {
                 then: Arc::clone(&only.otherwise),
                 otherwise: Arc::clone(&only.then),
+                around: only.around.clone(),
             })),
         }
     }
@@ -308,6 +366,24 @@ impl Runs {
             Runs::Only(only) => Some(Arc::clone(&only.then)),
             _ => None,
         }
+    }
+
+    /// What has to be so around that, from the outermost branch on: where a
+    /// branch stands in another one, and that none before it was taken. Of very
+    /// many only the last ones.
+    fn says_around(&self) -> Vec<Arc<str>> {
+        const MOST: usize = 16;
+        let mut found = Vec::new();
+        let mut around = match self {
+            Runs::Only(only) => only.around.as_ref(),
+            _ => None,
+        };
+        while let Some(only) = around.filter(|_| found.len() < MOST) {
+            found.push(Arc::clone(&only.then));
+            around = only.around.as_ref();
+        }
+        found.reverse();
+        found
     }
 }
 
@@ -384,12 +460,16 @@ pub(super) struct Runner<'a> {
     pub known: &'a mut Variables,
     pub found: Vec<Command>,
     pub is_whole: bool,
-    disk: Option<&'a dyn Disk>,
+    pub(super) disk: Option<&'a dyn Disk>,
     /// Whether what comes next is run, by the branches it stands in.
     pub here: Runs,
     pub goes_on: GoesOn,
     /// The rest of this branch is never come to.
     is_over: bool,
+    /// It has taken a terminal by itself, whoever starts it: `exec < /dev/tty1`.
+    has_a_terminal: bool,
+    /// Where `getopts` goes on: at which word and at which letter of it.
+    option_at: (usize, usize),
     /// Not everything in it has its place: nothing is certain then.
     is_guessed: bool,
     /// What is said here goes somewhere: into a file, a pipe or a variable.
@@ -409,10 +489,15 @@ pub(super) struct Runner<'a> {
     options: Vec<Vec<u8>>,
     /// Those that are open, with their words.
     calls: Vec<(Vec<u8>, Words)>,
+    /// The files that are being read in.
+    within: Vec<Arc<[u8]>>,
     /// What the variables of its own had before, for each of them.
     own: Vec<Kept>,
     /// What `return` said.
     pub returned: Option<Option<bool>>,
+    /// What is gone through now makes a service ready: where that fails nothing
+    /// is started.
+    makes_ready: bool,
     /// Whether the last `$(…)` succeeded.
     heard: Option<bool>,
     /// The bodies that were gone through, by their numbers.
@@ -420,7 +505,7 @@ pub(super) struct Runner<'a> {
     /// For each of those that are open what the ones in it cost.
     pub costs: Vec<usize>,
     /// The files that were read in, by where they are.
-    files: HashMap<Vec<u8>, Rc<File>>,
+    files: HashMap<Vec<u8>, Arc<File>>,
     /// Where the commands of the last statement begin.
     begin: usize,
     pipes: usize,
@@ -445,11 +530,70 @@ pub(super) struct Runner<'a> {
     pub not_followed: usize,
 }
 
-/// A file that is read in.
-struct File {
+/// A script, or a file that is read in, in its parts.
+#[derive(Debug)]
+pub(crate) struct File {
     number: usize,
     statements: Vec<Statement>,
     is_whole: bool,
+    /// So many of them come before the first thing that was left out.
+    whole: usize,
+}
+
+impl File {
+    fn each<'a>(&'a self, look: &mut dyn FnMut(Seen<'a>)) {
+        self.statements.iter().for_each(|one| one.each(look));
+    }
+
+    fn of(text: &[u8]) -> File {
+        let mut parser = Parser::of(text);
+        let (mut statements, mut whole) = (Vec::new(), 0);
+        while let Some(statement) = parser.next() {
+            statements.push(statement);
+            whole = if parser.is_whole {
+                statements.len()
+            } else {
+                whole
+            };
+        }
+        File {
+            number: number(),
+            statements,
+            is_whole: parser.is_whole,
+            whole,
+        }
+    }
+}
+
+/// Where a file is, and what is in it.
+type Which = (Vec<u8>, Vec<u8>);
+
+/// Files in their parts, so that nobody has to take one apart again, and all have
+/// the same parts.
+#[derive(Debug, Default)]
+pub(crate) struct Files(Mutex<HashMap<Which, Arc<File>>>);
+
+impl Files {
+    /// `others` are looked through first.
+    pub fn get(&self, others: Option<&Files>, path: &[u8], text: &[u8]) -> Arc<File> {
+        /// So many are kept. A large system starts some hundred scripts.
+        const MOST: usize = 4096;
+        let key = (path.to_vec(), text.to_vec());
+        for files in others.into_iter().chain([self]) {
+            let known = files.0.lock().ok();
+            let known = known.and_then(|all| all.get(&key).cloned());
+            if let Some(file) = known {
+                return file;
+            }
+        }
+        let file = Arc::new(File::of(text));
+        if let Ok(mut all) = self.0.lock() {
+            if all.len() < MOST {
+                all.insert(key, Arc::clone(&file));
+            }
+        }
+        file
+    }
 }
 
 impl<'a> Runner<'a> {
@@ -462,6 +606,8 @@ impl<'a> Runner<'a> {
             here: Runs::Yes,
             goes_on: GoesOn::default(),
             is_over: false,
+            has_a_terminal: false,
+            option_at: (1, 1),
             is_guessed: false,
             is_heard: false,
             by: None,
@@ -472,8 +618,10 @@ impl<'a> Runner<'a> {
             quiet: BTreeMap::new(),
             options: Vec::new(),
             calls: Vec::new(),
+            within: Vec::new(),
             own: Vec::new(),
             returned: None,
+            makes_ready: false,
             heard: None,
             bodies: HashMap::new(),
             costs: Vec::new(),
@@ -502,11 +650,13 @@ impl<'a> Runner<'a> {
         });
         if let Some((_, at_the_start, at_other_times)) = frame {
             // It has functions of its own for them.
-            self.known.and_functions = true;
+            (self.known.and_functions, self.known.may_export) = (true, true);
             for names in *at_the_start {
                 let is_there = |name: &&&str| self.is_a_function(name.as_bytes());
                 if let Some(name) = names.iter().find(is_there) {
+                    self.makes_ready = true;
                     self.call_by_itself(name.as_bytes(), &Runs::Yes);
+                    self.makes_ready = false;
                 }
             }
             for name in at_other_times.iter().map(|name| name.as_bytes()) {
@@ -529,7 +679,9 @@ impl<'a> Runner<'a> {
                 self.call_by_itself(&name, &Runs::only(says.clone(), says));
             }
         }
-        self.functions_nobody_calls();
+        if self.disk.is_none_or(|disk| disk.and_uncalled()) {
+            self.functions_nobody_calls();
+        }
     }
 
     /// Somebody else calls it, and with which words nobody knows.
@@ -596,19 +748,37 @@ impl<'a> Runner<'a> {
             self.is_whole = false;
             return None;
         }
-        let mut parser = Parser::of(text);
         let mut status = Some(true);
-        while let Some(statement) = parser.next() {
-            if self.deep == 0 {
-                self.begin = self.found.len();
+        let mut goes_on = |it: &mut Self, statement: &Statement| {
+            if it.deep == 0 {
+                it.begin = it.found.len();
             }
-            status = self.statement(&statement);
-            if self.is_over || self.now().is_never() || self.steps == 0 {
-                break;
+            status = it.statement(statement);
+            !it.is_over && !it.now().is_never() && it.steps > 0
+        };
+        // What stands behind the end of a long one is often no script any more.
+        if text.len() > FILE_MAX {
+            let mut parser = Parser::of(text);
+            while let Some(statement) = parser.next() {
+                if !goes_on(self, &statement) {
+                    break;
+                }
             }
+            self.is_whole &= parser.is_whole;
+            return status;
         }
-        self.is_whole &= parser.is_whole;
+        let file = self.parts(b"", text);
+        let mut all = file.statements.iter();
+        let last = all.position(|statement| !goes_on(self, statement));
+        self.is_whole &= last.map_or(file.is_whole, |last| last < file.whole);
         status
+    }
+
+    fn parts(&self, path: &[u8], text: &[u8]) -> Arc<File> {
+        match self.disk {
+            Some(disk) => disk.parts(path, text),
+            None => Arc::new(File::of(text)),
+        }
     }
 
     /// Whether what comes next is run, all in all.
@@ -670,7 +840,7 @@ impl<'a> Runner<'a> {
         runs: &Runs,
         look: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<Changed>) {
-        let here = self.here.and(runs);
+        let here = self.here.with(runs);
         let here = std::mem::replace(&mut self.here, here);
         let is_over = std::mem::take(&mut self.is_over);
         let begin = self.known.begin();
@@ -679,6 +849,27 @@ impl<'a> Runner<'a> {
         let ends_here = std::mem::replace(&mut self.is_over, is_over);
         self.here = here;
         (said, (!ends_here).then_some(end))
+    }
+
+    /// Something in a branch where each of these variables has something in it:
+    /// `[ -n "$x" ]` was asked before.
+    fn with_something_in<T>(&mut self, names: &[&[u8]], look: impl FnOnce(&mut Self) -> T) -> T {
+        let mut before: Vec<(&[u8], Value, Value)> = Vec::new();
+        for name in names {
+            let value = self.known.value(name);
+            let new = value.and_then(Value::with_something);
+            if let Some((value, new)) = value.cloned().zip(new) {
+                self.known.set(name.to_vec(), new.clone());
+                before.push((name, value, new));
+            }
+        }
+        let said = look(self);
+        for (name, value, new) in before {
+            if self.known.value(name) == Some(&new) {
+                self.known.set(name.to_vec(), value);
+            }
+        }
+        said
     }
 
     /// Something that changes nothing out here: `( … )`, `$(…)`, the parts of a
@@ -775,7 +966,7 @@ impl<'a> Runner<'a> {
     /// `a && b || c`
     fn and_or(&mut self, statement: &Statement) -> Option<bool> {
         let mut status = self.pipe(&statement.first);
-        for next in &statement.rest {
+        for (index, next) in statement.rest.iter().enumerate() {
             if self.is_over || self.now().is_never() {
                 break;
             }
@@ -786,7 +977,16 @@ impl<'a> Runner<'a> {
                 None => {
                     let succeeds = Runs::succeeds(&next.behind);
                     let runs = if is_and { succeeds } else { succeeds.not() };
-                    let after = self.where_it_is(&runs, |it| it.pipe(&next.pipe));
+                    let so_far = statement.rest[..index].iter();
+                    let is_plain = so_far.clone().all(|other| other.is_and == is_and);
+                    let so_far = [&statement.first]
+                        .into_iter()
+                        .chain(so_far.map(|one| &one.pipe));
+                    let names = so_far.flat_map(|pipe| has_something(pipe, is_and));
+                    let names: Vec<&[u8]> = names.filter(|_| is_plain).collect();
+                    let after = self.where_it_is(&runs, |it| {
+                        it.with_something_in(&names, |it| it.pipe(&next.pipe))
+                    });
                     status = after.filter(|succeeds| *succeeds != is_and);
                 }
             }
@@ -871,7 +1071,20 @@ impl<'a> Runner<'a> {
             Kind::Count(text) => {
                 self.unsure.clear();
                 let (sum, is_sure) = self.counts(text);
-                sum.filter(|_| is_sure).map(|sum| sum != 0)
+                let is_so = sum.filter(|_| is_sure).map(|sum| sum != 0);
+                let sets_nothing = || names(text).iter().all(|(_, is_set)| !is_set);
+                match is_so {
+                    None if !self.unsure.is_empty() && sets_nothing() => {
+                        // Asked again for each value that they may have.
+                        let all = self.with_others(true, |it| {
+                            let (sum, is_sure) = it.counts(text);
+                            sum.filter(|_| is_sure).map(|sum| sum != 0)
+                        });
+                        let first = all.first().copied().flatten();
+                        first.filter(|_| all.iter().all(|one| *one == first))
+                    }
+                    is_so => is_so,
+                }
             }
             Kind::Open(lists) => {
                 lists.iter().for_each(|list| _ = self.list(list));
@@ -897,15 +1110,26 @@ impl<'a> Runner<'a> {
             let last = self.found.last_mut();
             last.unwrap().after.push(Joint::List);
         }
-        self.goes_into(joined, has_one);
+        self.goes_into(joined, from);
     }
 
-    /// `{ x; } > y`: the files that a list goes to.
-    fn goes_into(&mut self, joined: &[Joined], has_one: bool) {
+    /// `{ x; } > y`: the files that a list goes to, whose commands stand from
+    /// there on, and `while read x; do y; done < z`: the one that it is given.
+    fn goes_into(&mut self, joined: &[Joined], from: usize) {
         if joined.is_empty() || self.now().is_never() {
             return;
         }
+        let has_one = self.found.len() > from;
+        let to = self.found.len();
         let mut command = self.joined(joined);
+        for one in &mut self.found[from..to] {
+            let reads = one.words.first().is_some_and(|word| word == b"read");
+            let has_its_own = one.of_file.is_some() || !one.reads.is_empty();
+            if reads && !has_its_own && !one.before.contains(&Joint::Pipe) {
+                one.of_file.clone_from(&command.of_file);
+                one.reads.clone_from(&command.reads);
+            }
+        }
         if !command.to.is_empty() {
             command.before.extend(has_one.then_some(Joint::Into));
             self.push(command);
@@ -918,14 +1142,16 @@ impl<'a> Runner<'a> {
             let succeeds = self.where_it_is(&rest, |it| it.list(&arm.condition));
             let succeeds = succeeds.filter(|_| !self.is_guessed);
             let runs = Runs::of(succeeds, || Runs::succeeds(&arm.says));
-            let own = rest.and(&runs);
+            let own = rest.with(&runs);
             if own.is_certain() {
                 return self.where_it_is(&own, |it| it.list(&arm.body));
             }
             if !own.is_never() {
-                ends.extend(self.a_branch(&own, |it| it.list(&arm.body)).1);
+                let names = has_something_after(&arm.condition, true);
+                let body = |it: &mut Self| it.with_something_in(&names, |it| it.list(&arm.body));
+                ends.extend(self.a_branch(&own, body).1);
             }
-            rest = rest.and(&runs.not());
+            rest = rest.with(&runs.not());
             if rest.is_never() {
                 break;
             }
@@ -934,7 +1160,13 @@ impl<'a> Runner<'a> {
             Some(other) if rest.is_certain() => {
                 return self.where_it_is(&rest, |it| it.list(other));
             }
-            Some(other) => ends.extend(self.a_branch(&rest, |it| it.list(other)).1),
+            Some(other) => {
+                let names = arms.iter().map(|arm| &arm.condition);
+                let names = names.flat_map(|one| has_something_after(one, false));
+                let names: Vec<&[u8]> = names.collect();
+                let body = |it: &mut Self| it.with_something_in(&names, |it| it.list(other));
+                ends.extend(self.a_branch(&rest, body).1);
+            }
             None => {}
         }
         let or_none = other.is_none() && !rest.is_never();
@@ -954,7 +1186,7 @@ impl<'a> Runner<'a> {
             }
             let is_it = Runs::of(fits, || Runs::is(says, &of.says));
             let runs = match goes_on {
-                Runs::No => rest.and(&is_it),
+                Runs::No => rest.with(&is_it),
                 before => before,
             };
             match () {
@@ -966,7 +1198,7 @@ impl<'a> Runner<'a> {
                 () => ends.extend(self.a_branch(&runs, |it| it.list(&of.body)).1),
             }
             goes_on = if of.goes_on { runs } else { Runs::No };
-            rest = rest.and(&is_it.not());
+            rest = rest.with(&is_it.not());
         }
         self.known.after_one_of(&ends, !rest.is_never());
     }
@@ -1131,6 +1363,8 @@ impl<'a> Runner<'a> {
                 let first = words.first().and_then(Word::plain).unwrap_or_default();
                 shifts |= first == b"shift" || first == b"set";
                 went |= first == b"cd";
+                // It goes on where it was the last time.
+                asked.extend(is_getopts(words).then(|| b"OPTIND".to_vec()));
             }
         };
         one.condition.each(&mut look);
@@ -1143,8 +1377,13 @@ impl<'a> Runner<'a> {
         let changes = shifts || went || set.iter().any(|name| asked.contains(name));
         // `while true`: that comes to no end here.
         let mut asks = false;
-        one.condition
-            .each(&mut |seen| asks |= matches!(seen, Seen::Value(_)));
+        one.condition.each(&mut |seen| {
+            asks |= match seen {
+                Seen::Value(_) => true,
+                Seen::Command(words) => is_getopts(words),
+                _ => false,
+            };
+        });
         let most = if asks { ROUNDS_MAX } else { 1 };
         let says = |until: bool| {
             let word = if until { "until" } else { "while" };
@@ -1153,7 +1392,22 @@ impl<'a> Runner<'a> {
         self.begins_a_loop();
         let mut look = |it: &mut Self| it.list(&one.body);
         let mut rounds = 0;
+        let mut before = None;
         loop {
+            // It is as it was before the last round: so it goes on for ever.
+            let is_now = (changes && rounds > 0).then(|| {
+                let values = set.iter().map(|name| self.known.value(name).cloned());
+                let known = &self.known;
+                (
+                    values.collect::<Vec<_>>(),
+                    Arc::clone(&known.words),
+                    known.went.clone(),
+                )
+            });
+            if is_now.is_some() && is_now == before {
+                break;
+            }
+            before = is_now;
             let succeeds = self.list(&one.condition).filter(|_| !self.is_guessed);
             let runs = succeeds.map(|succeeds| succeeds != one.is_until);
             match runs {
@@ -1189,7 +1443,8 @@ impl<'a> Runner<'a> {
     fn function_is(&mut self, name: &[u8], body: &Arc<Node>, number: usize) {
         let is_certain = self.now().is_certain();
         self.known.defines(name);
-        let ways = self.known.functions.entry(name.to_vec()).or_default();
+        let functions = Arc::make_mut(&mut self.known.functions);
+        let ways = functions.entry(name.to_vec()).or_default();
         if is_certain {
             ways.clear();
         }
@@ -1283,7 +1538,7 @@ impl<'a> Runner<'a> {
         let script = std::mem::take(&mut self.goes_on.script);
         self.goes_on = GoesOn { script, ..goes_on };
         match is_list {
-            true => self.goes_into(joined, self.found.len() > from),
+            true => self.goes_into(joined, from),
             false => self.closed(from, is_piped, joined),
         }
         status
@@ -1300,7 +1555,8 @@ impl<'a> Runner<'a> {
         if nobody_sees && command.to.is_empty() && self.disk.is_some_and(|disk| disk.leaves_out()) {
             return;
         }
-        command.only = self.now().says();
+        let now = self.now();
+        (command.only, command.around) = (now.says(), now.says_around());
         command.by.clone_from(&self.by);
         command.function.clone_from(&self.function);
         command.went.clone_from(&self.known.went);
@@ -1494,11 +1750,20 @@ impl<'a> Runner<'a> {
         // For this command alone. What stands in front of all programs counts
         // for the whole script, to whom it matters.
         let mut kept = Kept::new();
+        let mut given = Vec::new();
         for set in sets {
-            if !set.name.starts_with(b"LD_") {
+            let is_kept = !set.name.starts_with(b"LD_");
+            if is_kept {
                 kept.push((set.name.clone(), self.known.value(&set.name).cloned()));
             }
             self.set(set);
+            if let Some(value) = self.known.value(&set.name).filter(|_| is_kept) {
+                let text = match value.is_sure {
+                    true => value.text().clone(),
+                    false => self.unknown(&[b"$", &set.name[..]].concat()).text,
+                };
+                given.push((set.name.clone(), text));
+            }
         }
         let first = fields[0].text.clone();
         let asks = [&b"["[..], b"[[", b"test"].contains(&&first[..]);
@@ -1535,6 +1800,7 @@ impl<'a> Runner<'a> {
                 let runs = if is_the_program { &so } else { &Runs::Yes };
                 let mut command = Command {
                     before: Vec::from_iter(is_piped.then_some(Joint::Pipe)),
+                    sets: given,
                     ..of_fields(&fields)
                 };
                 let files = self.joined(joined);
@@ -1602,8 +1868,20 @@ impl<'a> Runner<'a> {
             };
             if first != b"export" && rest.iter().any(is_name_of) {
                 // `declare -n x=y`: what `x` gets from now on `y` gets, too.
-                self.known.is_open();
+                self.known.is_open(false);
             }
+            let has = |letter: u8| {
+                let is_told = |field: &Field| {
+                    let word = field.text.strip_prefix(b"-");
+                    word.is_some_and(|word| !word.starts_with(b"-") && word.contains(&letter))
+                };
+                rest.iter().any(is_told)
+            };
+            let exports = match first {
+                b"export" => !has(b'n'),
+                b"readonly" => false,
+                _ => has(b'x'),
+            };
             for field in rest {
                 let sign = assigned(&field.text);
                 let name = &field.text[..sign.unwrap_or(field.text.len())];
@@ -1614,7 +1892,7 @@ impl<'a> Runner<'a> {
                     let value = field.text[sign + 1..].to_vec();
                     self.is_now(name, value, field.is_sure);
                 }
-                if first == b"export" && !self.now().is_never() {
+                if exports && !self.now().is_never() {
                     self.known.exports(name);
                 }
             }
@@ -1635,6 +1913,15 @@ impl<'a> Runner<'a> {
             });
         }
         let writes = !command.to.is_empty();
+        if first == b"exec" && rest.is_empty() {
+            // `exec < /dev/tty1`
+            let is_one = |file: &Vec<u8>| {
+                let mut all = [&b"/dev/tty"[..], b"/dev/console", b"/dev/pts/"].into_iter();
+                file.contains(&MARK) || all.any(|one| file.starts_with(one))
+            };
+            let mut files = command.of_file.iter().chain(&command.into);
+            self.has_a_terminal |= files.any(is_one);
+        }
         // Whether it reads a file that goes by the words for the kernel.
         let given = command.of_file.clone().filter(|file| is_told(file));
         let named = rest.iter().find(|field| goes_by_the_line(&field.text));
@@ -1666,8 +1953,16 @@ impl<'a> Runner<'a> {
             b"[" | b"test" | b"[[" => {
                 let last = rest.last().filter(|_| first != b"test");
                 let rest = &rest[..rest.len() - usize::from(last.is_some())];
-                answer(rest, self.disk, self.known.went.as_deref())
+                let asks = Asks {
+                    disk: self.disk,
+                    went: self.known.went.as_deref(),
+                    by_patterns: first == b"[[",
+                    has_a_terminal: self.has_a_terminal,
+                };
+                asks.answer(rest)
             }
+            first if self.has_nobody_to_ask(first) => Some(false),
+            b"tty" if !self.has_a_terminal => self.disk?.terminal(0),
             b"exit" => {
                 self.ends(Ends::Script);
                 None
@@ -1706,6 +2001,27 @@ impl<'a> Runner<'a> {
                 Some(true)
             }
             b"set" => {
+                for (index, field) in rest.iter().enumerate() {
+                    let is_all = match &field.text[..] {
+                        b"--" => break,
+                        b"allexport" => index > 0,
+                        [b'-' | b'+', letters @ ..] => letters.contains(&b'a'),
+                        _ => false,
+                    };
+                    let sign = if index > 0 { index - 1 } else { 0 };
+                    let sign = if field.text == b"allexport" {
+                        sign
+                    } else {
+                        index
+                    };
+                    if is_all {
+                        let is_on = rest[sign].text.starts_with(b"-");
+                        // In a branch it may be so from then on.
+                        if is_on || self.now().is_certain() {
+                            self.known.export_all(is_on);
+                        }
+                    }
+                }
                 let at = rest.iter().position(|field| field.text == b"--");
                 let begin = rest.first().map(|field| &field.text[..]);
                 let from = match (at, begin) {
@@ -1756,9 +2072,14 @@ impl<'a> Runner<'a> {
                 }
                 text.map(|_| true)
             }
+            b"getopts" if self.finds_an_option(rest) => Some(self.option_at.1 > 0),
             b"read" | b"mapfile" | b"readarray" | b"getopts" => {
                 let mut names: Vec<Vec<u8>> = plain().map(|field| field.text.clone()).collect();
-                names.extend((first == b"getopts").then(|| b"OPTARG".to_vec()));
+                if first == b"getopts" {
+                    names.drain(..names.len().min(1));
+                    names.truncate(1);
+                    names.extend([&b"OPTARG"[..], b"OPTIND"].map(<[u8]>::to_vec));
+                }
                 for name in names
                     .into_iter()
                     .filter(|name| assigned(&[&name[..], b"="].concat()).is_some())
@@ -1775,8 +2096,23 @@ impl<'a> Runner<'a> {
                 // `getopt` has put quotes around each word.
                 let mut options = self.options.iter();
                 let behind = options.find_map(|own| code.strip_suffix(&own[..]));
-                if behind.unwrap_or(&code).contains(&MARK) {
-                    self.known.is_open();
+                let open = behind.unwrap_or(&code);
+                match names_put_out(open) {
+                    Some(names) => {
+                        for name in names {
+                            let value = self.unknown(&[b"$", &name[..]].concat()).text;
+                            self.is_now(&name, value, false);
+                        }
+                    }
+                    // What another program puts out can be `export x`: that of
+                    // `ssh-agent` is. What stands in a variable sets others.
+                    None if self.can_be_anything(open) => {
+                        let mut unknown = open.split(|b| *b == MARK).skip(1).step_by(2);
+                        let is_put_out =
+                            |one: &[u8]| one.starts_with(b"$(") || one.starts_with(b"`");
+                        self.known.is_open(unknown.any(is_put_out));
+                    }
+                    None => {}
                 }
                 status
             }
@@ -1788,7 +2124,18 @@ impl<'a> Runner<'a> {
                     Some(Some((real, text))) => self.reads_in(&real, &text, words),
                     Some(None) => None,
                     None => {
-                        self.known.is_open();
+                        match self.sets_later(plain().next()) {
+                            Some(sets) => {
+                                for (name, is_exported) in sets {
+                                    let value = self.unknown(&[b"$", &name[..]].concat()).text;
+                                    self.is_now(&name, value, false);
+                                    if is_exported && !self.now().is_never() {
+                                        self.known.exports(&name);
+                                    }
+                                }
+                            }
+                            None => self.known.is_open(true),
+                        }
                         None
                     }
                 }
@@ -1821,6 +2168,11 @@ impl<'a> Runner<'a> {
 
     /// `. /etc/x`: what it says is as if it stood here.
     fn reads_in(&mut self, real: &[u8], text: &[u8], words: Option<Words>) -> Option<bool> {
+        // One that comes back to itself: all that is in it is gone through already.
+        if self.within.iter().any(|file| **file == *real) {
+            return None;
+        }
+        self.within.push(real.into());
         let by = self.by.replace(real.into());
         let function = std::mem::take(&mut self.goes_on.function);
         let before = words.map(|words| {
@@ -1850,23 +2202,18 @@ impl<'a> Runner<'a> {
         self.were_late(late);
         self.is_over = false;
         self.by = by;
+        self.within.pop();
         status
     }
 
     /// A file in its parts, the same ones each time.
-    fn file(&mut self, real: &[u8], text: &[u8]) -> Rc<File> {
+    fn file(&mut self, real: &[u8], text: &[u8]) -> Arc<File> {
         if let Some(file) = self.files.get(real) {
-            return Rc::clone(file);
+            return Arc::clone(file);
         }
-        let mut parser = Parser::of(text);
-        let statements = std::iter::from_fn(|| parser.next()).collect();
-        let file = Rc::new(File {
-            number: number(),
-            statements,
-            is_whole: parser.is_whole,
-        });
+        let file = self.parts(real, text);
         self.spend(text.len());
-        self.files.insert(real.to_vec(), Rc::clone(&file));
+        self.files.insert(real.to_vec(), Arc::clone(&file));
         file
     }
 
@@ -1886,9 +2233,104 @@ impl<'a> Runner<'a> {
     }
 
     fn read_in(&self, path: Option<&Field>) -> Option<Option<(Vec<u8>, Vec<u8>)>> {
+        let (path, is_sure) = path.map(|path| (&path.text, path.is_sure))?;
+        if path.contains(&MARK) || path.starts_with(b"~") {
+            return self.is_nowhere(path).then_some(None);
+        }
+        let path = whole(path, self.known.went.as_deref())?;
+        // Where it can be another one, that may be there.
+        let found = self.disk?.read_in(&path)?;
+        (is_sure || found.is_some()).then_some(found)
+    }
+
+    /// Whether this is a program that asks somebody, where there is nobody.
+    fn has_nobody_to_ask(&self, program: &[u8]) -> bool {
+        let is_one = DIALOGS.iter().any(|own| own.as_bytes() == name(program));
+        let is_there = || self.disk.is_none_or(|disk| disk.terminal(0) != Some(false));
+        is_one && !self.has_a_terminal && !self.is_a_function(program) && !is_there()
+    }
+
+    /// `$(whiptail …; echo $? > x)`, where it has nobody to ask: then nothing
+    /// comes out of it.
+    fn asks_nobody(&self, list: &List) -> bool {
+        let goes_away = |joined: &Joined| matches!(joined, Joined::To(_, goes) if goes.is_out);
+        let mut is_one = false;
+        let says_nothing = |node: &Node| {
+            let Kind::Simple(_, words) = &node.kind else {
+                return false;
+            };
+            let first = words.first().and_then(Word::plain).unwrap_or_default();
+            let asks = self.has_nobody_to_ask(first);
+            is_one |= asks;
+            asks || (first == b"echo" && node.joined.iter().any(goes_away))
+        };
+        let mut nodes = list.0.iter().flat_map(|one| {
+            let rest = one.rest.iter().map(|next| &next.pipe);
+            [&one.first]
+                .into_iter()
+                .chain(rest)
+                .flat_map(|pipe| &pipe.parts)
+        });
+        nodes.all(says_nothing) && is_one
+    }
+
+    /// The variables that a file sets which is only written when the system
+    /// starts.
+    fn sets_later(&self, path: Option<&Field>) -> Option<Vec<(Vec<u8>, bool)>> {
         let path = path.filter(|path| !path.text.contains(&MARK))?;
         let path = whole(&path.text, self.known.went.as_deref())?;
-        self.disk?.read_in(&path)
+        self.disk?.sets(&path)
+    }
+
+    /// Whether no file can be the one that this names, whatever only the running
+    /// system knows of it: `$HOME/.x`, `/etc/own/$x/settings`. What stands in the
+    /// place of a variable is taken for one name.
+    fn is_nowhere(&self, path: &[u8]) -> bool {
+        const HOME: &[&[u8]] = &[b"~", b"\0$HOME\0", b"\0${HOME}\0"];
+        /// Where accounts have one, and a service without one has nothing in it.
+        const HOMES: &[&str] = &["/root", "/home/*", "/var/*", "/var/lib/*", "/srv/*", ""];
+        let is_named = !name(path).contains(&MARK);
+        let below = HOME.iter().find_map(|home| path.strip_prefix(*home));
+        let all: Vec<Vec<u8>> = match below.filter(|below| below.starts_with(b"/")) {
+            Some(below) => {
+                let homes = HOMES.iter().map(|home| home.as_bytes());
+                homes.map(|home| [home, below].concat()).collect()
+            }
+            None => vec![path.to_vec()],
+        };
+        let is_none = |path: &Vec<u8>| {
+            let mut pattern = Vec::with_capacity(path.len());
+            for (index, part) in path.split(|b| *b == MARK).enumerate() {
+                pattern.extend_from_slice(if index % 2 == 1 { b"*" } else { part });
+            }
+            let fit = self.disk.filter(|_| pattern.starts_with(b"/"));
+            let fit = fit.and_then(|disk| disk.fit(&pattern));
+            fit.is_some_and(|all| all.is_empty())
+        };
+        is_named && all.iter().all(is_none)
+    }
+
+    /// Whether nobody knows what a shell does with this text, for what is not
+    /// known in it. `echo '$x' > y` does what it says, whatever is in `$x`; `$x y`
+    /// and `export $x` can change any variable.
+    fn can_be_anything(&self, code: &[u8]) -> bool {
+        if !code.contains(&MARK) {
+            return false;
+        }
+        let file = self.parts(b"", code);
+        let mut is_one = !file.is_whole;
+        let mut look = |seen: Seen| {
+            is_one |= match seen {
+                Seen::Set(name) => name.contains(&MARK),
+                Seen::Command([first, rest @ ..]) => match first.plain() {
+                    Some(first) => names_variables(first) && rest.iter().any(Word::begins_open),
+                    None => first.begins_open(),
+                },
+                _ => false,
+            };
+        };
+        file.each(&mut look);
+        is_one
     }
 
     fn goes_to(&mut self, how: &[u8], to: Option<&Field>) -> Option<bool> {
@@ -1986,6 +2428,56 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// `getopts ab: x`, where the words are known: then so is what it finds, and
+    /// `false` where only the running system knows. There was none once the
+    /// letter is 0.
+    fn finds_an_option(&mut self, rest: &[Field]) -> bool {
+        let is_known = |field: &Field| field.is_sure && !field.text.contains(&MARK);
+        let [options, name, more @ ..] = rest else {
+            return false;
+        };
+        let begins = match self.known.value(b"OPTIND") {
+            // `local OPTIND`: from the first one on.
+            Some(value) if value.text().is_empty() && value.is_sure => Some("1"),
+            Some(value) if value.is_sure => std::str::from_utf8(value.text()).ok(),
+            Some(_) => None,
+            None => Some("1"),
+        };
+        let Some(index) = begins.and_then(|begins| begins.parse::<usize>().ok()) else {
+            return false;
+        };
+        if !is_known(options) || !is_known(name) || index == 0 {
+            return false;
+        }
+        let words = match more {
+            [] => Words::clone(&self.known.words),
+            more => of_fields_behind(more),
+        };
+        let word = |index: usize| match words.count() {
+            Some(count) if index > count => Some(None),
+            _ => words
+                .at(index - 1)
+                .filter(|_| words.is_one(index - 1))
+                .map(Some),
+        };
+        let letter = match self.option_at {
+            (at, letter) if at == index && letter > 0 => letter,
+            _ => 1,
+        };
+        let Some(next) = next_option(&options.text, word, (index, letter)) else {
+            return false;
+        };
+        let (value, is_sure) = next.value.unwrap_or((Vec::new(), true));
+        self.is_now(&name.text.clone(), next.name, true);
+        self.is_now(b"OPTARG", value, is_sure);
+        self.is_now(b"OPTIND", next.at.0.to_string().into_bytes(), true);
+        self.option_at = match next.is_one {
+            true => next.at,
+            false => (next.at.0, 0),
+        };
+        true
+    }
+
     /// A variable gets a value here.
     fn is_now(&mut self, name: &[u8], text: Vec<u8>, is_sure: bool) {
         if !self.now().is_never() {
@@ -2001,7 +2493,10 @@ impl<'a> Runner<'a> {
         let of_loops = self.goes_on.loops.iter_mut();
         let of_loops = of_loops.filter(|one| is_open(&one.goes_on) || is_open(&one.round));
         let of_loops = of_loops.map(|one| &mut one.late);
-        let of_all = is_open(&self.goes_on.function).then_some(&mut self.goes_on.late);
+        // `checkconfig || return 1`: with what it had before nothing is started.
+        let fails = self.makes_ready && self.returned == Some(Some(false));
+        let of_all = is_open(&self.goes_on.function) && !fails;
+        let of_all = of_all.then_some(&mut self.goes_on.late);
         for late in of_loops.chain(of_all) {
             if !late.iter().any(|(own, _)| own == name) {
                 late.push((name.to_vec(), self.known.value(name).cloned()));
@@ -2043,7 +2538,10 @@ impl<'a> Runner<'a> {
             }
             b"#" => return Some((words.count()?.to_string().into_bytes(), true)),
             [b'?' | b'$' | b'!' | b'-'] => return None,
-            [b'0'] => return None,
+            [b'0'] => {
+                let (own, is_sure) = self.known.is_called()?;
+                return Some((own.to_vec(), is_sure));
+            }
             _ if name.iter().all(u8::is_ascii_digit) => {
                 let at: usize = std::str::from_utf8(name).ok()?.parse().ok()?;
                 return words.at(at.checked_sub(1)?);
@@ -2158,6 +2656,13 @@ impl<'a> Runner<'a> {
 
     /// What a command puts out that only does something with its words.
     fn said(&mut self, list: &List) -> Option<Field> {
+        if self.asks_nobody(list) {
+            self.heard = Some(false);
+            return Some(Field {
+                is_sure: true,
+                ..Field::default()
+            });
+        }
         let [statement] = &list.0[..] else {
             return None;
         };
@@ -2188,9 +2693,16 @@ impl<'a> Runner<'a> {
             return None;
         }
         let known = [
-            "basename", "dirname", "echo", "pwd", "which", "command", "getopt",
+            "basename", "dirname", "echo", "pwd", "which", "command", "getopt", "uname", "arch",
+            "readlink", "realpath",
         ];
-        let first = words.first()?.plain()?;
+        // `/bin/uname`
+        let own = words.first()?.plain()?;
+        let first = if own.starts_with(b"/") {
+            name(own)
+        } else {
+            own
+        };
         let mut plain = words.iter().filter_map(Word::plain);
         if let Some(file) = plain.find(|word| is_told(word)) {
             if first == b"cat" && words.len() == 2 && !self.is_a_function(first) {
@@ -2212,7 +2724,7 @@ impl<'a> Runner<'a> {
                 ..Field::default()
             });
         }
-        if !known.iter().any(|own| own.as_bytes() == first) || self.is_a_function(first) {
+        if !known.iter().any(|one| one.as_bytes() == first) || self.is_a_function(own) {
             return None;
         }
         let mut fields = Vec::new();
@@ -2244,8 +2756,11 @@ impl<'a> Runner<'a> {
         if fields.iter().any(is_open) {
             return None;
         }
-        let words: Vec<&[u8]> = fields.iter().map(|field| &field.text[..]).collect();
+        let mut words: Vec<&[u8]> = fields.iter().map(|field| &field.text[..]).collect();
+        words[0] = first;
         let text = match &words[..] {
+            [b"uname"] | [b"uname", b"-s"] => b"Linux".to_vec(),
+            [b"uname", b"-m"] | [b"arch"] => self.disk?.machine()?.as_bytes().to_vec(),
             [b"basename", path] => name(path.strip_suffix(b"/").unwrap_or(path)).to_vec(),
             [b"basename", path, end] => {
                 let name = name(path);
@@ -2259,6 +2774,13 @@ impl<'a> Runner<'a> {
                 rest.join(&b' ')
             }
             [b"pwd"] => self.known.went.clone()?,
+            [b"readlink", path] => {
+                let path = whole(path, self.known.went.as_deref())?;
+                self.disk?.link(&path)?.unwrap_or_default()
+            }
+            [b"readlink", b"-f" | b"-e" | b"-m", path] | [b"realpath", path] => {
+                self.disk?.real(&whole(path, self.known.went.as_deref())?)?
+            }
             [b"which", program] | [b"command", b"-v", program] => program.to_vec(),
             _ => return None,
         };
@@ -2381,6 +2903,17 @@ impl<'a> Runner<'a> {
 
     /// The words that one word becomes: a value falls apart outside of quotes.
     fn fields(&mut self, word: &Word, found: &mut Vec<Field>) {
+        if let Some((at, all)) = in_braces(word) {
+            for own in all {
+                let mut one = word.clone();
+                one.0[at] = Part::Text(own);
+                if !self.spend(STEP) {
+                    return;
+                }
+                self.fields(&one, found);
+            }
+            return;
+        }
         let mut now: Option<Field> = None;
         let add = |now: &mut Option<Field>, next: &[u8], is_quoted: bool, is_sure: bool| {
             let own = now.get_or_insert_with(|| Field {
@@ -2484,6 +3017,139 @@ fn declares(word: &[u8]) -> bool {
     .contains(&word)
 }
 
+/// The variables that a text sets and whether each is exported, where it does
+/// nothing else.
+pub(crate) fn only_sets(text: &[u8]) -> Option<BTreeSet<(Vec<u8>, bool)>> {
+    let file = File::of(text);
+    let mut found = BTreeSet::new();
+    let mut is_all = file.is_whole;
+    let mut look = |seen: Seen| match seen {
+        Seen::Set(name) if !name.contains(&MARK) => _ = found.insert((name.to_vec(), false)),
+        Seen::Command([]) | Seen::Value(_) => {}
+        // `export x=y`
+        Seen::Command([first, rest @ ..]) if first.plain() == Some(b"export") => {
+            for word in rest {
+                let name = match word.0.first() {
+                    Some(Part::Text(text)) => text.split(|b| *b == b'=').next(),
+                    _ => None,
+                };
+                let name = name.filter(|name| assigned(&[name, &b"="[..]].concat()).is_some());
+                is_all &= name.is_some();
+                found.extend(name.map(|name| (name.to_vec(), true)));
+            }
+        }
+        _ => is_all = false,
+    };
+    file.each(&mut look);
+    is_all.then_some(found)
+}
+
+/// Whether the words behind it are variables that it changes.
+fn names_variables(word: &[u8]) -> bool {
+    let others = ["unset", "read", "mapfile", "readarray", "getopts", "let"];
+    declares(word) || word == b"printf" || others.iter().any(|own| own.as_bytes() == word)
+}
+
+/// `eval "$(x)"`, where it is known which variables that program has something to
+/// say about: that it says it so is what it is made for.
+fn names_put_out(code: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let inside = code.trim_ascii().strip_prefix(&[MARK])?;
+    let inside = inside.strip_suffix(&[MARK])?.strip_prefix(b"$(")?;
+    let inside = inside.strip_suffix(b")")?;
+    let words = super::super::systemd::words(inside);
+    let mut words = words.iter().map(Vec::as_slice);
+    let first = words.next()?;
+    let mut rest: Vec<&[u8]> = words.collect();
+    rest.retain(|word| !word.starts_with(b"2>"));
+    // Another program behind it would say something else.
+    if rest
+        .iter()
+        .any(|word| word.iter().any(|b| b"|;&<>`\0".contains(b)))
+    {
+        return None;
+    }
+    let names: Vec<&[u8]> = match (name(first), &rest[..]) {
+        // `apt-config(8)`: a name, what it is about, and so on.
+        (b"apt-config", [b"shell", rest @ ..]) => rest.iter().copied().step_by(2).collect(),
+        // What is on now, to make it so again.
+        (b"shopt", rest) if rest.contains(&&b"-p"[..]) => Vec::new(),
+        (b"set", [b"+o"]) => Vec::new(),
+        (b"dircolors", _) => vec![b"LS_COLORS"],
+        (b"ssh-agent", _) => vec![b"SSH_AUTH_SOCK", b"SSH_AGENT_PID"],
+        (b"lesspipe" | b"lesspipe.sh", _) => vec![b"LESSOPEN", b"LESSCLOSE"],
+        // `dmsetup(8)`, `--nameprefixes`
+        (b"dmsetup", rest) if rest.contains(&&b"--nameprefixes"[..]) => vec![
+            b"DM_NAME",
+            b"DM_UUID",
+            b"DM_VG_NAME",
+            b"DM_LV_NAME",
+            b"DM_LV_LAYER",
+        ],
+        _ => return None,
+    };
+    Some(names.into_iter().map(<[u8]>::to_vec).collect())
+}
+
+/// The variables that have something in them for sure where this has succeeded, or
+/// where it has failed: `[ -n "$x" ]`, `[[ $x && $y ]]`, and `[ -z "$x" ]`.
+fn has_something(pipe: &Pipe, succeeds: bool) -> Vec<&[u8]> {
+    let [Node {
+        kind: Kind::Simple(sets, words),
+        ..
+    }] = &pipe.parts[..]
+    else {
+        return Vec::new();
+    };
+    let own = |word: &Word| word.plain().unwrap_or_default().to_vec();
+    let asks: Vec<Vec<u8>> = words.iter().map(own).collect();
+    let inner = match (asks.first().map(Vec::as_slice), asks.last()) {
+        (Some(b"[" | b"[["), Some(last)) if last.starts_with(b"]") => &words[1..words.len() - 1],
+        (Some(b"test"), _) => &words[1..],
+        _ => return Vec::new(),
+    };
+    // `"$x"`, and no more.
+    fn of(word: &Word) -> Option<&[u8]> {
+        let one = match &word.0[..] {
+            [Part::Together(parts)] => &parts[..],
+            parts => parts,
+        };
+        match one {
+            [Part::Value(name, How::Plain, _)] => Some(name),
+            _ => None,
+        }
+    }
+    let one = |asked: &'_ [Word]| -> Option<usize> {
+        let first = asked.first()?.plain();
+        let wanted = succeeds != pipe.is_not;
+        match (asked.len(), first) {
+            (1, None) if wanted => Some(0),
+            (2, Some(b"-n")) if wanted => Some(1),
+            (2, Some(b"-z")) if !wanted => Some(1),
+            _ => None,
+        }
+    };
+    let is_and = |word: &Word| word.plain() == Some(b"&&");
+    let parts: Vec<&[Word]> = inner.split(is_and).collect();
+    if !sets.is_empty() || (parts.len() > 1 && succeeds == pipe.is_not) {
+        return Vec::new();
+    }
+    let found = parts.into_iter().filter_map(|part| of(&part[one(part)?]));
+    found.collect()
+}
+
+/// The same for the last of these commands, as `if` asks for it.
+fn has_something_after(list: &List, succeeds: bool) -> Vec<&[u8]> {
+    let Some(last) = list.0.last() else {
+        return Vec::new();
+    };
+    if !last.rest.iter().all(|next| next.is_and == succeeds) {
+        return Vec::new();
+    }
+    let all = [&last.first].into_iter();
+    let all = all.chain(last.rest.iter().map(|next| &next.pipe));
+    all.flat_map(|pipe| has_something(pipe, succeeds)).collect()
+}
+
 /// The variables that a command of the shell gives another value.
 fn set_by(words: &[Word]) -> Vec<&[u8]> {
     let first = words.first().and_then(Word::plain).unwrap_or_default();
@@ -2511,7 +3177,12 @@ fn set_by(words: &[Word]) -> Vec<&[u8]> {
                 _ => Vec::new(),
             }
         }
-        b"read" | b"mapfile" | b"readarray" | b"getopts" | b"unset" => {
+        // The first one is what options there are.
+        b"getopts" => {
+            let names = rest.skip(1).take(1).filter_map(Word::plain);
+            names.chain([&b"OPTARG"[..], b"OPTIND"]).collect()
+        }
+        b"read" | b"mapfile" | b"readarray" | b"unset" => {
             let names = rest.filter_map(Word::plain);
             names.filter(|word| !word.starts_with(b"-")).collect()
         }
@@ -2521,6 +3192,10 @@ fn set_by(words: &[Word]) -> Vec<&[u8]> {
         }
         _ => Vec::new(),
     }
+}
+
+fn is_getopts(words: &[Word]) -> bool {
+    words.first().and_then(Word::plain) == Some(b"getopts")
 }
 
 /// `sh`, `sh -s`: one without a script or a text of its own.
@@ -2581,6 +3256,40 @@ fn fall_apart(value: &[u8], ends: fn(u8) -> bool) -> Vec<&[u8]> {
     }
     found.push(&value[begin..]);
     found
+}
+
+/// `/etc/{a,b}/c`: which part of a word has the braces, and what it is with each
+/// of the texts in them. All shells do this but the smallest, and nobody writes
+/// it for these.
+fn in_braces(word: &Word) -> Option<(usize, Vec<Vec<u8>>)> {
+    const MOST: usize = 64;
+    word.0.iter().enumerate().find_map(|(at, part)| {
+        let Part::Text(text) = part else {
+            return None;
+        };
+        for (begin, _) in text.iter().enumerate().filter(|(_, b)| **b == b'{') {
+            let (mut deep, mut from, mut all) = (0usize, begin + 1, Vec::new());
+            for (index, letter) in text.iter().enumerate().skip(begin + 1) {
+                match letter {
+                    b'{' => deep += 1,
+                    b',' if deep == 0 => {
+                        all.push(&text[from..index]);
+                        from = index + 1;
+                    }
+                    b'}' if deep > 0 => deep -= 1,
+                    b'}' if all.is_empty() || all.len() >= MOST => break,
+                    b'}' => {
+                        all.push(&text[from..index]);
+                        let (before, behind) = (&text[..begin], &text[index + 1..]);
+                        let whole = |own: &[u8]| [before, own, behind].concat();
+                        return Some((at, all.into_iter().map(whole).collect()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
+    })
 }
 
 /// `${x##*/}`, `${x%.sh}`

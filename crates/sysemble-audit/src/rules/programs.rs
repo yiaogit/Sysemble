@@ -20,17 +20,16 @@ use crate::text::{counted, listed, shown};
 use crate::tree::{join, name, split, tell, within, Found, Kind, Tree};
 
 /// Names of directories in which files are there to be read, by people or by
-/// other programs: the first line of an example may name anything, a module has
-/// one from the time when somebody started it to try it, and what a package adds
-/// to the reports of `apport` is read into that.
-const TO_BE_READ: &[&str] = &[
-    "doc",
-    "docs",
-    "example",
-    "examples",
-    "test",
-    "tests",
-    "testdata",
+/// other programs: the first line of an example may name anything, and whatever
+/// reads programs is tested with some for every processor.
+const EXAMPLES: &[&str] = &[
+    "doc", "docs", "example", "examples", "test", "tests", "testdata",
+];
+
+/// The same of scripts only: a module has a first line from the time when somebody
+/// started it to try it, and what a package adds to the reports of `apport` is
+/// read into that.
+const MODULES: &[&str] = &[
     "site-packages",
     "dist-packages",
     "node_modules",
@@ -94,12 +93,9 @@ struct LeftOut<'a> {
 
 impl<'a> LeftOut<'a> {
     fn of(facts: &'a Facts) -> LeftOut<'a> {
-        let started = facts.startup.started.iter();
-        let started = started.filter_map(|one| one.program.as_deref());
-        let scripts = facts.startup.scripts.iter().map(Vec::as_slice);
         LeftOut {
             tree: facts.tree,
-            started: started.chain(scripts).collect(),
+            started: facts.startup.runs().collect(),
             places: BTreeMap::new(),
             to_be_read: BTreeMap::new(),
             for_services: BTreeMap::new(),
@@ -109,9 +105,22 @@ impl<'a> LeftOut<'a> {
     }
 
     fn is_to_be_read(&mut self, path: &[u8]) -> bool {
+        self.is_below(path, &[EXAMPLES, MODULES])
+    }
+
+    /// Whether a compiled program is there for others to read it, such as what a
+    /// library for debuggers is tested with: `src/debug/elf/testdata`. One that lies
+    /// where everybody starts programs is none: `/opt/test/bin`.
+    fn is_an_example(&mut self, path: &[u8]) -> bool {
+        !is_for_everybody(path) && self.is_below(path, &[EXAMPLES])
+    }
+
+    /// Whether a directory on the way has one of these names, and nothing starts
+    /// what is there.
+    fn is_below(&mut self, path: &[u8], names: &[&'static [&'static str]]) -> bool {
         let mut on_the_way = split(path).0.split(|b| *b == b'/');
         let called = on_the_way.find_map(|part| {
-            let mut names = TO_BE_READ.iter();
+            let mut names = names.iter().copied().flatten();
             names.find(|name| name.as_bytes() == part)
         });
         let called = called.filter(|_| !self.started.contains(path));
@@ -139,8 +148,8 @@ impl<'a> LeftOut<'a> {
     /// have.
     fn is_for_another(&mut self, path: &[u8]) -> bool {
         let tree = self.tree;
-        let (mut all, called) = (GOES_THROUGH.iter(), tree.called(path));
-        let own = all.find(|(place, _)| within(&called, place.as_bytes()));
+        let mut all = GOES_THROUGH.iter();
+        let own = all.find(|(place, _)| tree.is_in(path, &[place]));
         let Some((place, by)) = own.filter(|_| !self.started.contains(path)) else {
             return false;
         };
@@ -155,6 +164,9 @@ impl<'a> LeftOut<'a> {
     }
 
     fn has(&mut self, path: &[u8], elf: Option<&Elf>) -> bool {
+        if elf.is_some() && self.is_an_example(path) {
+            return true;
+        }
         let place = foreign_place(self.tree, path, elf);
         let place = place.filter(|_| !self.started.contains(path));
         if let Some(place) = place {
@@ -379,8 +391,18 @@ fn no_programs() -> Verdict {
     Verdict::not_answered("not one program that could be read is on the disk")
 }
 
-/// The number that stands for no processor in a program's header.
-const NO_PROCESSOR: u16 = 0;
+/// Whether Linux runs on such a processor, by the numbers in the header of a
+/// program (`EM_…` in `elf.h`, and what each of the kernel's `arch/` asks for).
+/// The others are for a part of the machine: a graphics card, a small processor on
+/// a board, the programs that the kernel runs itself. And 0 is for none.
+fn can_be_a_systems(machine: u16) -> bool {
+    #[rustfmt::skip]
+    const KNOWN: &[u16] = &[
+        2, 3, 4, 6, 8, 10, 15, 18, 20, 21, 22, 40, 42, 43, 50, 62, 92, 93, 94, 113, 164, 183, 189,
+        195, 243, 252, 258, 0x9026,
+    ];
+    KNOWN.contains(&machine)
+}
 
 /// Without a finding, and why that is no defect:
 /// * a program for a processor this one runs too, as 32-bit programs of the
@@ -410,8 +432,9 @@ pub(crate) fn fit_the_machine(facts: &Facts) -> Verdict {
             continue;
         }
         // What a program goes through by itself, as Guile does with what it
-        // made of its scripts: these files name no processor.
-        if elf.machine == NO_PROCESSOR && !meta.starts() {
+        // made of its scripts, which name no processor, or hands on to the part of
+        // the machine that it is for.
+        if !can_be_a_systems(elf.machine) && !meta.starts() {
             of_none += 1;
             continue;
         }
@@ -468,7 +491,7 @@ pub(crate) fn fit_the_machine(facts: &Facts) -> Verdict {
     verdict = verdict.noting(by).noting(left_out.note());
     if of_none > 0 {
         verdict = verdict.noting(format!(
-            "{} for no processor left out: some program goes through them by itself.",
+            "{} for no processor that a system runs on left out: some program reads them itself.",
             counted(of_none, "file", "files"),
         ));
     }

@@ -443,7 +443,7 @@ impl Startup {
                 format!("in `{at}`, where it has mounted `{}`", mount.source)
             }
             (Some(at), None) => format!("in `{at}`"),
-            (None, _) => "in a directory that only the running system knows".to_string(),
+            (None, _) => "in a directory that is not known here".to_string(),
         };
         let says = format!(
             "`{by}` starts the system {into} and leaves this root behind (`{}`): what runs is not \

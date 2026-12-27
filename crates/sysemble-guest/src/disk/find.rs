@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use sysemble_audit::report::{self, Partition};
-use sysemble_audit::{kernel_lines, mounts_at_boot_with, Beside, KernelLine, PartitionId};
+use sysemble_audit::{
+    kernel_lines, mounts_at_boot_with, Beside, KernelLine, PartitionId, StartSoFar,
+};
 
 use super::device::Device;
 use super::fstab::{self, Line, Puts};
@@ -48,11 +50,18 @@ pub struct Mounted {
     said: BTreeSet<u32>,
     /// Subvolumes beside the root that no line of its fstab has mounted.
     left: Vec<Subvolume>,
-    /// Why what was put together is not what the system has when it runs.
+    /// Why what was put together is not what the system has when it runs, and
+    /// why it may be something else: a script asks for something first.
     unlike: Vec<String>,
+    pub perhaps: Vec<String>,
     /// What is on this disk and has its place in the system, and could not be
     /// put there: no rule about each file can say that nothing is wrong.
     pub left_out: Vec<String>,
+    /// The places of which it was said that something covers what is there, with
+    /// what it is and who says so.
+    covered: BTreeSet<[String; 3]>,
+    /// What was read of its start by now.
+    pub starts: StartSoFar,
 }
 
 /// A partition, or the whole of a disk without a table.
@@ -104,6 +113,32 @@ struct Inside {
     beside: Vec<Subvolume>,
     /// What the boot loaders say that have their files in it.
     lines: Vec<KernelLine>,
+}
+
+/// What the system has at a place and could not be put there.
+struct Missing<'m> {
+    at: &'m str,
+    of: &'m str,
+    /// Who says so, and when it does not come to it.
+    says: &'m str,
+    why: &'m str,
+    is_here: bool,
+    /// Only where something is so.
+    may: bool,
+}
+
+impl<'m> Missing<'m> {
+    /// A partition of this disk.
+    fn of(at: &'m str, of: &'m str, why: &'m str) -> Missing<'m> {
+        Missing {
+            at,
+            of,
+            says: "",
+            why,
+            is_here: true,
+            may: false,
+        }
+    }
 }
 
 /// Choosing the root among the partitions that could be mounted.
@@ -393,7 +428,10 @@ impl Mounted {
             said: BTreeSet::new(),
             left: inside.beside,
             unlike,
+            perhaps: Vec::new(),
             left_out: Vec::new(),
+            covered: BTreeSet::new(),
+            starts: StartSoFar::default(),
         };
         let whole = std::slice::from_ref(whole);
         mounted.follow(device, work, whole, &[], Vec::new(), limits);
@@ -499,7 +537,10 @@ impl Mounted {
             said,
             left: inside.beside,
             unlike,
+            perhaps: Vec::new(),
             left_out: Vec::new(),
+            covered: BTreeSet::new(),
+            starts: StartSoFar::default(),
         };
         mounted.mounted_at(part.slice.number, "/");
         mounted.follow(device, work, parts, &without, usrs, limits);
@@ -606,8 +647,10 @@ impl Mounted {
             return false;
         };
         let number = part.slice.number;
-        if let Err(why) = self.tree.put(Path::new("/usr"), inside.alone) {
-            self.missing("/usr", &name_of(number), &why, true, limits);
+        let put = self.tree.put(Path::new("/usr"), inside.alone);
+        self.starts.is_put(&self.tree.root, "/usr");
+        if let Err(why) = put {
+            self.missing(&Missing::of("/usr", &name_of(number), &why), limits);
             self.said.insert(number);
             return false;
         }
@@ -640,7 +683,7 @@ impl Mounted {
         limits: &mut Vec<String>,
     ) {
         for round in 0.. {
-            let all = mounts_at_boot_with(&self.tree.root, &self.beside);
+            let all = mounts_at_boot_with(&self.tree.root, &self.beside, &mut self.starts);
             let mut lines: Vec<Line> = all.into_iter().map(Line::from).collect();
             let own_disk = fstab::own_disk(&lines).map(str::to_string);
             lines.retain(|line| !done.contains(line));
@@ -681,10 +724,10 @@ impl Mounted {
             }
             return;
         }
-        let says = match &line.by {
-            Some(by) => format!(", as `{by}` says"),
-            None => String::new(),
-        };
+        let by = line.by.as_ref();
+        let by = by.map(|by| format!(", as `{by}` says"));
+        let only = line.only.as_ref().map(|only| format!(", but {only}"));
+        let says = by.unwrap_or_default() + &only.unwrap_or_default();
         let part = line
             .partition(&self.ids, own_disk)
             .and_then(|number| parts.iter().find(|part| part.slice.number == number));
@@ -692,15 +735,19 @@ impl Mounted {
             (Puts::Nothing, _) => {
                 // It is on the disk, for whoever has the disk; the system that
                 // runs finds an empty directory there.
-                if !line.at_boot() || !self.tree.has_something_at(&line.at) {
+                if !line.at_boot() || !self.tree.has_files_at(&line.at) {
                     return;
                 }
                 if fstab::is_for_files_that_stay(&line.at) {
-                    self.unlike.push(format!(
+                    let why = format!(
                         "it covers `{}` with a {} in memory{says}, and what it puts there then is not on the disk",
                         line.at, line.kind
-                    ));
-                } else {
+                    );
+                    match line.only {
+                        Some(_) => self.perhaps.push(why),
+                        None => self.unlike.push(why),
+                    }
+                } else if self.is_new(line) {
                     limits.push(format!(
                         "there are files at `{}` that the system covers when it starts, with a {} in memory{says}; they were looked at all the same",
                         line.at, line.kind
@@ -728,28 +775,31 @@ impl Mounted {
             Puts::Layers(layers) => layers.iter().any(|l| Path::new(l) == Path::new(&line.at)),
             _ => false,
         };
-        let covers = !shown && self.tree.has_something_at(&line.at);
+        let covers = !shown && self.tree.has_files_at(&line.at);
         let put = match (line.puts(), part) {
             (Puts::Nothing, _) => return,
             (Puts::Again { source, whole }, _) => self.tree.put_again(&source, &line.at, whole),
             (Puts::Layers(layers), _) => self.tree.put_layers(&layers, &line.at),
-            (Puts::Disk, None) if line.spec.starts_with('/') && !line.spec.starts_with("/dev/") => {
-                Err("it is a file with a file system in it".to_string())
-            }
-            (Puts::Disk, None) => Err("it is not on this disk".to_string()),
+            (Puts::Disk, None) => Err(self.what_is(line)),
             (Puts::Disk, Some(part)) if !part.readable => {
                 Err(format!("this machine cannot read it, {}", part.what()))
             }
             (Puts::Disk, Some(part)) => open(device, work, part, &line.options)
                 .and_then(|alone| self.tree.put(Path::new(&line.at), alone)),
         };
+        self.starts.is_put(&self.tree.root, &line.at);
         match put {
             Ok(()) => {
                 if covers {
-                    limits.push(format!(
+                    let says = format!(
                         "there are files at `{}` that the system covers when it starts, with {of}{says}; they were not looked at",
                         line.at
-                    ));
+                    );
+                    if line.only.is_some() && fstab::is_for_files_that_stay(&line.at) {
+                        self.perhaps.push(says);
+                    } else if self.is_new(line) {
+                        limits.push(says);
+                    }
                 }
                 if let Some(part) = part {
                     let number = part.slice.number;
@@ -761,8 +811,15 @@ impl Mounted {
                 }
             }
             Err(why) => {
-                let here = self.is_here(line, part);
-                self.missing(&line.at, &format!("{of}{says}"), &why, here, limits);
+                let missing = Missing {
+                    at: &line.at,
+                    of: &of,
+                    says: &says,
+                    why: &why,
+                    is_here: self.is_here(line, part),
+                    may: line.only.is_some(),
+                };
+                self.missing(&missing, limits);
                 if let Some(part) = part {
                     self.said.insert(part.slice.number);
                 }
@@ -781,18 +838,51 @@ impl Mounted {
         }
     }
 
-    /// What the system has at `at` could not be put there. Where there is
-    /// something else on the disk, that was looked at instead. Of another disk
-    /// or machine it is only said; what is `here` belongs to what is judged.
-    fn missing(&mut self, at: &str, of: &str, why: &str, here: bool, limits: &mut Vec<String>) {
+    /// Whether nothing was said yet of what this covers. A script that tries it
+    /// twice says it twice.
+    fn is_new(&mut self, line: &Line) -> bool {
+        let by = line.by.clone().unwrap_or_default();
+        let of = if line.kind == "tmpfs" {
+            &line.kind
+        } else {
+            &line.spec
+        };
+        self.covered.insert([line.at.clone(), of.clone(), by])
+    }
+
+    /// What it is that a line mounts and that is no partition of this disk.
+    fn what_is(&self, line: &Line) -> String {
+        let is_a_path = line.spec.starts_with('/') && !line.spec.starts_with("/dev/");
+        match fstab::inside(&self.tree.root, &line.spec).filter(|_| is_a_path) {
+            // `mergerfs`, `bindfs`
+            Some(place) if place.is_dir() => format!(
+                "it is a directory, and what shows of it there is up to a program (`{}`)",
+                line.kind
+            ),
+            Some(_) => "it is a file with a file system in it".to_string(),
+            None => "it is not on this disk".to_string(),
+        }
+    }
+
+    /// Where there is something else on the disk, that was looked at instead. Of
+    /// another disk or machine it is only said; what is here belongs to what is
+    /// judged.
+    fn missing(&mut self, its: &Missing, limits: &mut Vec<String>) {
+        let Missing {
+            at, of, says, why, ..
+        } = its;
         if self.tree.has_something_at(at) {
-            self.unlike.push(format!(
-                "it mounts {of} at `{at}`, over what was looked at there, and that could not be followed: {why}"
-            ));
+            let why = format!(
+                "it mounts {of} at `{at}`{says}, over what was looked at there, and that could not be followed: {why}"
+            );
+            match its.may {
+                true => self.perhaps.push(why),
+                false => self.unlike.push(why),
+            }
             return;
         }
-        let said = format!("`{at}` ({of}) was not looked at: {why}");
-        if here {
+        let said = format!("`{at}` ({of}{says}) was not looked at: {why}");
+        if its.is_here {
             self.left_out.push(said.clone());
         }
         limits.push(said);
@@ -828,10 +918,11 @@ impl Mounted {
             let number = part.slice.number;
             let put =
                 open(device, work, part, &[]).and_then(|alone| self.tree.put(Path::new(at), alone));
+            self.starts.is_put(&self.tree.root, at);
             match put {
                 Ok(()) => self.mounted_at(number, at),
                 Err(why) => {
-                    self.missing(at, &name_of(number), &why, true, limits);
+                    self.missing(&Missing::of(at, &name_of(number), &why), limits);
                     self.said.insert(number);
                 }
             }

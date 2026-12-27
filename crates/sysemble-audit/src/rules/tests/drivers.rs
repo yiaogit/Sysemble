@@ -167,7 +167,7 @@ fn a_mount_nobody_can_place_takes_no_answer_from_the_drivers() {
         "#!/bin/sh\nmount /dev/vdb1 \"$1\"\n",
     );
     let limits = little.limits().join("\n");
-    assert!(limits.contains("only known once they run"), "{limits}");
+    assert!(limits.contains("only known once it runs"), "{limits}");
     let answer = answer(&little);
     let what: Vec<&str> = answer.findings.iter().map(|one| &one.what[..]).collect();
     assert_eq!(what, ["udf"]);
@@ -621,6 +621,60 @@ fn a_driver_that_every_start_loads_needs_nobody_to_ask_for_it() {
     little.file("/sbin/mkinitfs", 0o755, "#!/bin/sh\n");
     assert_eq!(with(&little, RULE), ["rds"]);
     assert!(why(&little, RULE).contains("at every start, for `/boot/cmdline.txt` says so"));
+}
+
+/// A script that goes through a list loads what stands in that, and one that
+/// asks somebody else loads what only the running system knows.
+#[test]
+fn a_driver_from_a_list_of_a_script_is_loaded_too() {
+    let with_a_script = |script: &str| {
+        let little = with_modules(&["rds"]);
+        little
+            .file(&format!("{PLACE}/modules.alias"), 0o644, "# none\n")
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{script}\n"))
+            .file(
+                "/etc/ours/list",
+                0o644,
+                "# ours\nloop max_loop=9\nrds x=1\n",
+            )
+            .file("/etc/ours/names", 0o644, "loop\nrds\n")
+            .tools();
+        little
+    };
+    for script in [
+        "while read name more; do modprobe \"$name\" $more; done < /etc/ours/list",
+        "while read -r line; do modprobe $line; done </etc/ours/list",
+        "grep -v '^#' /etc/ours/list | while read name more; do modprobe $name; done",
+        "for name in $(cat /etc/ours/names); do modprobe -q $name; done",
+        "cat /etc/ours/names | xargs modprobe -a",
+        "modprobe -a $(cat /etc/ours/names)",
+        "insmod /lib/modules/$(uname -r)/kernel/rds.ko",
+        "bring() { modprobe $1; }\nbring rds",
+    ] {
+        assert_eq!(with(&with_a_script(script), RULE), ["rds"], "{script}");
+    }
+    for script in [
+        "while read name more; do echo $name; done < /etc/ours/list",
+        "bring() { modprobe rds; }\necho bring",
+        "for name in $(cat /etc/ours/names); do modprobe -r $name; done",
+    ] {
+        assert_eq!(with(&with_a_script(script), RULE), ["pass"], "{script}");
+    }
+    for script in [
+        "for name in $(own-tool); do modprobe $name; done",
+        "own-tool | while read name; do modprobe $name; done",
+        "modprobe $(cat /run/driver)",
+    ] {
+        let little = with_a_script(script);
+        assert_eq!(with(&little, RULE), ["not_answered"], "{script}");
+        let note = answer(&little).note.unwrap_or_default();
+        let says = "loads a driver whose name is not known here: `modprobe $";
+        assert!(note.contains(says), "{script}: {note}");
+    }
+    // That list is read by itself.
+    let little = with_a_script("while read name; do modprobe $name; done < /etc/modules");
+    little.file("/etc/modules", 0o644, "loop\n");
+    assert_eq!(with(&little, RULE), ["pass"]);
 }
 
 /// The words the boot loader gives to the kernel.

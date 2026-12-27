@@ -257,6 +257,77 @@ fn push(out: &mut Vec<u8>, option: &[u8], value: Option<&[u8]>, is_plain: bool) 
     }
 }
 
+/// What `getopts` finds next.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Next {
+    /// What its variable has in it then, and what `OPTARG` has, with whether that
+    /// is so for sure.
+    pub name: Vec<u8>,
+    pub value: Option<(Vec<u8>, bool)>,
+    /// Where it goes on: at which word, from 1 on, and at which letter of it.
+    pub at: (usize, usize),
+    /// There was one.
+    pub is_one: bool,
+}
+
+/// `getopts ab: x`, for the words that it looks through: `word` says each one with
+/// its marks, nothing behind the last one, and nothing at all where nobody knows.
+/// So does this.
+pub(super) fn next_option(
+    known: &[u8],
+    word: impl Fn(usize) -> Option<Option<(Vec<u8>, bool)>>,
+    (index, letter): (usize, usize),
+) -> Option<Next> {
+    let ends = |index: usize| Next {
+        name: b"?".to_vec(),
+        value: None,
+        at: (index, 1),
+        is_one: false,
+    };
+    let Some((own, true)) = word(index)? else {
+        return word(index)?.is_none().then(|| ends(index));
+    };
+    if letter == 1 {
+        match &own[..] {
+            [MARK, ..] => return None,
+            b"--" => return Some(ends(index + 1)),
+            [b'-', _, ..] => {}
+            _ => return Some(ends(index)),
+        }
+    }
+    let option = *own.get(letter).filter(|option| **option != MARK)?;
+    let is_last = own.len() == letter + 1;
+    let behind = match is_last {
+        true => (index + 1, 1),
+        false => (index, letter + 1),
+    };
+    // With `:` in front it leaves it to the script to say what is wrong.
+    let is_silent = known.starts_with(b":");
+    let itself = is_silent.then(|| (vec![option], true));
+    let found = known
+        .iter()
+        .position(|own| *own == option && option != b':');
+    let (name, value, at) = match found {
+        None => (b'?', itself, behind),
+        Some(at) if known.get(at + 1) != Some(&b':') => (option, None, behind),
+        Some(_) if !is_last => (
+            option,
+            Some((own[letter + 1..].to_vec(), true)),
+            (index + 1, 1),
+        ),
+        Some(_) => match word(index + 1)? {
+            Some(value) => (option, Some(value), (index + 2, 1)),
+            None => (if is_silent { b':' } else { b'?' }, itself, (index + 1, 1)),
+        },
+    };
+    Some(Next {
+        name: vec![name],
+        value,
+        at,
+        is_one: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

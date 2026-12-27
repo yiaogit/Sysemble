@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::servers::{self, ALIASES, LOGS};
 use super::shell::{Command, Variables};
 use super::systemd::words;
-use super::{Happens, How, Reader};
+use super::{Happens, How, Reader, Terminal};
 use crate::facts::mounts::unit_of;
 use crate::text::{fits, shown};
 use crate::tree::{join, name, tell};
@@ -60,9 +60,10 @@ const fn or_there(mut hook: Hook, there: &'static [&'static str]) -> Hook {
 }
 
 const UDEV: &[&str] = super::udev::CALLED;
-const NETWORK: &str = "the network changes";
+pub(super) const NETWORK: &str = "the network changes";
 pub(super) const DEVICE: &str = "a device appears or goes away";
-const TIME: &str = "its time has come";
+pub(super) const BY_THE_KERNEL: &str = "the kernel asks for it";
+pub(super) const TIME: &str = "its time has come";
 const CONNECTS: &str = "somebody connects to it";
 pub(super) const UPDATES: &str = "packages are brought up to date";
 pub(super) const IMAGES: &str = "the system is brought up to date";
@@ -123,7 +124,7 @@ const HOOKS: &[Hook] = &[
     hook(&["systemd-sysctl", "sysctl"], "", &["/etc/sysctl.d/*.conf", "/usr/local/lib/sysctl.d/*.conf", "/usr/lib/sysctl.d/*.conf", "/lib/sysctl.d/*.conf", "/etc/sysctl.conf"], Own(settings)),
     hook(&["systemd-binfmt"], "somebody starts a file of that kind", &["/etc/binfmt.d/*.conf", "/usr/local/lib/binfmt.d/*.conf", "/usr/lib/binfmt.d/*.conf", "/lib/binfmt.d/*.conf"], Own(interpreters)),
     or_there(hook(&["request-key"], "the kernel asks for a key", &["/etc/request-key.conf", "/etc/request-key.d/*.conf"], Own(keys)), &["request-key"]),
-    or_there(hook(&[], "the kernel asks for it", OF_THE_KERNEL, Run), OF_THE_KERNEL),
+    or_there(hook(&[], BY_THE_KERNEL, OF_THE_KERNEL, Run), OF_THE_KERNEL),
     or_there(hook(&["mount", "systemd"], "", &["/etc/fstab"], Own(mounting)), &["mount"]),
     or_there(hook(&["systemd"], "", &["/etc/crypttab", "/etc/veritytab", "/etc/integritytab"], Own(encrypted)), &["cryptsetup", "/usr/lib/systemd/systemd-cryptsetup"]),
     hook(&["dbus-daemon", "dbus-broker", "dbus-broker-launch"], "somebody asks for it over the bus", &["/etc/dbus-1/system-services/*.service",
@@ -243,19 +244,51 @@ const BY_THE_FIRST_PROGRAM: &[&str] = &[
 
 /// Whether something is started by what stands in a file at this path.
 pub(crate) fn is_a_way(path: &[u8]) -> bool {
-    let fits = |pattern: &&str| {
-        let mut parts = path.split(|b| *b == b'/');
-        let mut patterns = pattern.as_bytes().split(|b| *b == b'/');
-        loop {
-            match (patterns.next(), parts.next()) {
-                (None, None) => return true,
-                (Some(pattern), Some(part)) if fits(pattern, part) => {}
-                _ => return false,
-            }
-        }
-    };
     let of_hooks = HOOKS.iter().flat_map(|hook| hook.files);
-    BY_THE_FIRST_PROGRAM.iter().chain(of_hooks).any(fits)
+    let mut all = BY_THE_FIRST_PROGRAM.iter().chain(of_hooks);
+    all.any(|pattern| is_like(pattern, path))
+}
+
+fn is_like(pattern: &str, path: &[u8]) -> bool {
+    let mut parts = path.split(|b| *b == b'/');
+    let mut patterns = pattern.as_bytes().split(|b| *b == b'/');
+    loop {
+        match (patterns.next(), parts.next()) {
+            (None, None) => return true,
+            (Some(pattern), Some(part)) if fits(pattern, part) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// The keys that all programs look for in this file that read it here, where they
+/// look for nothing else.
+fn its_keys(path: &[u8]) -> Option<Vec<&'static str>> {
+    let is_one = |pattern: &&str| is_like(pattern, path);
+    let mut keys: Vec<&str> = Vec::new();
+    for hook in HOOKS.iter().filter(|hook| hook.files.iter().any(is_one)) {
+        match hook.how {
+            Keys(own) | Named(own) => keys.extend(own),
+            _ => return None,
+        }
+    }
+    let is_plain = !keys.is_empty() && !BY_THE_FIRST_PROGRAM.iter().any(is_one);
+    is_plain.then_some(keys)
+}
+
+/// Whether a file like this one is read whatever its permissions, for the keys
+/// in it.
+pub(super) fn goes_by_keys(path: &[u8]) -> bool {
+    its_keys(path).is_some()
+}
+
+/// Of a text for this file what may start something.
+pub(super) fn what_counts(path: &[u8], text: &[u8]) -> Vec<u8> {
+    let Some(keys) = its_keys(path) else {
+        return text.to_vec();
+    };
+    let lines = plain_lines(text).filter(|line| behind(line, &keys).is_some());
+    lines.collect::<Vec<_>>().join(&b'\n')
 }
 
 /// Services that count only where they are switched on, and rules for what a
@@ -434,6 +467,7 @@ impl Reader<'_> {
                     How {
                         as_root: true,
                         when,
+                        terminal: Terminal::when(when),
                         ..How::default()
                     },
                 );
@@ -636,7 +670,8 @@ impl Reader<'_> {
                     _ => None,
                 });
                 if let Some(user) = user.map(<[u8]>::to_vec) {
-                    self.profile_of(&user, how);
+                    let by = self.found.started.last().map(|one| one.by.clone());
+                    self.logs_in(&by.unwrap_or_default(), &user, how);
                 }
             }
             _ => {}

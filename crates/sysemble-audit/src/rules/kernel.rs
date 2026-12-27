@@ -48,6 +48,14 @@ fn is_no_linux(facts: &Facts, path: &[u8]) -> bool {
         && head[0x20e..] == [0, 0]
 }
 
+/// What a rule about the kernel says of a system that has none.
+pub(super) fn without_a_kernel(facts: &Facts, more: &str) -> Verdict {
+    match facts.kernels.no_kernels.first() {
+        Some(says) => Verdict::not_answered(says),
+        None => Verdict::not_applicable(format!("{NO_KERNEL}{more}")),
+    }
+}
+
 /// Without a finding, and why that is no defect:
 /// * a kernel without modules, when its configuration names none or is not
 ///   there, and no modules are on the disk: it does without, and the note names
@@ -61,10 +69,8 @@ pub(crate) fn has_its_modules(facts: &Facts) -> Verdict {
     let kernels = &facts.kernels;
     let modules = &kernels.modules;
     if kernels.kernels.is_empty() {
-        return Verdict::not_applicable(match modules.len() {
-            0 => NO_KERNEL.to_string(),
-            _ => format!("{NO_KERNEL} There are modules: their kernel comes from elsewhere."),
-        });
+        let more = " There are modules: their kernel comes from elsewhere.";
+        return without_a_kernel(facts, if modules.is_empty() { "" } else { more });
     }
     let mut findings = Vec::new();
     // By what they are packed with, where that is not read here.

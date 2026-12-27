@@ -11,7 +11,7 @@ use super::startup::made::{What, Written};
 use super::startup::shell::{unmarked, At, MARK};
 use super::startup::Started;
 use super::unpackers::{fills, Fills};
-use crate::text::has_pattern;
+use crate::text::{fits, has_pattern};
 use crate::tree::{join, made_later, name, split, within, Tree};
 
 /// Those that are followed.
@@ -145,10 +145,21 @@ pub(super) fn targets(started: &[Started]) -> Targets {
             all.mounted.push(at);
             continue;
         }
-        if is_harmless(program, rest) && ![&b"mkdir"[..], b"touch"].contains(&program) {
+        if mounts::adds_nothing(one) {
+            continue;
+        }
+        let makes = [&b"mkdir"[..], b"touch", b"checkpath"].contains(&program);
+        if is_harmless(program, rest) && !makes {
             continue;
         }
         let plain: Vec<&Vec<u8>> = rest.iter().filter(|word| !word.starts_with(b"-")).collect();
+        let is_a_directory = |word: &Vec<u8>| word.starts_with(b"-") && word.contains(&b'd');
+        let program = match program {
+            // `install -d a b`, and what the scripts of OpenRC have for it.
+            b"install" if rest.iter().any(is_a_directory) => b"mkdir",
+            b"checkpath" => b"mkdir",
+            program => program,
+        };
         match program {
             b"cp" | b"mv" | b"ln" | b"install" | b"rsync" | b"scp" => {
                 let Some((into, sources)) = plain.split_last() else {
@@ -203,6 +214,63 @@ pub(super) fn targets(started: &[Started]) -> Targets {
     all.made.sort();
     all.made.dedup();
     all
+}
+
+/// Whether a command makes just this, and not only something that it may put
+/// anywhere: `mkdir -p "$d"` before `mount … "$d"`. Of `touch "$1"` nothing is
+/// known but that something is made.
+pub(super) fn makes(started: &[Started], path: &[u8]) -> bool {
+    targets(started).made.iter().any(|target| match target {
+        Target::Path(own) if has_pattern(own) => has_a_name(own) && fits(own, path),
+        Target::Path(own) => own == path,
+        Target::Below(_) => false,
+    })
+}
+
+/// The command of the start that takes a file away or makes it empty, and one
+/// that is run each time before any other: `rm -f /etc/ssh/ssh_host_*`.
+pub(crate) fn taken_away<'s>(started: &'s [Started], path: &[u8]) -> Option<&'s Started> {
+    let takes = |one: &&Started| {
+        let is_then = one.when.is_of_the_start() && one.as_root && one.root.is_empty();
+        if !is_then || one.uncalled || one.is_not_there {
+            return false;
+        }
+        let words = match one.open.is_empty() {
+            true => &one.words,
+            false => &one.open,
+        };
+        let went = one.went.as_deref();
+        let is_it = |word: &[u8], and_below: bool| {
+            let target = path_of(word, went).filter(|target| is_known(target));
+            target.is_some_and(|target| fits(&target, path) || (and_below && within(path, &target)))
+        };
+        // `> /etc/machine-id`
+        let mut into = one.into.iter().zip(&one.goes);
+        if into.any(|(word, goes)| goes.at == At::New && goes.is_out && is_it(word, false)) {
+            return true;
+        }
+        let takes = |word: &Vec<u8>| [&b"rm"[..], b"unlink", b"shred"].contains(&name(word));
+        let Some(own) = words.iter().position(takes) else {
+            return false;
+        };
+        let (options, rest): (Vec<&Vec<u8>>, Vec<&Vec<u8>>) = words[own + 1..]
+            .iter()
+            .partition(|word| word.starts_with(b"-"));
+        let is_deep = |word: &&Vec<u8>| match word.starts_with(b"--") {
+            true => word[..] == b"--recursive"[..],
+            false => word.contains(&b'r') || word.contains(&b'R'),
+        };
+        let and_below = name(&words[own]) == b"rm" && options.iter().any(is_deep);
+        rest.into_iter().any(|word| is_it(word, and_below))
+    };
+    let all: Vec<&Started> = started.iter().filter(takes).collect();
+    let each_time = all.iter().find(|one| one.only.is_none());
+    each_time.or(all.first()).copied()
+}
+
+/// Whether anything is known of where something is made: `/etc/*`, and not `/*`.
+pub(super) fn has_a_name(target: &[u8]) -> bool {
+    target.iter().any(u8::is_ascii_alphanumeric)
 }
 
 /// `/etc/$x` as a pattern.
@@ -372,7 +440,7 @@ impl Puts<'_, '_> {
             return;
         };
         let new = before.zip(Edits::read(words));
-        let new = new.and_then(|(text, told)| self.work.edited(&told.script, told.extended, &text));
+        let new = new.and_then(|(text, told)| self.work.edited(&told.script, told.how, &text));
         self.found.push((path, new.map(What::Text), false));
     }
 

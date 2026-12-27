@@ -81,6 +81,8 @@ pub struct Line {
     pub options: Vec<String>,
     /// The file that says so, when it is not the fstab.
     pub by: Option<String>,
+    /// Why it may not come to it: `only where …`, by a branch of a script.
+    pub only: Option<String>,
 }
 
 impl From<BootMount> for Line {
@@ -94,6 +96,7 @@ impl From<BootMount> for Line {
             },
             options: its.options,
             by: (its.by != "/etc/fstab").then_some(its.by),
+            only: its.only,
         }
     }
 }
@@ -157,27 +160,41 @@ impl Line {
     fn is_virtual(&self) -> bool {
         const KINDS: &[&str] = &[
             "autofs",
+            "binder",
             "binfmt_misc",
             "bpf",
             "cgroup",
             "cgroup2",
             "configfs",
+            "cpuset",
             "debugfs",
             "devpts",
             "devtmpfs",
             "efivarfs",
+            "functionfs",
             "fusectl",
+            "gadgetfs",
             "hugetlbfs",
             "mqueue",
+            "nfsd",
+            "nsfs",
+            "openpromfs",
+            "oprofilefs",
             "proc",
             "pstore",
             "ramfs",
+            "resctrl",
+            "rpc_pipefs",
             "securityfs",
             "selinuxfs",
+            "smackfs",
+            "spufs",
             "sysfs",
             "tmpfs",
             "tracefs",
+            "usbdevfs",
             "usbfs",
+            "xenfs",
         ];
         self.kind == "swap" || KINDS.contains(&self.kind.as_str())
     }
@@ -249,6 +266,7 @@ pub fn of_the_kernel(root: &str, ids: &[PartitionId]) -> Option<u32> {
         kind: String::new(),
         options: Vec::new(),
         by: None,
+        only: None,
     };
     if let [PartitionId { number: 0, .. }] = ids {
         // A disk without a table is its own only part.

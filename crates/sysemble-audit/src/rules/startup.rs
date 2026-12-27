@@ -13,6 +13,7 @@ use crate::facts::loader::{command, Loaders};
 use crate::facts::search::{self, Word};
 use crate::facts::startup::decides;
 use crate::facts::startup::hooks::{self, plain_lines};
+use crate::facts::startup::starts::{ends_it, is_many_in_one, only_speaks, says_when};
 use crate::facts::startup::{is_shell, stat_below, How, Started, TOLD_SO};
 use crate::facts::Facts;
 use crate::text::{counted, listed, sentence, shown};
@@ -199,55 +200,6 @@ fn connects_a_shell(words: &[Vec<u8>]) -> bool {
         .any(|word| has(word, &network) && has(word, &shell))
 }
 
-/// Commands that speak of a program without starting it.
-const ONLY_SPEAK: &[&str] = &[
-    "true",
-    "false",
-    "echo",
-    "printf",
-    "logger",
-    "kill",
-    "killall",
-    "killall5",
-    "pkill",
-    "pidof",
-    "pgrep",
-    "ps",
-    "grep",
-    "egrep",
-    "sed",
-    "awk",
-    "test",
-    "[",
-    "[[",
-    "which",
-    "type",
-    "rm",
-    "ls",
-    "cat",
-    "chmod",
-    "chown",
-    "ln",
-    "cp",
-    "mv",
-    "mkdir",
-    "touch",
-    "exit",
-    "return",
-    "einfo",
-    "ebegin",
-    "eend",
-    "ewarn",
-    "eerror",
-    "status_of_proc",
-    "pidofproc",
-    "killproc",
-    "systemctl",
-    "update-rc.d",
-    "chkconfig",
-    "start-stop-daemon-stop",
-];
-
 /// Whether it starts a program that runs code it is told in a word.
 fn is_an_interpreter(one: &Started) -> bool {
     let runs = one.program.as_deref().map(name);
@@ -268,33 +220,37 @@ pub(crate) fn no_remote_shell(facts: &Facts) -> Verdict {
         on_disk: OnceCell::new(),
         buffer: Vec::new(),
         unread: Vec::new(),
+        handed: BTreeSet::new(),
     };
     let mut findings = Vec::new();
     let mut seen = BTreeSet::new();
     let mut started = search.handed_out(&startup.started);
     // One that is started each time says more than the same in a branch.
     started.sort_by_key(|(one, ..)| one.only.is_some());
-    let conditional = units_with_conditions(facts);
-    for (one, server, Gives { why, severity }) in started {
+    for (index, (one, server, Gives { why, severity })) in started.iter().enumerate() {
         let what = format!("{}: {server}", shown(&one.by));
         if seen.insert(what.clone()) {
             let when = match one.when.text() {
                 Some(when) => format!(" It is started when {when}."),
                 None => String::new(),
             };
+            // In another branch the same can be started as well.
+            let same = started[index..].iter().filter(|(other, its, gives)| {
+                (&other.by, its, &gives.why) == (&one.by, server, why) && other.when == one.when
+            });
+            let same: Vec<&Started> = same.map(|(one, ..)| *one).collect();
             let only = match &one.only {
-                Some(only) if only.starts_with("only") => format!(" It is started {only}."),
-                Some(only) => format!(" {}", sentence(only)),
-                None => String::new(),
+                Some(only) if !only.starts_with("only") => says_when(only),
+                _ => startup
+                    .only_together(&same, None)
+                    .map_or(String::new(), |only| says_when(&only)),
             };
-            let asks = match conditional.contains(&one.by[..]) {
-                true => " It is started only if the conditions in its unit are met.",
-                false => "",
-            };
+            let asks = startup.conditions_of(one).says();
+            let asks = asks.map_or(String::new(), |only| says_when(&only));
             let made = made_at_the_start(facts, &one.by);
             let why = format!("{why}{when}{only}{asks}{made}");
             let mut finding = finding(what, why);
-            finding.severity = severity;
+            finding.severity = *severity;
             findings.push(finding);
         }
     }
@@ -329,6 +285,15 @@ pub(crate) fn no_remote_shell(facts: &Facts) -> Verdict {
     }
     let mut verdict = Verdict::of(findings).without(&startup.unseen);
     verdict = verdict.without(&search.unread).without(&unsure);
+    if !search.handed.is_empty() {
+        let handed: Vec<&String> = search.handed.iter().collect();
+        verdict = verdict.noting(format!(
+            "{} what comes over the network to a program: {}. What it does with that was not \
+             looked at.",
+            counted(handed.len(), "command hands", "commands hand"),
+            listed(&handed, 3)
+        ));
+    }
     let writers: Vec<String> = startup.writers.iter().map(|path| shown(path)).collect();
     if !writers.is_empty() {
         verdict = verdict.noting(format!(
@@ -439,7 +404,7 @@ fn servers_on_disk(facts: &Facts) -> Vec<String> {
             if there() {
                 found.insert(server);
             }
-        } else if [&b"busybox"[..], b"toybox"].contains(&its) && entry.meta.starts() {
+        } else if is_many_in_one(its) && entry.meta.starts() {
             // It has a list of their names in it.
             let Ok(file) = facts.tree.open(&entry.path) else {
                 continue;
@@ -453,11 +418,6 @@ fn servers_on_disk(facts: &Facts) -> Vec<String> {
         }
     }
     found.into_iter().map(str::to_string).collect()
-}
-
-/// Programs that are many in one: that a name is in one of them says nothing.
-fn is_many_in_one(called: &[u8]) -> bool {
-    called.starts_with(b"busybox") || called == b"toybox"
 }
 
 /// What a name is a part of.
@@ -554,6 +514,8 @@ struct Search<'f> {
     /// For the files that are searched, one after the other.
     buffer: Vec<u8>,
     unread: Vec<String>,
+    /// Programs that get what comes over the network, and are no shells.
+    handed: BTreeSet<String>,
 }
 
 /// What a command gives to somebody on the network, and how much that weighs
@@ -642,7 +604,60 @@ fn listens(connector: &[u8], words: &[Vec<u8>]) -> bool {
         || words
             .iter()
             .filter(is_letters)
-            .any(|word| word.contains(&b'l'))
+            // toybox writes it large, where it goes on listening.
+            .any(|word| word.contains(&b'l') || word.contains(&b'L'))
+}
+
+/// All that stands in the words of a connector, each by itself: `EXEC:"su -",pty`
+/// and `--sh-exec "/bin/bash -i"` have a whole command in one word.
+fn parts_of(words: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let is_between = |b: &u8| matches!(b, b':' | b',') || b.is_ascii_whitespace();
+    let parts = words.iter().flat_map(|word| word.split(is_between));
+    parts
+        .filter(|part| !part.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// The program that a connector starts for each connection, where its words say
+/// so: `nc(1)`, `ncat(1)`, `socat(1)`, `tcpsvd(8)`.
+fn started_for_each(connector: &[u8], words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let first = |word: &[u8]| parts_of(&[word.to_vec()]).into_iter().next();
+    let is_told = |word: &Vec<u8>| {
+        let kind = word.split(|b| *b == b':').next().unwrap_or_default();
+        let kind = kind.to_ascii_lowercase();
+        word.contains(&b':') && [&b"exec"[..], b"system", b"shell"].contains(&&kind[..])
+    };
+    let of_nc = [&b"-e"[..], b"-c", b"--exec", b"--sh-exec"];
+    match name(connector) {
+        b"socat" => {
+            let word = words.iter().find(|word| is_told(word))?;
+            first(word.splitn(2, |b| *b == b':').nth(1)?)
+        }
+        b"tcpsvd" | b"tcpserver" | b"websocketd" => {
+            words.iter().find(|word| word.starts_with(b"/")).cloned()
+        }
+        _ => {
+            let at = words.iter().position(|word| of_nc.contains(&&word[..]))?;
+            first(words.get(at + 1)?)
+        }
+    }
+}
+
+/// Whether one of these lets somebody in who has to say who he is: `login`, and
+/// `su` for anybody but root. For root `su` is a shell.
+fn asks_who(parts: &[Vec<u8>], as_root: bool) -> bool {
+    let has = |called: &[u8]| parts.iter().any(|part| name(part) == called);
+    has(b"login") && !parts.iter().any(|part| part == b"-f") || has(b"su") && !as_root
+}
+
+/// Whether one of these is a shell, or becomes one without asking for anything.
+fn is_a_way_in(parts: &[Vec<u8>], as_root: bool) -> bool {
+    let has = |called: &[u8]| parts.iter().any(|part| name(part) == called);
+    let is_told = |word: &[u8]| parts.iter().any(|part| part == word);
+    parts.iter().any(|part| is_shell(name(part)))
+        || has(b"login") && is_told(b"-f")
+        || has(b"su") && as_root && !is_told(b"-c")
 }
 
 impl<'f> Search<'f> {
@@ -785,7 +800,8 @@ impl<'f> Search<'f> {
 
     /// Whether the program a word names is on the disk: only that one can be
     /// started.
-    fn is_there(&self, one: &Started, word: &[u8]) -> bool {
+    fn is_there(&self, one: &Started, at: usize) -> bool {
+        let word = &one.words[at][..];
         let program = one.program.as_deref().map(name);
         if program.is_some_and(|its| its == name(word) || is_many_in_one(its)) {
             return true;
@@ -832,7 +848,13 @@ impl Search<'_> {
             let why = "Code in this command connects a shell with the network.";
             return Some((shown(name(first)), why.into()));
         }
-        if called(first, ONLY_SPEAK) {
+        if only_speaks(first) || ends_it(one) {
+            return None;
+        }
+        // What a script of the same name tells the server stands in it.
+        let startup = &self.facts.startup;
+        let is_a_script = |program: &Vec<u8>| startup.only_has_the_name(program);
+        if one.program.as_ref().is_some_and(is_a_script) {
             return None;
         }
         let server = |word: &[u8]| {
@@ -842,7 +864,7 @@ impl Search<'_> {
         let words = one.words.iter().enumerate();
         let known = words
             .clone()
-            .find(|(_, word)| server(word) && self.is_there(one, word));
+            .find(|(at, word)| server(word) && self.is_there(one, *at));
         // Under another name: a link that leads to one of them.
         let known = known.map(|(at, word)| (at, &word[..])).or_else(|| {
             let program = one.program.as_deref().filter(|program| server(program))?;
@@ -851,57 +873,51 @@ impl Search<'_> {
         let (at, word) = known?;
         let server = shown(name(word));
         let after = &one.words[at + 1..];
-        let shells = |words: &[Vec<u8>]| words.iter().any(|word| is_shell(name(word)));
         if called(word, CONNECTORS) && !goes_to_the_network(word, after) {
             return None;
         }
         if called(word, CONNECTORS) {
             // Behind it is a program to start for each connection.
-            let behind = after
-                .iter()
-                .find(|word| called(word, PLAIN_LOGINS))
-                .map(|word| shown(name(word)));
+            let parts = parts_of(after);
+            let behind = parts.iter().find(|word| called(word, PLAIN_LOGINS));
             if is_only_here(after) {
                 return None;
             }
-            if let Some(login) = behind {
+            let given = is_a_way_in(&parts, one.as_root);
+            let login = behind.map(|word| shown(name(word)));
+            let login = login.or_else(|| {
+                let asks = !given && asks_who(&parts, one.as_root);
+                asks.then(|| server.clone())
+            });
+            if let Some(login) = login {
                 let why = "It takes logins over the network without encryption.";
                 return Some((login, why.into()));
             }
-            // `EXEC:/bin/sh,pty`
-            let parts = |word: &'_ Vec<u8>| -> Vec<Vec<u8>> {
-                let parts = word.split(|b| matches!(b, b':' | b',' | b' ')).skip(1);
-                parts.map(<[u8]>::to_vec).collect()
+            if !given && !piped {
+                let handed = started_for_each(word, after);
+                self.handed.extend(handed.map(|program| {
+                    format!("{} for {server} in {}", shown(&program), shown(&one.by))
+                }));
+                return None;
+            }
+            let words: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+            let gives = match script_of(&words).filter(|_| given) {
+                Some(script) => Gives {
+                    why: format!(
+                        "It hands what comes over the network to `{script}`, without a password: \
+                         what that does with it was not looked at."
+                    ),
+                    severity: Some(Severity::Medium),
+                },
+                None if listens(word, after) => {
+                    "It connects a shell with the network: whoever reaches it needs no password."
+                        .into()
+                }
+                None => "It connects a shell with another machine by itself: whoever has that one \
+                         has this shell, without a password."
+                    .into(),
             };
-            let inside: Vec<Vec<u8>> = after.iter().flat_map(parts).collect();
-            let given = shells(after) || shells(&inside);
-            let words = |words: &[Vec<u8>]| {
-                let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
-                script_of(&words)
-            };
-            let script = words(after).or_else(|| words(&inside));
-            return (given || piped).then(|| {
-                let gives = match script {
-                    Some(script) if given => Gives {
-                        why: format!(
-                            "It hands what comes over the network to `{script}`, without a \
-                             password: what that does with it was not looked at."
-                        ),
-                        severity: Some(Severity::Medium),
-                    },
-                    _ if listens(word, after) => {
-                        "It connects a shell with the network: whoever reaches it needs no \
-                         password."
-                            .into()
-                    }
-                    _ => {
-                        "It connects a shell with another machine by itself: whoever has that one \
-                          has this shell, without a password."
-                            .into()
-                    }
-                };
-                (server, gives)
-            });
+            return Some((server, gives));
         }
         if called(word, WEB_SHELLS) {
             let letters = |options: &[&str]| {

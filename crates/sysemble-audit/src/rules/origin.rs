@@ -1,13 +1,15 @@
 //! Where every file comes from.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::files::{first_of, read_whole, NAMED};
 use super::programs::other_systems;
 use super::{finding, Verdict};
+use crate::catalogue::Severity;
 use crate::facts::contents::Content;
+use crate::facts::kernel::UBOOT;
 use crate::facts::loader::command;
-use crate::facts::packages::{is_of_a_database, LOOKED_IN};
 use crate::facts::{is_linked, Facts};
 use crate::report::Finding;
 use crate::text::{counted, fits, listed, meant, shown};
@@ -35,10 +37,10 @@ const NOT_THE_SYSTEMS: &[&str] = &[
 ];
 
 /// What the rule passes by, by the lists here; behind it stand the files that
-/// tools make. All of a note has room for 400 letters.
+/// tools make.
 const NOT_LOOKED_AT: &str = "Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch \
-                             space; in `/etc` and `/var` what nobody loads or starts; what \
-                             package managers keep";
+                             space; in `/etc` and `/var` all that is no program, settings that \
+                             the start goes by among it; what package managers keep";
 
 /// Each directory there is named after what it was built from.
 const NAMED_AFTER_THEIR_SOURCE: &[&str] = &["/nix/store", "/gnu/store"];
@@ -84,19 +86,27 @@ fn made_from_others(path: &[u8]) -> bool {
         b".compiled",
         b"locale-archive",
         b"hwdb.bin",
-        // The list of manuals in each directory that has some: `install-info`.
+        // The list of manuals in each directory that has some: `install-info`,
+        // and `makewhatis` of two kinds.
         b"/info/dir",
         b"/info/dir.old",
+        b"/man/mandoc.db",
+        b"/man/whatis",
+        b"encodings.dir",
         b"fonts.dir",
         b"fonts.scale",
         b"/.uuid",
         b"ls-R",
     ];
-    let of_the_boot = |start: &&[u8]| within(path, b"/boot") && called.starts_with(start);
     let of_a_kernel = within(path, b"/usr/lib/modules") || within(path, b"/lib/modules");
+    // An initial memory disk lies where the boot loader finds it, or beside the
+    // modules of its kernel: `uInitrd-6.6`, `initramfs.img`.
+    let is_read_first = of_a_kernel || within(path, b"/boot") || within(path, b"/efi");
+    let small = called.to_ascii_lowercase();
+    let is_a_memory_disk = |word: &&[u8]| small.windows(word.len()).any(|part| part == *word);
     ends.iter().any(|end| path.ends_with(end))
         || (called.starts_with(b"modules.") && of_a_kernel)
-        || [&b"initrd"[..], b"initramfs"].iter().any(of_the_boot)
+        || is_read_first && [&b"initrd"[..], b"initramfs"].iter().any(is_a_memory_disk)
         || of_the_types(path)
 }
 
@@ -146,10 +156,49 @@ const PROGRAMS_MADE_BY: &[(&str, &str)] = &[
     ("/var/lib/dracut/console-setup-dir/bin/setupcon", "setupcon"),
     ("/boot/vmlinuz-0-rescue-*", "dracut"),
     ("/boot/.vmlinuz-0-rescue-*", "dracut"),
-    // Modules it builds for each kernel, from the source that a package brought.
-    ("/lib/modules/*/updates/dkms/*.ko*", "dkms"),
-    ("/usr/lib/modules/*/updates/dkms/*.ko*", "dkms"),
 ];
+
+/// The modules that `dkms` has built from the source that a package brought: for
+/// which kernel, and each one's name. It keeps one of each, and puts another one
+/// among those of the kernel: in which directory goes by the distribution, so
+/// that says nothing of who made what is in it.
+fn built_by_dkms(facts: &Facts) -> HashSet<(Vec<u8>, Vec<u8>)> {
+    let mut tree_of_its_own = b"/var/lib/dkms".to_vec();
+    let more = facts
+        .tree
+        .glob(b"/etc/dkms/framework.conf.d/*.conf", &mut Vec::new());
+    for file in std::iter::once(b"/etc/dkms/framework.conf".to_vec()).chain(more) {
+        let text = facts.tree.says(&file, 1 << 20, &mut Vec::new());
+        for line in text.unwrap_or_default().split(|b| *b == b'\n') {
+            if let Some(place) = line.trim_ascii().strip_prefix(b"dkms_tree=") {
+                let place = place.iter().filter(|b| !b"\"'".contains(b));
+                tree_of_its_own = place.copied().collect();
+            }
+        }
+    }
+    let pattern = join(&tree_of_its_own, b"*/*/*/*/module/*.ko*");
+    let kept = facts.tree.glob(&pattern, &mut Vec::new());
+    let kept = kept.iter().filter_map(|path| {
+        // `<name>/<version>/<kernel>/<processor>/module/<file>`
+        let kernel = path.rsplit(|b| *b == b'/').nth(3)?;
+        Some((kernel.to_vec(), a_modules_name(name(path))?.to_vec()))
+    });
+    kept.collect()
+}
+
+/// `zfs` for `zfs.ko.xz`: each may be packed otherwise.
+fn a_modules_name(file: &[u8]) -> Option<&[u8]> {
+    let at = file.windows(3).position(|part| part == b".ko")?;
+    matches!(file.get(at + 3), None | Some(b'.')).then_some(&file[..at])
+}
+
+/// The kernel that a module lies among those of, and its name.
+fn as_a_module(path: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let places = [&b"/usr/lib/modules/"[..], b"/lib/modules/"];
+    let below = places.iter().find_map(|place| path.strip_prefix(*place))?;
+    let kernel = below.split(|b| *b == b'/').next()?;
+    Some((kernel.to_vec(), a_modules_name(name(path))?.to_vec()))
+}
 
 /// The program that makes a file, where it is on the disk.
 fn made_by(facts: &Facts, list: &[(&str, &str)], path: &[u8]) -> bool {
@@ -159,14 +208,121 @@ fn made_by(facts: &Facts, list: &[(&str, &str)], path: &[u8]) -> bool {
 }
 
 /// What a tool that puts images together writes down about one, in a directory
-/// with its own name: `/usr/lib/sysimage/tdnf/history.db`.
+/// that is called after it: `/usr/lib/sysimage/tdnf/history.db`,
+/// `/usr/lib/sysimage/rpm-ostree-base-db`.
 fn is_about_the_image(facts: &Facts, path: &[u8]) -> bool {
     let below = path.strip_prefix(b"/usr/lib/sysimage/").unwrap_or_default();
-    let tool = below
-        .iter()
-        .position(|b| *b == b'/')
-        .map(|end| &below[..end]);
-    tool.is_some_and(|tool| command(facts.tree, tool).is_some())
+    let Some(end) = below.iter().position(|b| *b == b'/') else {
+        return false;
+    };
+    let called = &below[..end];
+    let brought = |name: &[u8]| {
+        let program = command(facts.tree, name);
+        program.is_some_and(|program| facts.packages.owns(&program))
+    };
+    let mut ends = (0..end).filter(|at| called[*at] == b'-');
+    command(facts.tree, called).is_some() || ends.any(|end| brought(&called[..end]))
+}
+
+/// What programs of packages name of the directories that are called like them:
+/// `rpm-ostree` writes `/usr/share/rpm-ostree/treefile.json`. One may have made
+/// such a file, or it reads what somebody else put there, and nothing on the disk
+/// says which.
+#[derive(Default)]
+struct NamedByPrograms(HashMap<Vec<u8>, Vec<Vec<u8>>>);
+
+impl NamedByPrograms {
+    /// The program that names this file.
+    fn which(&mut self, facts: &Facts, path: &[u8]) -> Option<String> {
+        let slashes: Vec<usize> = (0..path.len()).filter(|at| path[*at] == b'/').collect();
+        slashes.windows(2).rev().find_map(|two| {
+            let directory = &path[two[0] + 1..two[1]];
+            let named = self.0.entry(directory.to_vec());
+            let named = named.or_insert_with(|| NamedByPrograms::ask(facts, directory));
+            let from_there = &path[two[0] + 1..];
+            let is_named = named.iter().any(|one| one.starts_with(from_there));
+            is_named.then(|| shown(directory))
+        })
+    }
+
+    /// What this program has in itself that begins with its own name and a slash.
+    /// Where one text ends and the next one begins, not every program shows.
+    fn ask(facts: &Facts, program: &[u8]) -> Vec<Vec<u8>> {
+        const MOST: u64 = 256 * 1024 * 1024;
+        const LONGEST: usize = 256;
+        let real = command(facts.tree, program).filter(|real| facts.packages.owns(real));
+        let text = real.and_then(|real| facts.tree.says(&real, MOST, &mut Vec::new()));
+        let text = text.unwrap_or_default();
+        let start = [program, b"/"].concat();
+        let all = text.windows(start.len()).enumerate();
+        let all = all.filter(|(_, part)| *part == start);
+        all.map(|(at, _)| text[at..text.len().min(at + LONGEST)].to_vec())
+            .collect()
+    }
+}
+
+/// What the boot loaders here go by, wherever they have it, and the directories
+/// that are called like them: their tools write all that, or somebody did, and
+/// nobody can say which. By the menus that were read for what they tell the
+/// kernel.
+#[derive(Default)]
+struct OfBootLoaders {
+    files: HashSet<Vec<u8>>,
+    directories: Vec<Vec<u8>>,
+}
+
+impl OfBootLoaders {
+    fn of(facts: &Facts) -> OfBootLoaders {
+        /// What lies beside the menu of one: its own parts, and what else it reads.
+        const BESIDE: [(&str, &[u8]); 3] = [
+            ("extlinux", b"ldlinux.sys"),
+            ("extlinux", b"ldlinux.c32"),
+            ("firmware", b"config.txt"),
+        ];
+        let mut found = OfBootLoaders::default();
+        let told = facts.kernel_line.told();
+        // What is built into a kernel or stands in the settings of the system is
+        // no menu.
+        let no_loader = ["kernel", "kernel-install", "device tree"];
+        for one in told
+            .iter()
+            .filter(|one| !no_loader.contains(&&one.loader[..]))
+        {
+            let Ok(menu) = facts.tree.resolve(&meant(&one.by)) else {
+                continue;
+            };
+            let directory = split(&menu).0;
+            let beside = BESIDE.iter().filter(|(loader, _)| *loader == one.loader);
+            let beside = beside.map(|(_, file)| join(directory, file));
+            found.files.extend(beside);
+            // The firmware of a board has no directory: `/boot/firmware` is where its
+            // partition is, with kernels and all else on it.
+            let is_a_program = one.loader != "firmware";
+            let is_its_own = is_a_program && name(directory) == one.loader.as_bytes();
+            if is_its_own && !found.directories.iter().any(|known| known == directory) {
+                found.directories.push(directory.to_vec());
+            }
+            found.files.insert(menu);
+        }
+        found
+    }
+
+    /// The directory of theirs that this file is in.
+    fn directory(&self, path: &[u8]) -> Option<&[u8]> {
+        let mut all = self.directories.iter().map(Vec::as_slice);
+        all.find(|directory| within(path, directory))
+    }
+
+    /// Whether it is one of theirs that lies among other files, or something that
+    /// was made for U-Boot, which has a head of its own in front.
+    fn has(&self, facts: &Facts, path: &[u8]) -> bool {
+        let is_for_u_boot = || {
+            let mut mark = [0; UBOOT.len()];
+            let file = facts.tree.open(path);
+            file.is_ok_and(|file| file.read_exact_at(&mut mark, 0).is_ok()) && mark == *UBOOT
+        };
+        self.files.contains(path) || facts.tree.is_in(path, &["/boot", "/efi"]) && is_for_u_boot()
+    }
 }
 
 /// The files that the system uses as swap space by its table of mounts: nothing
@@ -180,14 +336,20 @@ fn swap_files(facts: &Facts) -> HashSet<Vec<u8>> {
         .collect()
 }
 
-/// The source of a file Python makes: `x/__pycache__/a.cpython-312.pyc` comes
-/// from `x/a.py`.
+/// The source of a file that was compiled from another one: Python makes
+/// `x/__pycache__/a.cpython-312.pyc` of `x/a.py`. Its older versions put `a.pyc`
+/// or `a.pyo` beside it, and so do others: the name of the source, and one more
+/// letter. Emacs makes `a.elc` of `a.el`, Lua `a.luac` of `a.lua`.
 pub(super) fn compiled_from(path: &[u8]) -> Option<Vec<u8>> {
     let (directory, called) = split(path);
-    let stem = called.strip_suffix(b".pyc")?;
-    let above = directory.strip_suffix(b"/__pycache__")?;
-    let module = stem.split(|b| *b == b'.').next()?;
-    Some(join(above, &[module, b".py"].concat()))
+    if let Some(above) = directory.strip_suffix(b"/__pycache__") {
+        let stem = called.strip_suffix(b".pyc")?;
+        let module = stem.split(|b| *b == b'.').next()?;
+        return Some(join(above, &[module, b".py"].concat()));
+    }
+    let source = called.strip_suffix(b"c").or(called.strip_suffix(b"o"))?;
+    let end = source.rsplit(|b| *b == b'.').next()?;
+    (end.len() >= 2 && end.len() < source.len()).then(|| join(directory, source))
 }
 
 /// Files with the content of one that a package has: a script of the package
@@ -262,11 +424,13 @@ fn is_the_same(facts: &Facts, one: &[u8], other: &[u8]) -> bool {
 ///   one when a start script reads it in;
 /// * a file tools make from others (caches, lists of modules, what a boot loader
 ///   is made of): its source is asked, and the note says how many there are.
-///   What the kernel could start is none of them;
+///   Whether one did stands in what it has written down itself, where it does:
+///   `dkms` keeps one of each module, and a script of a package names what it
+///   makes and takes away again. What the kernel could start is none of them;
 /// * a package manager's own lists and scripts, but not a program among them;
 /// * the swap space of the system, where that is a file;
-/// * what is another system's inside of this one: that has its own packages, and
-///   the note names it;
+/// * what is another system's inside of this one, or describes it right beside it:
+///   that has its own packages, and the note names it;
 /// * a link, a pipe, a device: there is no content that could be out of date.
 ///
 /// That a package registers a file says nothing of what is in it now, which
@@ -274,12 +438,15 @@ fn is_the_same(facts: &Facts, one: &[u8], other: &[u8]) -> bool {
 pub(crate) fn every_file(facts: &Facts) -> Verdict {
     let system = facts.look.system;
     let packages = &facts.packages;
-    if let Some((_, why)) = packages.unread.first() {
+    let unread = packages.unread.first().map(|(_, why)| why);
+    let nothing_else = system.is_none() && packages.read.is_empty();
+    if let Some(why) = unread.filter(|_| nothing_else) {
         return Verdict::not_answered(&format!("where files come from cannot be said: {why}"));
     }
-    if system.is_none() && packages.read.is_empty() {
+    if nothing_else {
         return Verdict::not_applicable(format!(
-            "There is no declaration that says where files come from, and {LOOKED_IN}."
+            "There is no declaration that says where files come from, and {}.",
+            packages.not_found()
         ));
     }
     let of_the_system = files_of_the_system(facts);
@@ -288,11 +455,39 @@ pub(crate) fn every_file(facts: &Facts) -> Verdict {
         return Verdict::not_answered("not one program or library is on the disk");
     }
     let findings = if files.iter().any(|(_, known)| *known) {
-        let mut findings = unclaimed(facts.tree, files);
-        for (path, of) in &of_the_system.programs_like {
-            let path = shown(path);
-            if let Some(one) = findings.iter_mut().find(|one| one.what == path) {
-                one.why = format!("{} It is a copy of `{}`.", one.why, shown(of));
+        let mut findings = unclaimed(facts.tree, &of_the_system);
+        of_the_system.say_what_they_are_like(&mut findings);
+        let in_scripts = LazyCell::new(|| facts.packages.places_in_scripts(facts.tree));
+        for one in &mut findings {
+            let path = meant(&one.what);
+            let more = of_a_repository(facts.tree, &path).or_else(|| {
+                let (package, named) = in_scripts.whose(facts.tree, &path)?;
+                let what = match named.len() + 1 >= path.len() {
+                    true => "this".to_string(),
+                    false => format!("`{}`", shown(&named)),
+                };
+                Some(format!(
+                    "A script of the package `{package}` names {what}: that may have made it."
+                ))
+            });
+            if let Some(more) = more {
+                one.why = format!("{} {more}", one.why);
+            }
+        }
+        // No tool that is meant here makes a program.
+        let mut by_programs = NamedByPrograms::default();
+        for one in findings.iter_mut().filter(|one| one.below == 0) {
+            let path = meant(&one.what);
+            if of_the_system.programs.contains(&path[..]) {
+                continue;
+            }
+            if let Some(tool) = by_programs.which(facts, &path) {
+                let more = format!(
+                    "`{tool}`, a program of a package, names this file itself: that may have made \
+                     it."
+                );
+                one.why = format!("{} {more}", one.why);
+                one.severity = Some(Severity::Low);
             }
         }
         findings
@@ -321,6 +516,18 @@ pub(crate) fn every_file(facts: &Facts) -> Verdict {
             ..finding("/", why)
         }]
     };
+    // One that nobody accounts for can stand where nothing was read; the others are
+    // accounted for all the same.
+    let unsure = unread.filter(|_| !findings.is_empty()).map(|why| {
+        let places: Vec<&String> = findings.iter().map(|one| &one.what).collect();
+        let places = listed(&places, NAMED);
+        format!("whether a package brought {places} cannot be said: {why}")
+    });
+    let findings = if unsure.is_some() {
+        Vec::new()
+    } else {
+        findings
+    };
     let gone = gone(facts);
     let gone = match gone.len() {
         0 => String::new(),
@@ -341,6 +548,7 @@ pub(crate) fn every_file(facts: &Facts) -> Verdict {
     };
     // What starts at boot is looked at wherever it is.
     let verdict = Verdict::of(findings).without(&facts.startup.unseen);
+    let verdict = verdict.without(unsure.as_slice());
     read_whole(facts, verdict)
         .noting(gone)
         .noting(of_the_system.left_out())
@@ -351,7 +559,7 @@ pub(crate) fn every_file(facts: &Facts) -> Verdict {
 /// What a declaration's components have to name: paths, and directories with a
 /// slash at their end where that says all.
 pub(crate) fn without_origin(facts: &Facts) -> Vec<String> {
-    unclaimed(facts.tree, &files_of_the_system(facts).all)
+    unclaimed(facts.tree, &files_of_the_system(facts))
         .into_iter()
         .map(|finding| finding.what)
         .collect()
@@ -369,18 +577,48 @@ struct Files<'a> {
     /// How many were left out because tools make them from others, and how many
     /// of these are in each place that boot loaders fill.
     made: usize,
-    of_boot_loaders: BTreeMap<&'static str, usize>,
-    /// How many are copies of files of a package.
-    copies: usize,
+    of_boot_loaders: BTreeMap<String, usize>,
+    /// The copies of files of a package.
+    copies: HashSet<Vec<u8>>,
     /// Programs that are copies, and of what: somebody has to account for these
     /// all the same.
     programs_like: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// All programs that nobody accounts for, and modules of the kernel.
+    programs: HashSet<&'a [u8]>,
 }
 
 impl Files<'_> {
+    /// Somebody has to account for a program that is a copy of one that a package
+    /// has. Whoever does wants to know that it is one.
+    fn say_what_they_are_like(&self, findings: &mut [Finding]) {
+        for one in findings {
+            let path = meant(&one.what);
+            if one.below == 0 {
+                if let Some(of) = self.programs_like.get(&path) {
+                    one.why = format!("{} It is a copy of `{}`.", one.why, shown(of));
+                }
+                continue;
+            }
+            let mut below = self.programs_like.range(path.clone()..);
+            let below: Vec<_> = below
+                .by_ref()
+                .take_while(|(copy, _)| copy.starts_with(&path))
+                .collect();
+            if let Some((copy, of)) = below.first() {
+                one.why = format!(
+                    "{} {} of programs of packages, as `{}` is of `{}`.",
+                    one.why,
+                    counted(below.len(), "of them is a copy", "of them are copies"),
+                    shown(&copy[path.len()..]),
+                    shown(of)
+                );
+            }
+        }
+    }
+
     /// What was not looked at, in words.
     fn left_out(&self) -> String {
-        let copies = match self.copies {
+        let copies = match self.copies.len() {
             0 => String::new(),
             many => format!(
                 "; {}",
@@ -391,7 +629,7 @@ impl Files<'_> {
             return format!("{NOT_LOOKED_AT}{copies}.");
         }
         // The tools of boot loaders fill these places.
-        let places: Vec<&&str> = self.of_boot_loaders.keys().collect();
+        let places: Vec<&String> = self.of_boot_loaders.keys().collect();
         let by_hand = match places.is_empty() {
             true => String::new(),
             false => format!(
@@ -405,10 +643,35 @@ impl Files<'_> {
     }
 }
 
+/// Where a directory is what `git` made of a repository: that says there from
+/// where it is.
+fn of_a_repository(tree: &Tree, path: &[u8]) -> Option<String> {
+    let directory = path.strip_suffix(b"/")?;
+    let own = directory.ends_with(b"/.git").then(|| directory.to_vec());
+    let settings = join(&own.unwrap_or_else(|| join(directory, b".git")), b"config");
+    let says = tree.says(&settings, 1 << 20, &mut Vec::new())?;
+    let mut lines = says.split(|b| *b == b'\n');
+    let from = lines.find_map(|line| {
+        let (key, value) = line.split_at(line.iter().position(|b| *b == b'=')?);
+        (key.trim_ascii() == b"url").then(|| shown(value[1..].trim_ascii()))
+    })?;
+    Some(format!(
+        "They are what `git` got from `{from}`, by what `{}` says.",
+        shown(&settings)
+    ))
+}
+
 fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
     let packages = &facts.packages;
     let claimed = |path: &[u8]| packages.owns(path) || facts.claims.has(path);
-    let of_a_database = |path: &[u8]| is_of_a_database(&facts.tree.called(path));
+    // A file can have several names, and a package knows one of them.
+    let entries = facts.walk.entries.iter();
+    let several = entries.filter(|entry| entry.meta.is_file() && entry.meta.links > 1);
+    let several = several.filter(|entry| claimed(&entry.path));
+    let several: HashSet<(u64, u64)> = several.map(|entry| entry.meta.place).collect();
+    let is_another_name =
+        |entry: &Entry| entry.meta.links > 1 && several.contains(&entry.meta.place);
+    let of_a_database = |path: &[u8]| packages.keeps(facts.tree, path);
     let (mut programs, mut linked) = (HashSet::new(), HashSet::new());
     let mut for_others = HashSet::new();
     for (index, content) in &facts.contents.programs {
@@ -430,15 +693,11 @@ fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
         let file = facts.tree.open(path);
         file.is_ok_and(|file| file.read_at(&mut mark, 0).is_ok()) && &mark == b"#!"
     };
-    let started: HashSet<&[u8]> = facts
-        .startup
-        .started
-        .iter()
-        .filter_map(|one| one.program.as_deref())
-        .chain(facts.startup.scripts.iter().map(Vec::as_slice))
-        .chain(facts.startup.first.runs.as_deref())
-        .collect();
+    let started: HashSet<&[u8]> = facts.startup.runs().collect();
     let swap = swap_files(facts);
+    let of_boot_loaders = OfBootLoaders::of(facts);
+    let of_dkms = LazyCell::new(|| built_by_dkms(facts));
+    let beside_a_system = beside_other_systems(facts);
     let mut found = Files::default();
     let mut unknown_programs: HashSet<&[u8]> = HashSet::new();
     for (index, entry) in facts.walk.entries.iter().enumerate() {
@@ -447,7 +706,8 @@ fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
             continue;
         }
         let path = &entry.path[..];
-        let starts = started.contains(path) && (entry.meta.starts() || begins_like_one(path));
+        let runs = || entry.meta.starts() || begins_like_one(path);
+        let starts = started.contains(path) && (facts.startup.is_given_to_run(path) || runs());
         if !starts && facts.is_of_another_system(path) || swap.contains(path) {
             continue;
         }
@@ -461,28 +721,52 @@ fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
             continue;
         }
         let its_name = &facts.tree.called(path)[..];
+        // What describes a system inside of this one belongs to whoever keeps that.
+        if !programs.contains(&index) && beside_a_system.contains(split(path).0) {
+            continue;
+        }
         if !packages.read.is_empty() {
-            let mut places = OF_BOOT_LOADERS.iter();
-            let place = places.find(|place| within(its_name, place.as_bytes()));
+            let place = facts
+                .tree
+                .place_of(path, OF_BOOT_LOADERS)
+                .map(str::as_bytes);
+            let place = place.or_else(|| of_boot_loaders.directory(path));
             if let Some(place) = place.filter(|_| !linked.contains(&index)) {
-                *found.of_boot_loaders.entry(place).or_default() += 1;
+                *found.of_boot_loaders.entry(shown(place)).or_default() += 1;
                 found.made += 1;
                 continue;
             }
             // No such tool makes a program.
             let is_a_program = programs.contains(&index);
-            let of_a_tool = made_from_others(its_name)
-                || is_about_the_image(facts, its_name)
-                || made_by(facts, MADE_BY, its_name);
-            if of_a_tool && !is_a_program || made_by(facts, PROGRAMS_MADE_BY, its_name) {
+            let of_a_tool = || {
+                made_from_others(its_name)
+                    || made_by(facts, MADE_BY, its_name)
+                    || !claimed(path)
+                        && (is_about_the_image(facts, its_name)
+                            || of_boot_loaders.has(facts, path)
+                            || packages.have_a_script_for(facts.tree, path))
+            };
+            let is_built = || {
+                let module = as_a_module(its_name).filter(|_| !claimed(path));
+                module.is_some_and(|module| of_dkms.contains(&module))
+            };
+            let is_made = !is_a_program && of_a_tool()
+                || made_by(facts, PROGRAMS_MADE_BY, its_name)
+                || is_built();
+            if is_made {
                 found.made += 1;
                 continue;
             }
         }
-        // `x.conf` is made from `x.conf.in` beside it.
+        // `x.conf` is made from `x.conf.in` beside it. A source can be there by a
+        // link.
         let raw = [path, b".in"].concat();
         let sources = [compiled_from(path), Some(raw)];
-        let known = claimed(path) || sources.iter().flatten().any(|source| claimed(source));
+        let mut sources = sources.into_iter().flatten();
+        let has_an_origin = |source: Vec<u8>| {
+            claimed(&source) || facts.tree.resolve(&source).is_ok_and(|real| claimed(&real))
+        };
+        let known = claimed(path) || is_another_name(entry) || sources.any(has_an_origin);
         found.all.push((entry, known));
         // What the firmware or a boot loader starts is no program of this
         // system, though it may look like one.
@@ -490,15 +774,37 @@ fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
         if !known && runs_here && !within(its_name, b"/boot") {
             unknown_programs.insert(path);
         }
+        // A module is one of the kernel's.
+        let is_code = programs.contains(&index) || starts || as_a_module(its_name).is_some();
+        if !known && is_code {
+            found.programs.insert(path);
+        }
     }
     let unknown = found.all.iter().filter(|(_, known)| !known);
     let unknown: Vec<&Entry> = unknown.map(|(entry, _)| *entry).collect();
     let mut copies = copies(facts, &unknown);
     let programs = copies.extract_if(|path, _| unknown_programs.contains(&path[..]));
     found.programs_like = programs.collect();
-    found.copies = copies.len();
     for (entry, known) in &mut found.all {
         *known |= copies.contains_key(&entry.path);
+    }
+    found.copies = copies.into_keys().collect();
+    found
+}
+
+/// Directories with nothing in them but whole systems, and what whoever keeps
+/// these has written down about each: `/.snapshots/1` with the `info.xml` of the
+/// snapshot.
+fn beside_other_systems<'a>(facts: &'a Facts) -> HashSet<&'a [u8]> {
+    let mut found: HashSet<&[u8]> = HashSet::new();
+    let above = facts.other_roots.iter().map(|root| split(root).0);
+    found.extend(above.filter(|above| *above != b"/"));
+    let directories = facts.walk.entries.iter();
+    let directories = directories.filter(|entry| entry.meta.is_directory());
+    for entry in directories {
+        if !facts.other_roots.contains(&entry.path) {
+            found.remove(split(&entry.path).0);
+        }
     }
     found
 }
@@ -526,8 +832,12 @@ struct Directory<'a> {
     /// Files right in it that nobody claims.
     files: Vec<&'a [u8]>,
     directories: BTreeMap<&'a [u8], Directory<'a>>,
-    /// Something in it or below it has an origin.
+    /// Something in it or below it has an origin, and is no copy of a file of a
+    /// package.
     claimed: bool,
+    /// How many are such copies, right in it: a few of them say nothing of what
+    /// lies beside them.
+    copies: usize,
 }
 
 impl Directory<'_> {
@@ -538,6 +848,11 @@ impl Directory<'_> {
                 .values()
                 .map(Directory::count)
                 .sum::<usize>()
+    }
+
+    fn all_copies(&self) -> usize {
+        let below = self.directories.values().map(Directory::all_copies);
+        self.copies + below.sum::<usize>()
     }
 
     /// The names of the first files in it, seen from where `path` begins.
@@ -559,14 +874,19 @@ impl Directory<'_> {
         let called = tree.called(path);
         let holds = ONLY_HOLD.iter().any(|only| only.as_bytes() == &called[..]);
         let passes_on = self.files.is_empty() && (holds || self.directories.len() == 1);
-        if !self.claimed && count > 1 && !passes_on {
+        let copies = self.all_copies();
+        if !self.claimed && copies < count && count > 1 && !passes_on {
             let mut first = Vec::new();
             self.first(b"", &mut first);
-            let why = format!(
+            let mut why = format!(
                 "No component of the declaration and no package accounts for any of the {count} \
                  files below it: {}.",
                 first_of(&first, count)
             );
+            if copies > 0 {
+                let more = counted(copies, "more there is a copy", "more there are copies");
+                why.push_str(&format!(" {more} of packaged files."));
+            }
             findings.push(Finding {
                 below: count as u64,
                 ..finding(format!("{}/", shown(path)), why)
@@ -588,17 +908,20 @@ impl Directory<'_> {
 
 /// The files without an origin; a directory where none has one stands for all
 /// that is in it.
-fn unclaimed(tree: &Tree, files: &[(&Entry, bool)]) -> Vec<Finding> {
+fn unclaimed(tree: &Tree, files: &Files) -> Vec<Finding> {
     let mut root = Directory::default();
-    for (entry, known) in files {
+    for (entry, known) in &files.all {
+        let is_a_copy = files.copies.contains(&entry.path);
+        let claims = *known && !is_a_copy;
         let mut here = &mut root;
-        here.claimed |= known;
+        here.claimed |= claims;
         for part in split(&entry.path).0.split(|b| *b == b'/') {
             if !part.is_empty() {
                 here = here.directories.entry(part).or_default();
-                here.claimed |= known;
+                here.claimed |= claims;
             }
         }
+        here.copies += usize::from(is_a_copy);
         if !known {
             here.files.push(&entry.path);
         }

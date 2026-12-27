@@ -216,10 +216,15 @@ fn a_line_without_an_effect_is_no_defect() {
     assert!(with_settings(trusts, row).contains("IgnoreRhosts no"));
     // Without `xauth` the server passes no windows on.
     let row = "X11Forwarding";
+    const NOTHING: &str = "`X11Forwarding yes` passes nothing on";
     let little = with_ssh("X11Forwarding yes\n");
     assert_eq!(fares(&little, row), "held");
+    let note = answer(&little).note.unwrap_or_default();
+    assert!(note.contains(NOTHING), "{note}");
     little.file("/usr/bin/xauth", 0o755, linked().bytes());
     assert!(fares(&little, row).contains("X11Forwarding yes"));
+    let note = answer(&little).note.unwrap_or_default();
+    assert!(!note.contains(NOTHING), "{note}");
     let little = with_ssh("X11Forwarding yes\nXAuthLocation /opt/x/xauth\n");
     little.file("/usr/bin/xauth", 0o755, linked().bytes());
     assert_eq!(fares(&little, row), "held");
@@ -527,7 +532,7 @@ fn what_nobody_gives_the_server_is_no_open_question() {
         let is_open = found
             .note
             .unwrap_or_default()
-            .contains("only the running system knows");
+            .contains("nothing here says what stands for that");
         let why = fares(&little, "StrictModes");
         assert!(!why.contains("Nothing was found"), "{unit}: {why}");
         is_open
@@ -589,7 +594,7 @@ fn what_a_script_only_asks_for_is_no_open_question() {
             little.file("/etc/default/ssh", 0o644, settings);
         }
         let note = answer(&little).note.unwrap_or_default();
-        note.contains("only the running system knows")
+        note.contains("nothing here says what stands for that")
     };
     const READS: &str = "if test -f /etc/default/ssh; then\n    . /etc/default/ssh\nfi";
     assert!(!is_open(READS, None));
@@ -682,4 +687,268 @@ fn a_server_that_waits_or_listens_only_here_is_told_so() {
         );
     let why = fares(&little, "StrictModes");
     assert!(why.ends_with("(`StrictModes no`)."), "{why}");
+}
+
+/// A script that is called like the server only starts it, and what it tells it
+/// stands in it, or in the settings that it reads.
+#[test]
+fn a_script_that_is_called_like_the_server_is_none() {
+    const SCRIPT: &str = "/etc/rc.d/dropbear";
+    let little = |more: &str| {
+        let little = with_ssh("");
+        little
+            .remove("/usr/sbin/sshd")
+            .file("/opt/net/sbin/dropbearmulti", 0o755, linked().bytes())
+            .link("/usr/sbin/dropbear", "/opt/net/sbin/dropbearmulti")
+            .file(
+                "/etc/init.d/rcS",
+                0o755,
+                format!("#!/bin/sh\n{SCRIPT} start\n"),
+            )
+            .file("/etc/own/remote", 0o644, more)
+            .file(
+                SCRIPT,
+                0o755,
+                "#!/bin/sh\nMORE=\nON=yes\n. /etc/own/remote\n[ \"$ON\" = yes ] || exit 0\n\
+                 [ \"$1\" = start ] && start-stop-daemon -S -x /usr/sbin/dropbear -p /run/x.pid \
+                 -- -p 2222 $MORE\n",
+            );
+        little
+    };
+    let of = |more: &str, row: &str| fares(&little(more), row);
+    let root = of("", "PermitRootLogin");
+    let says = format!("`{SCRIPT}` starts Dropbear without `-w`");
+    assert!(root.contains(&says), "{root}");
+    assert_eq!(of("MORE='-w -s'\n", "PermitRootLogin"), "held");
+    assert_eq!(of("MORE='-w -s'\n", "PermitEmptyPasswords"), "held");
+    let blank = of("MORE=-wB\n", "PermitEmptyPasswords");
+    assert!(blank.contains("starts Dropbear with `-B`"), "{blank}");
+    // It is switched off there, and nothing is wrong with what does not run.
+    assert_eq!(of("ON=no\nMORE=-B\n", "PermitEmptyPasswords"), "not there");
+    // What only the running system knows is said.
+    let open = little("MORE=$(cat /proc/own)\n");
+    let note = answer(&open).note.unwrap_or_default();
+    assert!(
+        note.contains("to the SSH server, and nothing here says what stands for that"),
+        "{note}"
+    );
+}
+
+/// A command that ends the server, asks for it, or has its name in a path does
+/// not start it.
+#[test]
+fn what_only_speaks_of_the_server_does_not_start_it() {
+    const SAYS: &str = "Nothing was found that starts this server.";
+    let of = |script: &str| {
+        let little = with_ssh("StrictModes no\n");
+        for tool in ["mkdir", "killall", "systemctl", "install", "chown", "nice"] {
+            little.file(&format!("/usr/bin/{tool}"), 0o755, linked().bytes());
+        }
+        little
+            .file("/etc/own/remote", 0o644, "REMOTE=off\n")
+            .file("/etc/rc.d/sshd", 0o755, format!("#!/bin/sh\n{script}\n"))
+            .file(
+                "/etc/init.d/rcS",
+                0o755,
+                "#!/bin/sh\n/etc/rc.d/sshd start\n",
+            );
+        fares(&little, "StrictModes")
+    };
+    for script in [
+        "mkdir -p /run/sshd",
+        "install -d -m 755 /var/empty/sshd",
+        "killall sshd",
+        "systemctl disable --now sshd",
+        "[ -x /usr/sbin/sshd ] || exit 0",
+        "start-stop-daemon --stop --exec /usr/sbin/sshd",
+        "/usr/sbin/sshd -t",
+        ". /etc/own/remote\nif [ \"$REMOTE\" = on ]; then /usr/sbin/sshd; fi",
+    ] {
+        let why = of(script);
+        assert!(why.ends_with(SAYS), "{script}: {why}");
+    }
+    for script in [
+        "/usr/sbin/sshd",
+        "mkdir -p /run/sshd\nnice -n 5 /usr/sbin/sshd -D",
+        ". /etc/own/remote\nif [ \"$REMOTE\" = off ]; then /usr/sbin/sshd; fi",
+        "case \"$(uname -n)\" in a*) /usr/sbin/sshd -4 ;; *) /usr/sbin/sshd ;; esac",
+    ] {
+        let why = of(script);
+        assert!(why.ends_with("(`StrictModes no`)."), "{script}: {why}");
+    }
+    // A function out of a file that is not there may do it.
+    let why = of("begin_daemon /usr/sbin/sshd");
+    assert!(why.contains("that surely starts this server"), "{why}");
+    assert!(why.contains("`begin_daemon /usr/sbin/sshd`"), "{why}");
+}
+
+/// What a unit asks for before it starts is known where that is a file, and one
+/// that is switched off starts nothing, by its script neither.
+#[test]
+fn a_unit_that_is_passed_over_starts_no_server() {
+    let with = |unit: &str| {
+        let little = with_ssh("StrictModes no\n");
+        let from = super::startup::with_systemd();
+        for (path, is_file) in [
+            ("/usr/lib/systemd/systemd", true),
+            ("/usr/lib/systemd/system/basic.target", true),
+            ("/usr/lib/systemd/system/multi-user.target", true),
+        ] {
+            if is_file {
+                let says = std::fs::read(from.path(path)).unwrap();
+                little.file(path, 0o755, says);
+            }
+        }
+        little
+            .link("/sbin/init", "/usr/lib/systemd/systemd")
+            .link(
+                "/usr/lib/systemd/system/default.target",
+                "multi-user.target",
+            )
+            .file("/etc/remote/on", 0o644, "")
+            .file("/etc/init.d/sshd", 0o755, "#!/bin/sh\n/usr/sbin/sshd\n")
+            .link("/etc/rc3.d/S40sshd", "../init.d/sshd");
+        if unit.is_empty() {
+            little.link("/etc/systemd/system/sshd.service", "/dev/null");
+            return fares(&little, "StrictModes");
+        }
+        const UNIT: &str = "/usr/lib/systemd/system/sshd.service";
+        little
+            .file(
+                UNIT,
+                0o644,
+                format!("{unit}\n[Service]\nExecStart=/usr/sbin/sshd -D\n"),
+            )
+            .link(
+                "/etc/systemd/system/multi-user.target.wants/sshd.service",
+                UNIT,
+            );
+        fares(&little, "StrictModes")
+    };
+    const WAITS: &str = "It is started only if the conditions in its unit are met";
+    for unit in [
+        "[Unit]\nConditionPathExists=/etc/remote/on",
+        "[Unit]\nAfter=x.target",
+    ] {
+        let why = with(unit);
+        assert!(why.ends_with("(`StrictModes no`)."), "{unit}: {why}");
+    }
+    for unit in [
+        "ConditionPathExists=!/etc/remote/on",
+        "AssertPathExists=/etc/remote/off",
+        "ConditionDirectoryNotEmpty=/etc/remote/more",
+    ] {
+        let why = with(&format!("[Unit]\n{unit}"));
+        let says = format!("{WAITS}, and now they are not: `{unit}`");
+        assert!(why.contains(&says), "{unit}: {why}");
+    }
+    // Only the running system knows these.
+    for unit in [
+        "ConditionVirtualization=no",
+        "ConditionPathExists=/run/remote",
+    ] {
+        let why = with(&format!("[Unit]\n{unit}"));
+        assert!(why.ends_with(&format!("{WAITS}.")), "{unit}: {why}");
+    }
+    let why = with("");
+    assert!(
+        why.ends_with("Nothing was found that starts this server."),
+        "{why}"
+    );
+}
+
+/// What OpenRC does before it starts a service can fail, and then it starts
+/// nothing: not with what the settings were before that, either.
+#[test]
+fn a_step_before_the_start_that_fails_starts_nothing() {
+    let of = |leaves: &str| {
+        let little = super::ways::with_first("openrc-init");
+        little
+            .file("/usr/sbin/sshd", 0o755, server("9.9p1"))
+            .file("/etc/ssh/sshd_config", 0o600, "StrictModes yes\n")
+            .file("/etc/own/settings", 0o600, "StrictModes no\n")
+            .link("/etc/runlevels/default/remote", "/etc/init.d/remote")
+            .file(
+                "/etc/init.d/remote",
+                0o755,
+                format!(
+                    "#!/sbin/openrc-run\ncommand=/usr/sbin/sshd\ncommand_args=-4\n\
+                     ready() {{\n\tgrep -q x /run/own || return {leaves}\n\
+                     \tcommand_args=\"$command_args -f /etc/own/settings\"\n}}\n\
+                     start_pre() {{\n\tready\n}}\n"
+                ),
+            );
+        answer(&little).note.unwrap_or_default()
+    };
+    const ANOTHER: &str = "which was not looked at: only the first of its files was";
+    let note = of("1");
+    assert!(!note.contains(ANOTHER), "{note}");
+    // It goes on then, and is told what it was told before.
+    let note = of("0");
+    assert!(note.contains(ANOTHER), "{note}");
+}
+
+/// Whoever asks the server about itself first does not start it more seldom.
+#[test]
+fn a_question_to_the_server_is_no_condition() {
+    let of = |asks: &str| {
+        let little = with_ssh("StrictModes no\n");
+        let script = format!("#!/bin/sh\n{asks} || exit 0\n/usr/sbin/sshd\n");
+        little.file("/etc/init.d/rcS", 0o755, script);
+        fares(&little, "StrictModes")
+    };
+    for asks in [
+        "/usr/sbin/sshd -T > /dev/null",
+        "( /usr/sbin/sshd -V 2>&1 | grep -q SSH )",
+    ] {
+        let why = of(asks);
+        assert!(why.ends_with("(`StrictModes no`)."), "{asks}: {why}");
+    }
+    let why = of("( /usr/bin/tool sshd | grep -q yes )");
+    assert!(why.contains("It is started only where"), "{why}");
+}
+
+/// What presets allow is written down as links in `/etc` when the first program
+/// begins, and until then nobody can write to the root unless the kernel is told
+/// so: `manager_preset_all()` fails.
+#[test]
+fn a_preset_switches_nothing_on_where_nobody_can_write_to_the_root() {
+    let with = |line: Option<&str>| {
+        let little = super::startup::with_systemd();
+        let own = with_ssh("StrictModes no\n");
+        for path in ["/usr/sbin/sshd", "/etc/ssh/sshd_config"] {
+            little.file(path, 0o755, std::fs::read(own.path(path)).unwrap());
+        }
+        little.mode("/etc/ssh/sshd_config", 0o600);
+        little
+            .file("/etc/machine-id", 0o444, "uninitialized\n")
+            .file(
+                "/usr/lib/systemd/system/sshd.service",
+                0o644,
+                "[Service]\nExecStart=/usr/sbin/sshd -D\n[Install]\nWantedBy=multi-user.target\n",
+            );
+        if let Some(line) = line {
+            let entry = format!("title x\nlinux /vmlinuz\noptions root=/dev/vda2 {line}\n");
+            little.file("/boot/loader/entries/x.conf", 0o644, entry);
+        }
+        fares(&little, "StrictModes")
+    };
+    const ONLY: &str = "It is started only by a preset at the first start, where `/etc` can be \
+                        written to by then: the kernel is not told `rw`.";
+    for line in ["", "quiet", "rw ro", "rootflags=subvol=root", "x=rw"] {
+        let why = with(Some(line));
+        assert!(why.ends_with(ONLY), "{line}: {why}");
+    }
+    let sure = "(`StrictModes no`).";
+    for line in [
+        "rw",
+        "ro rw",
+        "rootflags=subvol=root,rw",
+        "systemd.volatile=overlay",
+    ] {
+        let why = with(Some(line));
+        assert!(why.ends_with(sure), "{line}: {why}");
+    }
+    let why = with(None);
+    assert!(why.ends_with(sure), "{why}");
 }

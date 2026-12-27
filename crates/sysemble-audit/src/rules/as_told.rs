@@ -12,6 +12,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::facts::search::Word;
+use crate::facts::startup::starts::is_many_in_one;
 use crate::facts::Facts;
 use crate::text::shown;
 use crate::tree::{name, Found, Kind};
@@ -115,8 +116,7 @@ impl<'a> AsTold<'a> {
     fn is_many_in_one(&self, path: &[u8]) -> bool {
         const PROGRAM_MAX: u64 = 64 * 1024 * 1024;
         const MARKS: [Word; 2] = [Word::new(b"BusyBox v"), Word::new(b"toybox")];
-        let own = name(path);
-        if own.starts_with(b"busybox") || own.starts_with(b"toybox") {
+        if is_many_in_one(name(path)) {
             return true;
         }
         match self.facts.tree.read(path, PROGRAM_MAX) {

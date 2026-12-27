@@ -6,7 +6,7 @@ use super::ground::{Directory, Ground};
 use super::lists::*;
 use crate::look::Look;
 use crate::text::fits;
-use crate::tree::{join, within, Found, Tree};
+use crate::tree::{join, name, split, within, Found, Tree};
 
 fn parts(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     path.split(|b| *b == b'/').filter(|part| !part.is_empty())
@@ -81,8 +81,13 @@ struct Claim {
 pub(super) struct Scope {
     /// Containers and places to `chroot` into, with programs of their own.
     other_systems: Vec<Vec<u8>>,
+    /// Directories with nothing but such systems in them, and what is written down
+    /// about each.
+    beside_systems: Vec<Vec<u8>>,
     /// There is a package database with packages in it.
     pub packages: bool,
+    /// Where such databases are, also those in another place than usual.
+    databases: Vec<Vec<u8>>,
     /// Directories whose scripts nobody on this disk goes through.
     for_nobody: Vec<&'static str>,
     claims: Vec<Claim>,
@@ -105,10 +110,25 @@ impl Scope {
             directory.path != b"/" && usr.is_some() && others.iter().any(|name| has(name))
         };
         let roots = ground.directories.iter().filter(|one| is_a_root(one));
+        let roots: Vec<&Directory> = roots.collect();
+        let is_one = |path: &[u8]| roots.iter().any(|root| root.path == path);
+        let holds_only_such = |above: &[u8]| {
+            let mut all = ground.directories.iter();
+            all.all(|one| one.path == b"/" || split(&one.path).0 != above || is_one(&one.path))
+        };
+        let above = roots.iter().map(|one| split(&one.path).0);
+        let above = above.filter(|above| *above != b"/" && holds_only_such(above));
+        let beside_systems = above.map(<[u8]>::to_vec).collect();
+        let of_pacman = of_pacman(tree);
+        let has_some = |place: &Vec<u8>| !tree.list(&join(place, b"local")).is_empty();
+        let told = of_pacman.as_ref().is_some_and(has_some);
+        let databases = databases(tree, ground).into_iter().chain(of_pacman);
         let components = look.system.into_iter().flat_map(|one| &one.components);
         Scope {
-            other_systems: roots.map(|one| one.path.clone()).collect(),
-            packages: has_packages(tree),
+            other_systems: roots.iter().map(|one| one.path.clone()).collect(),
+            beside_systems,
+            packages: told || has_packages(tree),
+            databases: databases.collect(),
             for_nobody: for_nobody(tree),
             claims: components
                 .flat_map(|one| &one.files)
@@ -138,9 +158,11 @@ impl Scope {
     }
 
     /// Settings kept in another place than usual, as a system may that puts
-    /// each of its parts into a directory of its own.
+    /// each of its parts into a directory of its own. Where links lead to some of
+    /// them, nobody reads the others.
     pub fn holds_settings_elsewhere(directory: &Directory) -> bool {
         Scope::may_hold_programs_of_the_system(directory)
+            && !directory.is_led_through
             && parts(&directory.path).any(|part| part == b"etc")
     }
 
@@ -148,9 +170,16 @@ impl Scope {
     /// it. A program that is linked with libraries says so itself.
     pub fn holds_programs(&self, directory: &Directory, linked: bool) -> bool {
         let called = directory.called();
+        // What reads programs is tested with some, for this machine or another. They
+        // do not lie where people start theirs.
+        let is_one = |part: &[u8]| EXAMPLES.iter().any(|name| name.as_bytes() == part);
+        let to_be_started = [&b"bin"[..], b"sbin", b"games", b"libexec", b"cgi-bin"];
+        let is_an_example =
+            parts(called).any(is_one) && !to_be_started.contains(&name(&directory.path));
         !NOT_STARTED_HERE.has(called)
             && !self.is_of_another(directory)
             && (linked || !AMONG_OTHERS.has(called))
+            && !is_an_example
     }
 
     /// It belongs to a system inside of this one.
@@ -184,7 +213,7 @@ impl Scope {
     /// read, a first line may say anything.
     pub fn is_for_scripts(&self, directory: &Directory) -> bool {
         let to_be_read = |part: &[u8]| {
-            let mut names = TO_BE_READ.iter();
+            let mut names = EXAMPLES.iter().chain(MODULES);
             names.any(|name| name.as_bytes() == part)
         };
         let mut nobodys = self.for_nobody.iter();
@@ -220,8 +249,12 @@ impl Scope {
             && !OTHER_SYSTEMS.has(called)
             && !FOR_A_WHILE.has(called);
         // A package manager compiles nothing of its own.
-        let is_its_own = DATABASES.has(called) || SCRIPTS_OF_PACKAGES.has(called);
+        let is_its_own = DATABASES.has(called)
+            || SCRIPTS_OF_PACKAGES.has(called)
+            || self.databases.iter().any(|place| within(path, place));
+        let describes = kind == Kind::Other && self.beside_systems.contains(&directory.path);
         (!made_here || (kind != Kind::Other && programs_count))
+            && !describes
             && !self.is_of_another(directory)
             && (kind == Kind::Compiled || !is_its_own)
             && !NAMED_AFTER_THEIR_SOURCE.has(called)
@@ -281,6 +314,31 @@ fn claim(tree: &Tree, file: &str) -> Claim {
         parts: parts(&start).chain(rest).map(as_written).collect(),
         whole,
     }
+}
+
+/// Where databases of packages are, by what lies in them: dpkg and opkg have the
+/// same there, and rpm one file. A whole tree with a package manager of its own can
+/// stand beside the system: `/opt`.
+fn databases(tree: &Tree, ground: &Ground) -> Vec<Vec<u8>> {
+    let is_one = |one: &&Directory| {
+        let is_there = |name: &[u8]| tree.entry(&join(&one.path, name)).is_ok();
+        let has_lists = ground.directory(&join(&one.path, b"info")).is_some();
+        let is_of_rpm = name(&one.path).starts_with(b"rpm");
+        has_lists && is_there(b"status") || is_of_rpm && is_there(b"rpmdb.sqlite")
+    };
+    let all = ground.directories.iter().filter(is_one);
+    all.map(|one| one.path.clone()).collect()
+}
+
+/// Where pacman has its own when its settings name a place.
+fn of_pacman(tree: &Tree) -> Option<Vec<u8>> {
+    let Found::There(text) = tree.read(b"/etc/pacman.conf", 1 << 20) else {
+        return None;
+    };
+    let text = String::from_utf8_lossy(&text);
+    let mut said = text.lines().filter_map(|line| line.split_once('='));
+    let (_, place) = said.find(|(name, _)| name.trim() == "DBPath")?;
+    tree.directory(place.trim().as_bytes())
 }
 
 /// Whether some package is installed, by any database this could be.

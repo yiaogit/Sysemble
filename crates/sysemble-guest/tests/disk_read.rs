@@ -376,6 +376,12 @@ fn where_the_system_has_other_files_that_cannot_be_reached_nothing_passes() {
         let said = report.limits.join("; ");
         assert!(said.contains(&format!("`{place}`")), "{said}");
     }
+    // Empty directories are no files, and nothing is covered.
+    fs::create_dir_all(dir.0.join("empty/var/log/site/old")).unwrap();
+    let line = "tmpfs /var/log tmpfs mode=755 0 0\n";
+    let disk = with_another_etc(&dir, "empty", "srv/etc", line);
+    let report = look_at(&dir, &disk, &job(), false);
+    assert_eq!(limits(&report), Vec::<&str>::new());
 
     // Where there is nothing, it is only said.
     let line = "/dev/sdb1 /data ext4 defaults 0 2\nLABEL=x /old ext4 noauto 0 0\n";
@@ -386,6 +392,78 @@ fn where_the_system_has_other_files_that_cannot_be_reached_nothing_passes() {
     let limits = report.limits.join("; ");
     assert!(limits.contains("`/data` (`/dev/sdb1`) was not looked at: it is not on this disk"));
     assert!(limits.contains("`/old` (`LABEL=x`) is not mounted when the system starts"));
+}
+
+/// A start script can ask for something before it mounts: then what was looked at
+/// may be what the system finds, or not.
+#[test]
+#[ignore = "mounts a disk over a loop device: needs root, mke2fs and losetup"]
+fn what_a_script_mounts_only_where_something_is_so_is_said_so() {
+    let dir = Dir::new("perhaps");
+    let with = |name: &str, lines: &str, fstab: &str| {
+        let inittab = "::sysinit:/etc/rc\n::respawn:/bin/sh\n";
+        dir.file(&format!("{name}/etc/inittab"), inittab.as_bytes());
+        let script = format!("#!/bin/sh\n{lines}");
+        let rc = dir.file(&format!("{name}/etc/rc"), script.as_bytes());
+        fs::set_permissions(rc, fs::Permissions::from_mode(0o755)).unwrap();
+        dir.file(&format!("{name}/var/log/old"), b"x");
+        let disk = with_another_etc(&dir, name, "srv/etc", fstab);
+        look_at(&dir, &disk, &job(), false)
+    };
+    let passes = |report: &Report| report.rules.iter().any(|r| r.outcome == Outcome::Pass);
+    const MAY: &str =
+        "at its next start the system may find other files than were looked at, so no rule passes: ";
+    const ONLY: &str = "as `/etc/rc` says, but only where `[ -b /dev/sdz ]` succeeds";
+    for (name, lines, why) in [
+        (
+            "memory",
+            "if [ -b /dev/sdz ]; then mount -t tmpfs tmpfs /etc; fi\n",
+            "it covers `/etc` with a tmpfs in memory",
+        ),
+        (
+            "shown",
+            "if [ -b /dev/sdz ]; then mount -o bind /srv/etc /etc; fi\n",
+            "there are files at `/etc` that the system covers when it starts, with `/srv/etc`",
+        ),
+        (
+            "disk",
+            "if [ -b /dev/sdz ]; then mount /dev/sdz /etc; fi\n",
+            "it mounts `/dev/sdz` at `/etc`",
+        ),
+    ] {
+        let report = with(name, lines, "");
+        assert!(!passes(&report), "{name}: {report:?}");
+        let says = format!("{MAY}{why}, {ONLY}");
+        assert!(
+            report.limits[0].starts_with(&says),
+            "{name}: {:?}",
+            report.limits
+        );
+        let notes = report.rules.iter().filter_map(|rule| rule.note.as_deref());
+        let said = notes.filter(|note| note.contains("may find other files when it starts"));
+        assert!(said.count() > 0, "{name}");
+    }
+
+    // Over the logs it is an ordinary thing, and said once however often it is
+    // tried. Without a kind the option is taken for one, and nothing is mounted.
+    let lines = "none=\nif [ -b /dev/sdz ]; then\n\
+                 mount -t tmpfs -o size=1m tmpfs /var/log || mount -t tmpfs tmpfs /var/log\n\
+                 mount -t $none -o size=1m sysfs /opt\nfi\n";
+    let report = with("logs", lines, "/srv/etc /mnt fuse.bindfs ro 0 0\n");
+    assert!(passes(&report), "{report:?}");
+    let limits = limits(&report);
+    let logs = limits.iter().filter(|limit| limit.contains("`/var/log`"));
+    assert_eq!(logs.count(), 1, "{limits:?}");
+    assert!(limits
+        .iter()
+        .any(|limit| limit.contains("`/var/log`") && limit.contains(ONLY)));
+    assert!(
+        !limits.iter().any(|limit| limit.contains("/opt")),
+        "{limits:?}"
+    );
+    let shown = "`/mnt` (`/srv/etc`) was not looked at: it is a directory, and what shows of it \
+                 there is up to a program (`fuse.bindfs`)";
+    assert!(limits.contains(&shown), "{limits:?}");
 }
 
 /// Two systems on one disk, a rescue in front: the one that a boot loader
@@ -626,7 +704,7 @@ fn what_was_not_looked_at_is_said() {
     fs::create_dir_all(dir.0.join("root/opt/tool")).unwrap();
     dir.file("home/dev/notes", b"mine");
 
-    // Swap space, a file system in a file, and files under a mount.
+    // Swap space, a file system in a file that is gone, and files under a mount.
     let table = b"label: gpt\nstart=2048, size=8M\nsize=8M\nsize=1M, type=swap\n";
     let (disk, table) = (path("disk"), dir.file("table", table));
     File::create(&disk).unwrap().set_len(19 << 20).unwrap();
@@ -650,7 +728,7 @@ fn what_was_not_looked_at_is_said() {
     let limits = report.limits.join("; ");
     for said in [
         "there are files at `/home` that the system covers when it starts, with partition 2",
-        "`/opt/tool` (`/var/tool.img`) was not looked at: it is a file with a file system in it",
+        "`/opt/tool` (`/var/tool.img`) was not looked at: it is not on this disk",
         "partition 3 is swap space",
     ] {
         assert!(limits.contains(said), "{said}: {limits}");

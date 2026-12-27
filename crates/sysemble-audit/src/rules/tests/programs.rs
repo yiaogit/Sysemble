@@ -541,10 +541,63 @@ fn a_file_for_no_processor_is_for_whoever_goes_through_it() {
     let rule_of = of(&rules, rule);
     assert_eq!(rule_of.outcome, Outcome::Pass, "{rule_of:?}");
     let note = rule_of.note.as_deref().unwrap_or_default();
-    assert!(note.contains("2 files for no processor left out"), "{note}");
+    let says = "2 files for no processor that a system runs on left out";
+    assert!(note.contains(says), "{note}");
     assert!(!note.contains("other processors"), "{note}");
     little.file("/usr/bin/x", 0o755, &code);
     assert_eq!(with(&little, rule), ["/usr/bin/x"]);
+}
+
+/// Nor is what a program hands on to a part of the machine: Linux runs on no
+/// graphics card, and on none of the small processors that the kernel has inside.
+#[test]
+fn a_file_for_a_part_of_the_machine_is_for_no_other_system() {
+    let rule = "programs-fit-the-machine";
+    // `EM_CUDA`, `EM_BPF`; and one that systems run on.
+    for (machine, wanted) in [
+        (190, "pass"),
+        (247, "pass"),
+        (258, "/opt/sight/lib/kernel.bin"),
+    ] {
+        let little = good();
+        let code = Make {
+            plugin: true,
+            ..Make::program(machine)
+        };
+        little.file("/opt/sight/lib/kernel.bin", 0o644, code.bytes());
+        assert_eq!(with(&little, rule), [wanted], "{machine}");
+    }
+}
+
+/// What reads programs is tested with some for every processor. Where everybody
+/// starts programs it is no example, whatever the directory above is called.
+#[test]
+fn a_program_that_others_are_tested_with_is_there_to_be_read() {
+    let other = Make::program(AARCH64).bytes();
+    let fixed = Make {
+        class: crate::elf::Class::Fixed,
+        ..linked()
+    };
+    for (rule, program) in [
+        ("programs-fit-the-machine", other),
+        ("programs-hardened", fixed.bytes()),
+    ] {
+        for (path, is_read) in [
+            ("/usr/local/lib/reader/tests/hello-arm64", true),
+            ("/usr/lib/debugger/examples/core/hello", true),
+            ("/opt/test/bin/hello", false),
+            ("/usr/local/lib/reader/hello", false),
+        ] {
+            let little = good();
+            little.file(path, 0o755, &program);
+            let wanted = if is_read { "pass" } else { path };
+            assert_eq!(with(&little, rule), [wanted], "{rule}");
+            let rules = little.look(Some(&declared()));
+            let note = of(&rules, rule).note.clone().unwrap_or_default();
+            let says = "Not asked: 1 file that is there to be read, in directories called";
+            assert_eq!(note.contains(says), is_read, "{note}");
+        }
+    }
 }
 
 /// What an emulator is told to run does run, though slowly.

@@ -25,7 +25,8 @@ pub(crate) mod secrets;
 pub(crate) mod ssh;
 pub(crate) mod start_accounts;
 pub(crate) mod start_commands;
-mod start_files;
+pub(crate) mod start_files;
+mod start_lists;
 mod start_names;
 pub(crate) mod startup;
 pub(crate) mod sysctl;
@@ -98,14 +99,19 @@ pub(crate) struct HangsOn {
 impl Slow {
     /// Together with the lists of what is written anew at the start: those have
     /// to be read before anything else is.
-    pub fn read(tree: &Tree, beside: &[Beside]) -> (tmpfiles::Lists, Slow, HangsOn) {
+    /// `start` is what was read before of the start of this disk.
+    pub fn read(
+        tree: &Tree,
+        beside: &[Beside],
+        mut start: Earlier,
+    ) -> (tmpfiles::Lists, Slow, HangsOn) {
         let lists = changed_at_start(tree);
         let written_later = tree.written_later();
         let (accounts, of_accounts) = tree.noting(|| Accounts::read(tree));
         let read = || Arc::new(Packages::read(tree, &accounts));
         let (packages, of_packages) = tree.noting(read);
-        let read = || Startup::with_what_is_left(tree, beside);
-        let ((startup, start), of_startup) = tree.noting(read);
+        let read = || Startup::once_more(tree, beside, &mut start);
+        let (startup, of_startup) = tree.noting(read);
         let (kernels, of_kernels) = tree.noting(|| Arc::new(Kernels::read(tree)));
         let walk = crate::tree::walk(tree);
         let contents = contents::read(tree, &walk.entries);
@@ -188,7 +194,7 @@ pub(crate) enum Misfit {
 
 impl<'a> Facts<'a> {
     pub fn gather(tree: &'a Tree, look: &'a Look<'a>) -> Facts<'a> {
-        let (lists, slow, _) = Slow::read(tree, look.beside);
+        let (lists, slow, _) = Slow::read(tree, look.beside, Earlier::default());
         Facts::with(tree, look, lists, slow)
     }
 
@@ -217,12 +223,24 @@ impl<'a> Facts<'a> {
         start_accounts::follow(tree, &startup, &mut accounts);
         start_accounts::by_the_first(&startup, &mut accounts);
         if !walk.damaged {
-            accounts.go_without(&|source| accounts::lacks(source, tree, &walk, &startup));
+            accounts.go_without(&|source| accounts::lacks(source, &walk, &startup));
         }
         let claims = Claims::read(tree, look.system.map_or(&[], |system| &system.components));
         let declared = look.system.and_then(|system| system.arch);
         let sysctl = Sysctl::read(tree, &startup, &lists);
         let mounts = Mounts::read(tree, &startup);
+        let shown = mounts.mounts.iter();
+        let shown = shown.filter(|mount| mount.has("bind") || mount.has("rbind"));
+        let shown = shown.filter_map(|mount| Some((tree.directory(&mount.source)?, mount)));
+        let shown: Vec<_> = shown
+            .map(|(real, mount)| (real, mount.at.clone()))
+            .collect();
+        // What a link of another system leads to is in that one.
+        let is_ours = |link: &[u8], name: &[u8]| {
+            let mut kept = KEPT_THERE.iter().map(|place| place.as_bytes());
+            is_our_own(link) && !kept.any(|place| within(split(name).0, place))
+        };
+        tree.learn_names(&walk.links, &shown, is_ours);
         let mut facts = Facts {
             tree,
             look,
@@ -304,6 +322,11 @@ impl<'a> Facts<'a> {
             })
     }
 
+    /// Whether a command of the start makes just this: `mkdir -p "$d"`.
+    pub fn is_made_at_start(&self, path: &[u8]) -> bool {
+        start_files::makes(&self.startup.started, path)
+    }
+
     /// Whether a file belongs to a system of its own inside of this one.
     pub fn is_of_another_system(&self, path: &[u8]) -> bool {
         self.system_of(path).is_some()
@@ -311,9 +334,7 @@ impl<'a> Facts<'a> {
 
     /// Where the system is that a file inside of this one belongs to.
     pub fn system_of(&self, path: &[u8]) -> Option<&[u8]> {
-        let called = self.tree.called(path);
-        let mut kept = KEPT_THERE.iter().map(|place| place.as_bytes());
-        let kept = kept.find(|place| within(&called, place));
+        let kept = self.tree.place_of(path, KEPT_THERE).map(str::as_bytes);
         let mut roots = self.other_roots.iter().map(Vec::as_slice);
         kept.or_else(|| roots.find(|place| within(path, place)))
     }
@@ -519,8 +540,6 @@ pub(crate) fn foreign_place(tree: &Tree, path: &[u8], elf: Option<&Elf>) -> Opti
     ];
     const MIXED: &[&str] = &["/usr/share", "/usr/src"];
     let unlinked = elf.is_some_and(|elf| !is_linked(elf));
-    let mixed = MIXED.iter().filter(|_| unlinked);
-    let mut places = FOREIGN.iter().chain(mixed).copied();
-    let called = tree.called(path);
-    places.find(|place| within(&called, place.as_bytes()))
+    let foreign = tree.place_of(path, FOREIGN);
+    foreign.or_else(|| tree.place_of(path, MIXED).filter(|_| unlinked))
 }

@@ -46,6 +46,8 @@ impl<'a> Again<'a> {
             its_own && tree.is_laid_over_others(&one.path)
         });
         let made_of_others = made_of_others.map(|one| one.path.clone()).collect();
+        // They are read when somebody asks, and that must not be in a copy.
+        kept.slow.packages.named_by_scripts(tree);
         let (mut numbers, mut names) = (HashMap::new(), HashMap::new());
         let all = kept.slow.walk.entries.iter();
         for entry in all.filter(|one| one.meta.links > 1 && !one.meta.is_directory()) {
@@ -92,10 +94,6 @@ impl<'a> Again<'a> {
         };
         let beside = self.look.beside;
         let startup = match others || hangs_on.startup.is_about(&touched) {
-            // With something else that is written later nothing of it holds.
-            true if copy.written_later() != hangs_on.written_later => {
-                Arc::new(Startup::with(copy, beside))
-            }
             true => {
                 let start = Startup::of_a_copy(copy, beside, &hangs_on.start, &touched);
                 Arc::new(start)

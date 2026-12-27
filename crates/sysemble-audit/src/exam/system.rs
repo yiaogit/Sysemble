@@ -199,8 +199,8 @@ fn lent(tree: &Tree) -> Vec<(u32, u32)> {
 }
 
 /// Whether somebody can be asked there. The C library asks each source by a
-/// library that is called like it, and the one for a domain asks a program that
-/// gives up without settings (`sssd.conf(5)`).
+/// library that is called like it. Those for a domain ask a program, and one of
+/// these gives up without settings (`sssd.conf(5)`).
 fn has_somebody_to_ask(tree: &Tree, source: &str) -> bool {
     let is_any = |pattern: String| {
         let found = tree.glob(pattern.as_bytes(), &mut Vec::new());
@@ -218,17 +218,42 @@ fn has_somebody_to_ask(tree: &Tree, source: &str) -> bool {
         .map(|at| format!("{at}/libnss_{source}.so.2"))
         .into_iter();
     let settings = ["/etc/sssd/sssd.conf", "/etc/sssd/conf.d/*.conf"];
-    libraries.any(is_any) && (source != "sss" || settings.iter().any(|one| is_any(one.to_string())))
+    let has_settings = || settings.iter().any(|one| is_any(one.to_string()));
+    // Where programs are, and below which directories they can be.
+    let has_a_program = |called: &str| {
+        let mut places = [
+            "/usr/sbin",
+            "/usr/bin",
+            "/sbin",
+            "/usr/libexec",
+            "/usr/local/*",
+        ]
+        .iter();
+        places.any(|at| is_any(format!("{at}/{called}")))
+    };
+    libraries.any(is_any)
+        && match source {
+            "sss" => has_a_program("sssd") && has_settings(),
+            "winbind" => has_a_program("winbindd"),
+            _ => true,
+        }
+}
+
+/// What the C library is told of whom to ask. It looks in the second place where
+/// the first has no such file, as the one of openSUSE does.
+pub(super) fn whom_to_ask(tree: &Tree) -> String {
+    let places = ["/etc/nsswitch.conf", "/usr/etc/nsswitch.conf"];
+    let text = |path: &&str| match tree.read(path.as_bytes(), MOST) {
+        Found::There(text) => Some(String::from_utf8_lossy(&text).into_owned()),
+        _ => None,
+    };
+    places.iter().find_map(text).unwrap_or_default()
 }
 
 /// The accounts of a domain have numbers that stand on no disk of it.
 fn others_have_numbers(tree: &Tree) -> Option<String> {
     const FILES: &[&str] = &["altfiles", "compat", "extrausers", "files", "systemd"];
-    let text = |path: &[u8]| match tree.read(path, MOST) {
-        Found::There(text) => String::from_utf8_lossy(&text).into_owned(),
-        _ => String::new(),
-    };
-    for line in text(b"/etc/nsswitch.conf").lines() {
+    for line in whom_to_ask(tree).lines() {
         let line = line.split('#').next().unwrap_or_default();
         let sources = ["passwd:", "group:"]
             .iter()
@@ -497,7 +522,8 @@ fn target(tree: &Tree) -> Option<String> {
 
 /// What is started here, as far as links and names say so: units that a target
 /// wants, scripts with a number, those in a runlevel, jobs, and the programs
-/// that an inittab and the first script of BusyBox speak of.
+/// that an inittab and the first script of BusyBox speak of. One that leaves off
+/// where a file is not there, which it is not, starts nothing.
 fn services(tree: &Tree, goes_on: GoesOn) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     if goes_on == GoesOn::OpenRc {
@@ -510,8 +536,10 @@ fn services(tree: &Tree, goes_on: GoesOn) -> BTreeSet<String> {
     for place in UNITS {
         for by in inside(place) {
             if by.ends_with(".wants") || by.ends_with(".requires") {
-                let units = inside(&format!("{place}/{by}")).into_iter();
-                found.extend(units.map(|unit| match unit.rsplit_once('.') {
+                let place = format!("{place}/{by}");
+                let mut units = inside(&place);
+                units.retain(|unit| !leaves_off(tree, &format!("{place}/{unit}")));
+                found.extend(units.into_iter().map(|unit| match unit.rsplit_once('.') {
                     Some((called, _)) => called.to_string(),
                     None => unit,
                 }));
@@ -525,6 +553,7 @@ fn services(tree: &Tree, goes_on: GoesOn) -> BTreeSet<String> {
         ] {
             let names = inside(&place).into_iter();
             let numbered = names.filter(|name| name.starts_with('S') && name.is_char_boundary(3));
+            let numbered = numbered.filter(|name| !leaves_off(tree, &format!("{place}/{name}")));
             found.extend(
                 numbered
                     .filter(|name| name.len() > 3)
@@ -533,7 +562,10 @@ fn services(tree: &Tree, goes_on: GoesOn) -> BTreeSet<String> {
         }
     }
     for level in inside("/etc/runlevels") {
-        found.extend(inside(&format!("/etc/runlevels/{level}")));
+        let place = format!("/etc/runlevels/{level}");
+        let mut scripts = inside(&place);
+        scripts.retain(|name| !leaves_off(tree, &format!("{place}/{name}")));
+        found.extend(scripts);
     }
     let jobs = inside("/etc/init").into_iter();
     found.extend(jobs.filter_map(|job| Some(job.strip_suffix(".conf")?.to_string())));
@@ -545,6 +577,53 @@ fn services(tree: &Tree, goes_on: GoesOn) -> BTreeSet<String> {
         }
     }
     found
+}
+
+/// `[ -e /etc/remote/enabled ] || exit 0`, or `ConditionPathExists=` in a unit:
+/// whether one of these asks for a file that is not on the disk, and that is not
+/// in a place which is filled only once the system runs; or a unit for one not to
+/// be there that is.
+fn leaves_off(tree: &Tree, by: &str) -> bool {
+    let Found::There(text) = tree.read(by.as_bytes(), MOST) else {
+        return false;
+    };
+    let is_gone = |path: &str| {
+        let later = ["/run", "/var/run", "/tmp", "/dev", "/proc", "/sys"];
+        path.starts_with('/')
+            && !path.contains(['$', '`', '*', '%'])
+            && !later
+                .iter()
+                .any(|place| within(path.as_bytes(), place.as_bytes()))
+            && tree.stat(path.as_bytes()).is_none()
+    };
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let leaves = |word: &str| ["exit", "return"].contains(&word);
+    let says = |(index, line): (usize, &&str)| {
+        if let Some(asked) = line.strip_prefix("ConditionPathExists=") {
+            // `!/etc/ssh/sshd_not_to_be_run`
+            let not = asked.strip_prefix('!').map(str::as_bytes);
+            return is_gone(asked) || not.is_some_and(|path| tree.stat(path).is_some());
+        }
+        let words = line.split([' ', '\t', ';']).filter(|word| !word.is_empty());
+        let words: Vec<&str> = words.map(|word| word.trim_matches(['"', '\''])).collect();
+        let is_asked = |word: &&str| ["-e", "-f", "-s", "-r", "-x", "-d"].contains(word);
+        let Some(at) = words.iter().position(is_asked).filter(|at| *at > 0) else {
+            return false;
+        };
+        let Some((path, rest)) = words[at + 1..].split_first() else {
+            return false;
+        };
+        let here = rest.iter().any(|word| leaves(word));
+        let below = lines.get(index + 1).and_then(|line| line.split(' ').next());
+        let is_left = match words[at - 1] {
+            "!" if rest.contains(&"then") => here || below.is_some_and(leaves),
+            "!" => here && rest.contains(&"&&"),
+            _ => here && rest.contains(&"||"),
+        };
+        is_left && is_gone(path)
+    };
+    lines.iter().enumerate().any(says)
 }
 
 /// Where a supervisor finds its services: where the script says that starts it,
@@ -696,4 +775,109 @@ fn some_program(tree: &Tree, first: Option<&First>) -> Option<Elf> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::little::Little;
+
+    /// Nothing is planted in the settings of a server that does not start.
+    #[test]
+    fn a_script_that_leaves_off_where_a_file_is_not_there_starts_nothing() {
+        let little = Little::new();
+        let name = "/etc/rc.d/rc3.d/S30x";
+        let starts = |text: &str| {
+            little.file(name, 0o755, text);
+            services(&little.tree, GoesOn::SystemV).contains("x")
+        };
+        let script =
+            |line: &str| format!("#!/bin/sh\ncase $1 in start)\n\t{line}\n\tx -D;;\nesac\n");
+        // IPFire, and others that write it otherwise.
+        let asks = [
+            "[ -e \"/var/ours/enablex\" ] || exit 0 # not enabled",
+            "test -f /var/ours/enablex || return 0",
+            "[ ! -e /var/ours/enablex ] && exit 0",
+            "if [ ! -e /var/ours/enablex ]; then exit 0; fi",
+            "if [ ! -e /var/ours/enablex ]; then\n\t\texit 0\n\tfi",
+        ];
+        for line in asks {
+            assert!(!starts(&script(line)), "{line}");
+        }
+        little.file("/var/ours/enablex", 0o644, "");
+        for line in asks {
+            assert!(starts(&script(line)), "{line}");
+        }
+        for line in [
+            // Debian: where it is there the server does not start.
+            "if [ -e /etc/ssh/sshd_not_to_be_run ]; then exit 0; fi",
+            "[ -e \"$keyfile\" ] || exit 0",
+            "[ -d /run/x ] || exit 0",
+            "[ -e /etc/more ] || echo nothing more",
+            "[ ! -e /etc/more ] && mkdir /etc/more",
+        ] {
+            assert!(starts(&script(line)), "{line}");
+        }
+        let unit = "/etc/systemd/system/multi-user.target.wants/x.service";
+        std::fs::remove_file(little.path(name)).unwrap();
+        for (line, wanted) in [
+            ("", true),
+            ("ConditionPathExists=/etc/ours/on", false),
+            ("ConditionPathExists=!/etc/ours/off", true),
+            ("ConditionPathExists=|/etc/ours/on", true),
+        ] {
+            little.file(
+                unit,
+                0o644,
+                format!("[Unit]\n{line}\n[Service]\nExecStart=/bin/x\n"),
+            );
+            let all = services(&little.tree, GoesOn::Units);
+            assert_eq!(all.contains("x"), wanted, "{line}");
+        }
+    }
+    /// A unit for a file not to be there starts nothing where it is, either.
+    #[test]
+    fn a_unit_is_passed_over_for_a_file_that_is_there() {
+        let little = Little::new();
+        let units = "/usr/lib/systemd/system";
+        little
+            .file(
+                &format!("{units}/x.service"),
+                0o644,
+                "[Unit]\nConditionPathExists=!/etc/own/off\n[Service]\nExecStart=/usr/bin/x\n",
+            )
+            .link(
+                &format!("{units}/multi-user.target.wants/x.service"),
+                "../x.service",
+            );
+        let starts = || services(&little.tree, GoesOn::Units).contains("x");
+        assert!(starts());
+        little.file("/etc/own/off", 0o644, "");
+        assert!(!starts());
+    }
+
+    /// A library alone has no accounts where it asks a program that is not there.
+    #[test]
+    fn numbers_of_others_take_somebody_who_has_them() {
+        let little = Little::new();
+        little
+            .file(
+                "/usr/etc/nsswitch.conf",
+                0o644,
+                "passwd: files winbind sss\n",
+            )
+            .file("/usr/lib64/libnss_winbind.so.2", 0o755, "x")
+            .file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+        let others = || others_have_numbers(&little.tree);
+        assert_eq!(others(), None);
+        little.file("/etc/sssd/sssd.conf", 0o600, "[sssd]\n");
+        assert_eq!(others(), None);
+        little.file("/usr/sbin/sssd", 0o755, "x");
+        assert!(others().is_some_and(|says| says.contains("`sss`")));
+        little.file("/usr/sbin/winbindd", 0o755, "x");
+        assert!(others().is_some_and(|says| says.contains("`winbind`")));
+        // The one in `/etc` counts before the other.
+        little.file("/etc/nsswitch.conf", 0o644, "passwd: files\n");
+        assert_eq!(others(), None);
+    }
 }

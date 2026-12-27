@@ -25,6 +25,8 @@ enum Atom {
     Close(usize),
     /// The same as the group with this number.
     Again(usize),
+    /// `a\|b`: one of these.
+    Either(Vec<Vec<Piece>>),
 }
 
 struct Piece {
@@ -42,10 +44,43 @@ struct Pattern {
 /// Where the whole and each group was found.
 type Places = Vec<Option<Range<usize>>>;
 
+/// What has to come behind some parts of a pattern.
+struct Behind<'p> {
+    pieces: &'p [Piece],
+    then: Option<&'p Behind<'p>>,
+}
+
+/// The parts of a group, or of the whole, before a `|`.
+#[derive(Default)]
+struct Group {
+    number: usize,
+    /// Where its parts begin among all.
+    begin: usize,
+    before: Vec<Vec<Piece>>,
+}
+
+impl Group {
+    /// With all that stands behind the last `|`.
+    fn close(self, pieces: &mut Vec<Piece>) {
+        let Group {
+            begin, mut before, ..
+        } = self;
+        if !before.is_empty() {
+            before.push(pieces.split_off(begin));
+            pieces.push(Piece {
+                atom: Atom::Either(before),
+                least: 1,
+                most: 1,
+            });
+        }
+    }
+}
+
 impl Pattern {
     fn read(text: &[u8], extended: bool, any_case: bool) -> Option<Pattern> {
         let mut pieces: Vec<Piece> = Vec::new();
-        let (mut open, mut groups, mut at) = (Vec::new(), 0, 0);
+        let mut open = vec![Group::default()];
+        let (mut groups, mut at, mut before) = (0, 0, 0);
         while let Some(&byte) = text.get(at) {
             at += 1;
             // Whether nothing stands before it that could be there again.
@@ -69,7 +104,8 @@ impl Pattern {
                 b'^' => !escaped && (extended || first),
                 b'$' => {
                     let rest = &text[at..];
-                    let ends = rest.is_empty() || rest.starts_with(b"\\)");
+                    let ends =
+                        rest.is_empty() || rest.starts_with(b"\\)") || rest.starts_with(b"\\|");
                     !escaped && (extended || ends)
                 }
                 _ => false,
@@ -85,10 +121,28 @@ impl Pattern {
                 MARK => return None,
                 b'(' if special => {
                     groups += 1;
-                    open.push(groups);
                     push(Atom::Open(groups));
+                    open.push(Group {
+                        number: groups,
+                        begin: pieces.len(),
+                        before: Vec::new(),
+                    });
                 }
-                b')' if special => push(Atom::Close(open.pop()?)),
+                b')' if special => {
+                    let group = open.pop().filter(|group| group.number > 0)?;
+                    let number = group.number;
+                    group.close(&mut pieces);
+                    pieces.push(Piece {
+                        atom: Atom::Close(number),
+                        least: 1,
+                        most: 1,
+                    });
+                }
+                b'|' if special => {
+                    let group = open.last_mut()?;
+                    group.before.push(pieces.split_off(group.begin));
+                    before += group.before.last()?.len() + 1;
+                }
                 b'^' if special => push(Atom::Begin),
                 b'$' if special => push(Atom::End),
                 b'.' if special => push(Atom::One(Box::new([true; 256]))),
@@ -121,7 +175,7 @@ impl Pattern {
                         }
                     };
                 }
-                b'|' | b'}' if special => return None,
+                b'}' if special => return None,
                 b'1'..=b'9' if escaped => push(Atom::Again(usize::from(sign - b'0'))),
                 b'n' if escaped => push(Atom::One(only(b'\n'))),
                 b't' if escaped => push(Atom::One(only(b'\t'))),
@@ -136,8 +190,10 @@ impl Pattern {
                 sign => push(Atom::One(only(sign))),
             }
         }
-        let whole = open.is_empty() && pieces.len() <= PIECES;
-        whole.then_some(Pattern {
+        let whole = open.pop().filter(|_| open.is_empty())?;
+        let is_short = before + pieces.len() <= PIECES;
+        whole.close(&mut pieces);
+        is_short.then_some(Pattern {
             pieces,
             groups,
             any_case,
@@ -148,7 +204,11 @@ impl Pattern {
     fn find(&self, text: &[u8], from: usize, steps: &mut usize) -> Option<Places> {
         (from..=text.len()).find_map(|begin| {
             let mut places = vec![None; self.groups + 1];
-            let end = self.fits(&self.pieces, text, begin, &mut places, steps)?;
+            let all = Behind {
+                pieces: &self.pieces,
+                then: None,
+            };
+            let end = self.fits(&all, text, begin, &mut places, steps)?;
             places[0] = Some(begin..end);
             Some(places)
         })
@@ -156,16 +216,20 @@ impl Pattern {
 
     fn fits(
         &self,
-        pieces: &[Piece],
+        wanted: &Behind,
         text: &[u8],
         at: usize,
         places: &mut Places,
         steps: &mut usize,
     ) -> Option<usize> {
         spend(steps, 1)?;
-        let Some((piece, rest)) = pieces.split_first() else {
-            return Some(at);
+        let Some((piece, pieces)) = wanted.pieces.split_first() else {
+            return match wanted.then {
+                Some(then) => self.fits(then, text, at, places, steps),
+                None => Some(at),
+            };
         };
+        let rest = &Behind { pieces, ..*wanted };
         match &piece.atom {
             Atom::Begin if at == 0 => self.fits(rest, text, at, places, steps),
             Atom::End if at == text.len() => self.fits(rest, text, at, places, steps),
@@ -194,6 +258,27 @@ impl Pattern {
                 (text.get(at..end) == Some(same))
                     .then(|| self.fits(rest, text, end, places, steps))?
             }
+            // The one with which the whole is longest counts, and of several such
+            // the first.
+            Atom::Either(all) => {
+                let mut best: Option<(usize, Places)> = None;
+                for pieces in all {
+                    let mut own = places.clone();
+                    let wanted = Behind {
+                        pieces,
+                        then: Some(rest),
+                    };
+                    let Some(end) = self.fits(&wanted, text, at, &mut own, steps) else {
+                        continue;
+                    };
+                    if best.as_ref().is_none_or(|(so_far, _)| end > *so_far) {
+                        best = Some((end, own));
+                    }
+                }
+                let (end, own) = best?;
+                *places = own;
+                Some(end)
+            }
             Atom::One(set) => {
                 let is_in = |byte: &u8| {
                     let other = match byte.is_ascii_lowercase() {
@@ -212,6 +297,14 @@ impl Pattern {
             }
         }
     }
+}
+
+/// Whether an extended pattern, as `[[ x =~ y ]]` has one, fits somewhere in this
+/// text. `None` where that is not known here.
+pub(crate) fn has_a_place(pattern: &[u8], text: &[u8]) -> Option<bool> {
+    let mut steps = 10_000;
+    let found = Pattern::read(pattern, true, false)?.find(text, 0, &mut steps);
+    (steps > 0).then_some(found.is_some())
 }
 
 fn only(byte: u8) -> Box<[bool; 256]> {
@@ -288,8 +381,13 @@ enum Does {
         new: Vec<New>,
         all: bool,
         which: usize,
+        /// `s/a/b/p`: where something was put in the line is shown at once.
+        shows: bool,
     },
     Delete,
+    Show,
+    /// This line is the last one.
+    End,
     Behind(Vec<u8>),
     Before(Vec<u8>),
     Instead(Vec<u8>),
@@ -404,12 +502,12 @@ impl Script<'_> {
                 let sign = self.next().filter(|sign| !b"\\\n\0".contains(sign))?;
                 let pattern = self.part(sign)?;
                 let new = self.part(sign)?;
-                let (mut all, mut which, mut any_case) = (false, 1, false);
+                let (mut all, mut which, mut any_case, mut shows) = (false, 1, false, false);
                 while let Some(flag) = self.peek().filter(|flag| !b";\n} \t".contains(flag)) {
                     self.at += 1;
                     match flag {
                         b'g' => all = true,
-                        b'p' => {}
+                        b'p' => shows = true,
                         b'i' | b'I' => any_case = true,
                         b'1'..=b'9' => which = usize::from(flag - b'0'),
                         _ => return None,
@@ -420,9 +518,12 @@ impl Script<'_> {
                     new: new_text(&new)?,
                     all,
                     which,
+                    shows,
                 }
             }
             b'd' => Does::Delete,
+            b'p' => Does::Show,
+            b'q' => Does::End,
             sign @ (b'a' | b'i' | b'c') => {
                 self.skip(b" \t");
                 if self.peek() == Some(b'\\') {
@@ -505,14 +606,14 @@ fn new_text(text: &[u8]) -> Option<Vec<New>> {
     Some(parts)
 }
 
-/// One line with the new text in it.
+/// One line with the new text in it, and whether there is any.
 fn put(
     line: &[u8],
     (pattern, new, all, which): (&Pattern, &[New], bool, usize),
     steps: &mut usize,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, bool)> {
     let (mut out, mut from, mut count) = (Vec::new(), 0, 0);
-    let (mut kept, mut last) = (0, None);
+    let (mut kept, mut last, mut is_new) = (0, None, false);
     while from <= line.len() {
         let Some(places) = pattern.find(line, from, steps) else {
             break;
@@ -525,6 +626,7 @@ fn put(
         }
         (count, last) = (count + 1, Some(whole.end));
         if count >= which {
+            is_new = true;
             out.extend(&line[kept..whole.start]);
             for part in new {
                 let text = match part {
@@ -542,7 +644,16 @@ fn put(
         from = whole.end + usize::from(whole.is_empty());
     }
     out.extend(&line[kept..]);
-    (*steps > 0).then_some(out)
+    (*steps > 0).then_some((out, is_new))
+}
+
+/// What `sed` is told besides its script.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Told {
+    /// `-E`
+    pub extended: bool,
+    /// `-n`: no line is shown but those that the script shows.
+    pub quiet: bool,
 }
 
 /// What `sed` makes of `text` with this script. `steps` is all it may cost:
@@ -550,7 +661,10 @@ fn put(
 /// is put in. There are patterns that need more than anybody can wait for.
 pub(crate) fn edited(
     script: &[u8],
-    extended: bool,
+    Told {
+        extended,
+        mut quiet,
+    }: Told,
     text: &[u8],
     steps: &mut usize,
 ) -> Option<Vec<u8>> {
@@ -559,6 +673,7 @@ pub(crate) fn edited(
         at: 0,
         extended,
     };
+    quiet |= script.starts_with(b"#n\n");
     // Each with whether its lines have begun, and whether they are over.
     let mut commands = Vec::new();
     loop {
@@ -581,6 +696,7 @@ pub(crate) fn edited(
     let mut ends = ends;
     for (index, line) in lines.iter().enumerate() {
         let (mut now, mut behind) = (Some(line.to_vec()), Vec::new());
+        let mut is_over = false;
         for (command, inside, over) in &mut commands {
             let Some(line) = &mut now else {
                 break;
@@ -620,8 +736,24 @@ pub(crate) fn edited(
                     new,
                     all,
                     which,
-                } => *line = put(line, (pattern, new, *all, *which), steps)?,
+                    shows,
+                } => {
+                    let is_new;
+                    (*line, is_new) = put(line, (pattern, new, *all, *which), steps)?;
+                    if *shows && is_new {
+                        spend(steps, line.len())?;
+                        out.push(line.clone());
+                    }
+                }
                 Does::Delete => now = None,
+                Does::Show => {
+                    spend(steps, line.len())?;
+                    out.push(line.clone());
+                }
+                Does::End => {
+                    is_over = true;
+                    break;
+                }
                 Does::Before(text) => {
                     spend(steps, text.len())?;
                     out.push(text.clone());
@@ -642,10 +774,15 @@ pub(crate) fn edited(
             }
         }
         ends |= !behind.is_empty() && index + 1 == lines.len();
-        out.extend(now);
+        out.extend(now.filter(|_| !quiet));
         out.append(&mut behind);
         if *steps == 0 {
             return None;
+        }
+        if is_over {
+            // What stood behind it had one before it.
+            ends |= index + 1 < lines.len();
+            break;
         }
     }
     let mut text = out.join(&b'\n');
@@ -657,12 +794,18 @@ pub(crate) fn edited(
 
 #[cfg(test)]
 mod tests {
+    use super::Told;
+
     const TEXT: &str = "root:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n";
     const STEPS: usize = 1_000_000;
 
     /// With so many steps that all but one script here come to their end.
     fn edited(script: &[u8], extended: bool, text: &[u8]) -> Option<Vec<u8>> {
-        super::edited(script, extended, text, &mut { STEPS })
+        let told = Told {
+            extended,
+            quiet: false,
+        };
+        super::edited(script, told, text, &mut { STEPS })
     }
 
     /// Tried with GNU sed 4.9, and so were 8,600 scripts made at random, none of
@@ -679,7 +822,17 @@ mod tests {
             ("$ a late::0:0::/:/bin/sh", false, "root:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\nlate::0:0::/:/bin/sh\n"),
             ("1i\\\nlate::0:0::/:/bin/sh", false, "late::0:0::/:/bin/sh\nroot:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
             ("s/^\\(root\\):\\([^:]*\\):/\\1:!\\2:/;s/:x:/::/", false, "root:!x:0:0:root:/root:/bin/sh\nweb::1000:1000::/srv:/bin/false\n"),
-            ("s/^(root|web):x/\\1:/", true, ""),
+            ("s/^(root|web):x/\\1:/", true, "root::0:0:root:/root:/bin/sh\nweb::1000:1000::/srv:/bin/false\n"),
+            ("s/^\\(#\\|\\)root:x/[\\1]root:/", false, "[]root::0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
+            ("s/^\\(r\\|\\)oot/<\\1>/", false, "<r>:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
+            ("s/x\\|0/_/g", false, "root:_:_:_:root:/root:/bin/sh\nweb:_:1___:1___::/srv:/bin/false\n"),
+            ("/^\\(none\\|web\\):/d", false, "root:x:0:0:root:/root:/bin/sh\n"),
+            ("s/(ro|root)(ot|):/[\\1,\\2]:/", true, "[ro,ot]:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
+            ("s/(bin|false|sh)$/<\\1>/", true, "root:x:0:0:root:/root:/bin/<sh>\nweb:x:1000:1000::/srv:/bin/<false>\n"),
+            ("s/a|b|c$|^r/_/g", true, "_oot:x:0:0:root:/root:/_in/sh\nwe_:x:1000:1000::/srv:/_in/f_lse\n"),
+            ("s/:x:\\|:0:$\\|^web/-/g", false, "root-0:0:root:/root:/bin/sh\n--1000:1000::/srv:/bin/false\n"),
+            ("s/(|x|y):/<\\1>/2", true, "root:<x>0:0:root:/root:/bin/sh\nweb:<x>1000:1000::/srv:/bin/false\n"),
+            ("s/r(o|oo)(t|ot:x)?//", true, ""),
             ("s/^([a-z]+):x/\\1:/", true, "root::0:0:root:/root:/bin/sh\nweb::1000:1000::/srv:/bin/false\n"),
             ("s/X/&&/I2", false, "root:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
             ("s/o/0/2", false, "ro0t:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\n"),
@@ -695,6 +848,35 @@ mod tests {
             let found = found.map(|text| String::from_utf8(text).unwrap());
             assert_eq!(found.unwrap_or_default(), wanted, "{script}");
         }
+    }
+
+    /// With `-n`. Tried with GNU sed 4.9 as well.
+    #[test]
+    fn what_a_script_shows_is_all_that_is_shown() {
+        let quiet = Told {
+            extended: true,
+            quiet: true,
+        };
+        for (script, wanted) in [
+            ("s/^web:x:([0-9]+).*/\\1/p", "1000\n"),
+            ("s/^none:x:([0-9]+).*/\\1/p", ""),
+            ("/^root/p", "root:x:0:0:root:/root:/bin/sh\n"),
+            ("$p", "web:x:1000:1000::/srv:/bin/false\n"),
+            ("1s/:.*//p;1p", "root\nroot\n"),
+            ("s/:.*//;p;q", "root\n"),
+            ("/web/!d;s/:.*//p", "web\n"),
+            ("p;p", "root:x:0:0:root:/root:/bin/sh\nroot:x:0:0:root:/root:/bin/sh\nweb:x:1000:1000::/srv:/bin/false\nweb:x:1000:1000::/srv:/bin/false\n"),
+            ("s/x/y/", ""),
+        ] {
+            let found = super::edited(script.as_bytes(), quiet, TEXT.as_bytes(), &mut { STEPS });
+            assert_eq!(found.unwrap(), wanted.as_bytes(), "{script}");
+        }
+        let found = edited(b"1q", false, TEXT.as_bytes()).unwrap();
+        assert_eq!(found, b"root:x:0:0:root:/root:/bin/sh\n");
+        assert_eq!(
+            edited(b"/web/p;s/.*/-/", false, b"a\nweb").unwrap(),
+            b"-\nweb\n-"
+        );
     }
 
     #[test]
@@ -718,7 +900,7 @@ mod tests {
             &format!("i {}", "b".repeat(STEPS)),
         ] {
             let mut steps = STEPS;
-            let found = super::edited(script.as_bytes(), false, &line, &mut steps);
+            let found = super::edited(script.as_bytes(), Told::default(), &line, &mut steps);
             assert_eq!((found, steps), (None, 0), "{}", &script[..15]);
         }
         for script in [

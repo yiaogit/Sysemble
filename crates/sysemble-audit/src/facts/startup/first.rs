@@ -1,6 +1,7 @@
 //! The first program: which one the kernel starts, and whether it is one whose
 //! ways are known here.
 
+use super::starts::is_many_in_one;
 use crate::facts::kernel_line::KernelLines;
 use crate::text::shown;
 use crate::tree::{name, tell, Nowhere, Tree};
@@ -52,7 +53,7 @@ impl Init {
         ];
         const MOST: u64 = 64 * 1024 * 1024;
         let called = name(real);
-        if called.starts_with(b"busybox") || called == b"toybox" {
+        if is_many_in_one(called) {
             return as_init.then_some(Init::Busybox);
         }
         if let Some((_, init)) = BY_NAME.iter().find(|(known, _)| *known == called) {

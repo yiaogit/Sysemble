@@ -733,7 +733,16 @@ fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Ve
     let once_more = came.once_more.iter().map(Some);
     let among = came.many.missed().zip(once_more.chain(repeat(None)));
     let among = among.filter(|(_, came)| came.is_none_or(|came| came.noticed() == 0));
-    let among = among.map(|(plan, came)| (plan, came.map_or(0, Came::silent)));
+    // Where there was no copy to ask once more with, nobody knows, and neither of
+    // those behind it. Once one was missed alone they were not asked for that.
+    let silent = |came: &Came| came.silent() + usize::from(came.nothing.is_some());
+    let is_missed = came
+        .once_more
+        .iter()
+        .any(|came| came.noticed() + silent(came) == 0);
+    let was_none = came.once_more.iter().any(|came| came.nothing.is_some());
+    let of_none = usize::from(was_none && !is_missed);
+    let among = among.map(|(plan, came)| (plan, came.map_or(of_none, silent)));
     let (silent, missed): (Vec<_>, Vec<_>) = among.partition(|(_, silent)| *silent > 0);
     let silent = silent.into_iter().map(|(plan, _)| plan);
     let silent: Vec<&Arc<Plan>> = silent
@@ -763,6 +772,13 @@ fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Ve
             one(first)
         ));
         Exam::Missed
+    } else if let Some(why) = came.once_more.iter().find_map(|came| came.nothing.as_ref()) {
+        says.push(format!(
+            "It was not examined whole: beside all others it did not notice {} of {planted} \
+             planted defects, and could not be asked about each of them alone: {why}.",
+            silent.len()
+        ));
+        Exam::NotExamined
     } else if let Some(first) = silent.first() {
         says.push(format!(
             "It was not examined: with {} of {planted} planted defects it gave no answer; {}.",

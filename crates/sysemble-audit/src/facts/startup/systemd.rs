@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use super::super::mounts::unit_of;
 use super::shell::{unmarked, At};
-use super::{Command, Goes, Happens, Only, Variables, MARK, RELOADS, STOPS};
+use super::starts::is_many_in_one;
+use super::{Command, Goes, Happens, Only, Terminal, Variables, MARK, RELOADS, STOPS};
 use crate::text::{fits, from_base64, shown};
 use crate::tree::{join, made_later, name, split, tell, Tree};
 
@@ -164,6 +165,17 @@ pub(crate) struct Unit {
     whose: Option<Arc<(Vec<u8>, Vec<u8>)>>,
 }
 
+/// Whether what a unit asks for before it is started is so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Conditions {
+    /// It is, or it asks for nothing.
+    Met,
+    /// It is not on this disk, and the unit is passed over: which one.
+    NotMet(String),
+    /// Only the running system knows.
+    Open,
+}
+
 fn is_yes(value: &[u8]) -> bool {
     [&b"yes"[..], b"true", b"on", b"1", b"y", b"t"]
         .iter()
@@ -186,6 +198,31 @@ impl Unit {
             }
         }
         values
+    }
+
+    /// What it asks for before it is started, by its key: `ConditionPathExists`,
+    /// `AssertPathExists` and their like. An empty one takes back all of its kind
+    /// before it, whatever they are about.
+    fn asks_first(&self) -> Vec<(String, &[u8])> {
+        let mut found: Vec<(String, &[u8])> = Vec::new();
+        for file in &self.lines {
+            for kind in ["Condition", "Assert"] {
+                let own = file.values.iter().filter_map(|((section, key), lines)| {
+                    let key = shown(key);
+                    (section == b"Unit" && key.starts_with(kind)).then_some((key, lines))
+                });
+                let own: Vec<(String, &Vec<Vec<u8>>)> = own.collect();
+                if own.iter().any(|(_, lines)| lines.iter().any(Vec::is_empty)) {
+                    found.retain(|(key, _)| !key.starts_with(kind));
+                }
+                for (key, lines) in own {
+                    let last = lines.iter().rposition(Vec::is_empty);
+                    let left = &lines[last.map_or(0, |last| last + 1)..];
+                    found.extend(left.iter().map(|line| (key.clone(), &line[..])));
+                }
+            }
+        }
+        found
     }
 
     pub fn all(&self, section: &str, key: &str) -> Vec<&[u8]> {
@@ -374,6 +411,21 @@ impl Unit {
         joined
     }
 
+    /// It has a terminal only where it says so: `StandardInput=tty`, and what it
+    /// puts out goes to `inherit` where it reads from.
+    pub fn terminal(&self) -> Terminal {
+        let is_one = |key: &str| {
+            let value = self.last(self.section(), key).unwrap_or_default();
+            let value = self.specified(value);
+            value.starts_with(b"tty") || value.starts_with(b"fd:")
+        };
+        let reads = is_one("StandardInput");
+        Terminal {
+            reads,
+            puts_out: reads || is_one("StandardOutput") || is_one("StandardError"),
+        }
+    }
+
     /// The image of a file system it runs in instead of this one.
     pub fn image(&self) -> Option<&[u8]> {
         self.last(self.section(), "RootImage")
@@ -554,6 +606,8 @@ pub(crate) struct Units<'a> {
     also: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
     /// What presets make each unit ask for at the first start.
     by_preset: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
+    /// What has to be so for a preset to do anything then.
+    pub only_by_preset: Option<Only>,
     /// Switched off by whoever starts the kernel.
     masked: BTreeSet<Vec<u8>>,
     /// What the kernel is told, when that is known for sure.
@@ -605,6 +659,7 @@ impl<'a> Units<'a> {
             links: BTreeMap::new(),
             also: BTreeMap::new(),
             by_preset: BTreeMap::new(),
+            only_by_preset: None,
             masked: BTreeSet::new(),
             told: None,
             defaults: Variables::new(),
@@ -774,10 +829,15 @@ impl<'a> Units<'a> {
     }
 
     /// Whether a unit is passed over because of a file: one that has to be there
-    /// is not, or the other way round (`systemd.unit(5)`). What lies in a place
-    /// that is empty at every start nobody knows, and other conditions are not
-    /// asked here.
+    /// is not, or the other way round (`systemd.unit(5)`).
     pub fn misses_a_file(&self, unit: &Unit) -> bool {
+        matches!(self.conditions(unit), Conditions::NotMet(_))
+    }
+
+    /// Whether what a unit asks for before it is started is so on this disk. What
+    /// lies in a place that is empty at every start nobody knows, and what is not
+    /// about files is not asked here.
+    pub fn conditions(&self, unit: &Unit) -> Conditions {
         type Ask = fn(&Tree, &[u8]) -> bool;
         const ABOUT: [(&str, Ask); 7] = [
             ("PathExists", |tree, path| tree.stat(path).is_some()),
@@ -803,43 +863,69 @@ impl<'a> Units<'a> {
             }),
         ];
         // Of those behind a `|` one is enough, and any other may be that one.
-        let (mut enough, mut others_do) = (Vec::new(), false);
-        for (key, asks) in ABOUT {
-            for named in ["Condition", "Assert"] {
-                for line in unit.all("Unit", &format!("{named}{key}")) {
-                    let line = line.trim_ascii();
-                    let behind = line.strip_prefix(b"|").map(<[u8]>::trim_ascii);
-                    let word = behind.unwrap_or(line);
-                    let (wanted, word) = match word.strip_prefix(b"!") {
-                        Some(word) => (false, word.trim_ascii()),
-                        None => (true, word),
-                    };
-                    let path = unit.specified(word);
-                    let is_known = path.starts_with(b"/") && !made_later(&path);
-                    let holds = is_known.then(|| asks(self.tree, &path) == wanted);
-                    match behind {
-                        Some(_) => enough.push(holds),
-                        None if holds == Some(false) => return true,
-                        None => {}
+        let mut enough: Vec<(Option<bool>, String)> = Vec::new();
+        let mut is_open = !unit.all(unit.section(), "ExecCondition").is_empty();
+        for (key, line) in unit.asks_first() {
+            let about = ["Condition", "Assert"]
+                .iter()
+                .find_map(|kind| key.strip_prefix(kind));
+            let asks = ABOUT.iter().find(|(own, _)| Some(*own) == about);
+            let line = line.trim_ascii();
+            let behind = line.strip_prefix(b"|").map(<[u8]>::trim_ascii);
+            if about == Some("KernelCommandLine") && behind.is_none() {
+                // Whoever waits for a word that is not there is not started, where
+                // it is known which words there are.
+                is_open |= self.told.is_none();
+                continue;
+            }
+            let word = behind.unwrap_or(line);
+            let (wanted, word) = match word.strip_prefix(b"!") {
+                Some(word) => (false, word.trim_ascii()),
+                None => (true, word),
+            };
+            let holds = asks.and_then(|(_, asks)| {
+                let path = unit.specified(word);
+                let is_known = path.starts_with(b"/") && !made_later(&path);
+                is_known.then(|| asks(self.tree, &path) == wanted)
+            });
+            let says = format!("`{key}={}` in `{}`", shown(line), shown(&unit.path));
+            match behind {
+                Some(_) => enough.push((holds, says)),
+                None if holds == Some(false) => return Conditions::NotMet(says),
+                None => is_open |= holds.is_none(),
+            }
+        }
+        if !enough.iter().any(|(holds, _)| *holds == Some(true)) {
+            match enough.iter().any(|(holds, _)| holds.is_none()) {
+                true => is_open = true,
+                false => {
+                    if let Some((_, says)) = enough.into_iter().next() {
+                        return Conditions::NotMet(says);
                     }
                 }
             }
         }
-        const OTHERS: [&str; 6] = [
-            "ConditionFirstBoot",
-            "ConditionKernelCommandLine",
-            "ConditionNeedsUpdate",
-            "ConditionPathIsMountPoint",
-            "ConditionSecurity",
-            "ConditionVirtualization",
-        ];
-        for key in OTHERS {
-            let lines = unit.all("Unit", key).into_iter();
-            others_do |= lines
-                .map(<[u8]>::trim_ascii)
-                .any(|line| line.starts_with(b"|"));
+        match is_open {
+            true => Conditions::Open,
+            false => Conditions::Met,
         }
-        !others_do && !enough.is_empty() && enough.iter().all(|holds| *holds == Some(false))
+    }
+
+    /// The same for all that are started, by each of their files.
+    pub fn conditions_of_all(&self, walk: &Walk) -> BTreeMap<Vec<u8>, Conditions> {
+        let mut found: BTreeMap<Vec<u8>, Conditions> = BTreeMap::new();
+        for unit in walk.found.values() {
+            let asks = self.conditions(unit);
+            for file in unit.files() {
+                let known = found.entry(file.to_vec()).or_insert_with(|| asks.clone());
+                // One that is dropped in beside several units.
+                if *known != asks {
+                    *known = Conditions::Open;
+                }
+            }
+        }
+        found.retain(|_, asks| *asks != Conditions::Met);
+        found
     }
 
     /// Whether a unit waits for a word on the kernel's line that is not there,
@@ -912,9 +998,9 @@ impl<'a> Units<'a> {
     }
 
     /// The names in the directories beside a unit that say what it starts, and
-    /// those a preset puts there.
-    fn asked_for(&self, unit: &Unit) -> BTreeSet<Vec<u8>> {
-        let mut found = BTreeSet::new();
+    /// those a preset puts there: what has to be so for these.
+    fn asked_for(&self, unit: &Unit) -> BTreeMap<Vec<u8>, Option<Only>> {
+        let mut found = BTreeMap::new();
         for end in [&b".wants"[..], b".requires", b".upholds"] {
             // Of those with one name the first counts, also when it asks for
             // nothing: a file that is no link, or a link to `/dev/null`.
@@ -925,15 +1011,18 @@ impl<'a> Units<'a> {
                     let target = self.tree.link(&path);
                     let first = seen.insert(entry.clone());
                     if first && target.is_some_and(|target| target != b"/dev/null") {
-                        found.insert(entry);
+                        found.insert(entry, None);
                     }
                 }
             }
         }
         for name in self.names(&unit.name) {
-            found.extend(self.by_preset.get(&name).into_iter().flatten().cloned());
+            for one in self.by_preset.get(&name).into_iter().flatten() {
+                found.entry(one.clone()).or_insert(self.only_by_preset);
+            }
         }
-        found.into_iter().map(|one| unit.asks_for(&one)).collect()
+        let named = |(one, only): (Vec<u8>, _)| (unit.asks_for(&one), only);
+        found.into_iter().map(named).collect()
     }
 
     /// Everything that is started on the way to the default target, and what
@@ -1212,7 +1301,7 @@ impl Unit {
                 // What the program is told that it is called: to one that is
                 // many in one this says which of them it is.
                 let called = rest.next().map(|(word, _)| self.specified(word));
-                if [&b"busybox"[..], b"toybox"].contains(&name(&out[0])) {
+                if is_many_in_one(name(&out[0])) {
                     out.extend(called);
                 }
             }
@@ -1337,8 +1426,8 @@ impl Walk {
             if only.is_some() {
                 self.hanging.insert(own.clone());
             }
-            for other in units.asked_for(&loaded) {
-                self.ask_where(other, when, only);
+            for (other, by_preset) in units.asked_for(&loaded) {
+                self.ask_where(other, when, only.or(by_preset));
             }
             for key in ["Wants", "Requires", "BindsTo", "Upholds"] {
                 for other in loaded.named("Unit", key) {

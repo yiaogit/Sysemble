@@ -305,7 +305,7 @@ fn a_command_that_leaves_the_accounts_in_order_costs_nothing() {
         }
         let limits = little.limits().join("\n");
         assert!(
-            !limits.contains("only the running system knows"),
+            !limits.contains("then is not known here"),
             "{lines}: {limits}"
         );
     }
@@ -940,6 +940,7 @@ fn a_service_is_given_what_its_unit_says() {
     };
     let small = "[ -z \"$open\" ] || passwd -d root";
     let large = "[ -z \"$OPEN\" ] || passwd -d root";
+    let by_systemd = "[ -z \"$SERVICE_RESULT\" ] || passwd -d root";
     let unsure = "eval \"$(cat /run/x)\"; [ -z \"$open\" ] || passwd -d root";
     for (lines, script, wanted) in [
         ("Type=oneshot", small, "pass"),
@@ -948,7 +949,18 @@ fn a_service_is_given_what_its_unit_says() {
         ("EnvironmentFile=-/run/own", small, "not_answered"),
         ("PAMName=login", small, "not_answered"),
         ("PassEnvironment=open", small, "not_answered"),
-        ("Type=oneshot", large, "not_answered"),
+        ("Type=oneshot", large, "pass"),
+        (
+            "ExecStartPre=/bin/systemctl set-environment OPEN=1",
+            large,
+            "not_answered",
+        ),
+        (
+            "ExecStartPre=/bin/systemctl --user set-environment OPEN=1",
+            large,
+            "pass",
+        ),
+        ("Type=oneshot", by_systemd, "not_answered"),
         ("Type=oneshot", unsure, "not_answered"),
     ] {
         assert_eq!(
@@ -987,7 +999,7 @@ fn what_is_no_part_of_a_start_takes_no_answer_away() {
             "but only where",
         ),
         (
-            "[ -e /run/x ] && sed -i /$Y/d /etc/shadow",
+            "[ -e /run/x ] && sed -i /$(cat /run/y)/d /etc/shadow",
             EMPTY,
             "pass",
             "but only where",
@@ -1036,6 +1048,57 @@ fn what_is_no_part_of_a_start_takes_no_answer_away() {
     let little = stops("true");
     ways::enabled(&little, "ExecStart=/bin/sh -c 'cat /run/x > /etc/shadow'");
     holds(&little, EMPTY, UNIT, "not_answered", "at the start");
+}
+
+/// A program that is told where the system begins does something with the file
+/// system that is there, unless it is told of files as well.
+#[test]
+fn what_is_done_to_a_file_system_changes_no_account() {
+    let of = |line: &str| {
+        let little = with_lines(line);
+        for tool in ["growit", "btrfs", "xfs_growfs", "fstrim"] {
+            little.file(&format!("/usr/sbin/{tool}"), 0o755, linked().bytes());
+        }
+        answer(&little, EMPTY)
+    };
+    for line in [
+        "xfs_growfs -d / > /dev/null 2>&1",
+        "btrfs filesystem resize max /",
+        "fstrim -v /",
+        "growit --fast /",
+    ] {
+        assert_eq!(of(line), ["pass"], "{line}");
+    }
+    for line in [
+        "growit -C / /data/x",
+        "growit -C / < /data/x",
+        "cat /data/x | growit -C /",
+        "growit -C / $x",
+        "growit /etc",
+    ] {
+        assert_eq!(of(line), ["not_answered"], "{line}");
+    }
+}
+
+/// What a function does of a file that was not read is said with that file. That
+/// it is given something else that nobody knows says no more, a name of these files
+/// does.
+#[test]
+fn a_function_of_a_file_that_was_not_read_is_as_little_known_as_that() {
+    let unread = ". \"$(cat /run/own)\"";
+    let little = with_lines(&format!("{unread}\nfetch \"/$(cat /run/x)\""));
+    assert_eq!(answer(&little, ROOT), ["pass"]);
+    for line in [
+        "fetch /etc/passwd",
+        "own=$(cat /run/x); sed -i s/root/$own/ /etc/passwd",
+        "/usr/sbin/growit \"/$x\"",
+        "/usr/sbin/growit \"/$(cat /run/x)\"",
+        "/usr/sbin/growit \"/$(cat /run/x)/passwd\"",
+    ] {
+        let little = with_lines(&format!("{unread}\n{line}"));
+        little.file("/usr/sbin/growit", 0o755, linked().bytes());
+        assert_eq!(answer(&little, ROOT), ["not_answered"], "{line}");
+    }
 }
 
 /// Forms in which a start can change who gets in. Each of them is judged by what

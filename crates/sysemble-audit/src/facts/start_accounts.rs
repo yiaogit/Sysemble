@@ -32,11 +32,12 @@ use super::mounts;
 use super::new_accounts::{adduser_opens_homes, homes_are_open, makes_homes, NewAccounts, Way};
 use super::start_names::{self, Named};
 pub(super) use super::startup::shell::MARK;
-use super::startup::shell::{unmarked, At, Joint};
+use super::startup::shell::{unmarked, At, Joint, DIALOGS};
+use super::startup::starts::is_many_in_one;
 use super::startup::{is_wrapped, Holds, Started, Startup};
 use super::unpackers::{fills, Fills};
 use crate::sed;
-use crate::text::{cut_name, has_pattern, shown};
+use crate::text::{counted, cut_name, has_pattern, shown};
 use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
 
 const PASSWD: &str = "/etc/passwd";
@@ -213,8 +214,10 @@ pub(super) struct Unknown {
     of: &'static [Asks],
     /// Whose password it is, where it is about one.
     whose: Option<Vec<u8>>,
-    /// It is what somebody says who is asked for it.
+    /// Its script is one that asks somebody, or that such a one starts.
     asked: bool,
+    /// It is about who may use which numbers of others: `/etc/subuid`.
+    of_ranges: bool,
 }
 
 /// Somebody is there, is gone or has another name or number. `useradd` and
@@ -365,32 +368,55 @@ pub(crate) const COMMANDS: &[(&str, &[Asks])] = &[
     ("group_add_user staff $1", NOTHING),
 ];
 
-/// Programs that ask whoever sits at the console.
-const DIALOGS: &[&str] = &[
-    "whiptail",
-    "dialog",
-    "zenity",
-    "yad",
-    "kdialog",
-    "systemd-ask-password",
-];
+/// Whether a program asks whoever sits at the console.
+fn asks_somebody(program: &[u8]) -> bool {
+    let is = |own: &&str| own.as_bytes() == program;
+    DIALOGS.iter().any(is) || program == b"systemd-ask-password"
+}
 
-/// The scripts that ask somebody, and those that they start.
-fn that_ask(started: &[Started]) -> BTreeSet<&[u8]> {
-    let asks = |one: &&Started| {
-        let program = one.words.first().map(|word| name(word)).unwrap_or_default();
+/// Who asks somebody when the system starts.
+struct Asking<'s> {
+    /// The scripts that do, and those that they start.
+    scripts: BTreeSet<&'s [u8]>,
+    /// The variables that have the answer in them: `read -s PASS`.
+    names: BTreeSet<&'s [u8]>,
+}
+
+impl<'s> Asking<'s> {
+    fn among(started: &'s [Started]) -> Asking<'s> {
+        fn program(one: &Started) -> &[u8] {
+            one.words.first().map(|word| name(word)).unwrap_or_default()
+        }
         let shows = |word: &Vec<u8>| word.starts_with(b"-p") || word.starts_with(b"-s");
-        DIALOGS.iter().any(|own| own.as_bytes() == program)
-            || (program == b"read" && one.words.iter().any(shows))
-    };
-    let mut found: BTreeSet<&[u8]> = started.iter().filter(asks).map(|one| &one.by[..]).collect();
-    // One is started before what is in it.
-    for one in started {
-        if let Some(program) = one.program.as_ref().filter(|_| found.contains(&one.by[..])) {
-            found.insert(program);
+        let reads = |one: &&Started| program(one) == b"read" && one.words.iter().any(shows);
+        let is_a_dialog = |one: &&Started| asks_somebody(program(one));
+        let asks = started.iter().filter(|one| is_a_dialog(one) || reads(one));
+        let mut scripts: BTreeSet<&[u8]> = asks.map(|one| &one.by[..]).collect();
+        // One is started before what is in it.
+        for one in started {
+            if let Some(program) = one
+                .program
+                .as_ref()
+                .filter(|_| scripts.contains(&one.by[..]))
+            {
+                scripts.insert(program);
+            }
+        }
+        let words = started.iter().filter(reads).flat_map(|one| &one.words);
+        Asking {
+            scripts,
+            names: words.map(Vec::as_slice).collect(),
         }
     }
-    found
+
+    /// Whether something that is not known in these is what somebody says, and
+    /// not what a file says or another program.
+    fn is_said<'t>(&self, texts: impl Iterator<Item = &'t [u8]>) -> bool {
+        let is_part = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+        let is_an_answer = |word: &[u8]| asks_somebody(word) || self.names.contains(word);
+        let mut open = texts.flat_map(|text| text.split(|b| *b == MARK).skip(1).step_by(2));
+        open.any(|open| open.split(|b| !is_part(b)).any(is_an_answer))
+    }
 }
 
 /// All commands in their order, and for each those whose text it is given to
@@ -653,17 +679,19 @@ fn follow_these(
     // The branch that decided on what the files say by now.
     let mut decided: Option<Arc<str>> = None;
     let (mut said, mut count) = (BTreeSet::new(), 0);
-    let asking = that_ask(started);
-    let too_many = "more commands change accounts when the system starts than were followed";
+    let asking = Asking::among(started);
+    let mut is_whole = true;
+    // What each script leaves open at another time: the first command, and how many.
+    let mut aside: Vec<(String, String, usize)> = Vec::new();
     let all = All::of(started);
     for (index, one) in started.iter().enumerate().filter(|(_, one)| runs(one)) {
         let before = work.files.clone();
-        work.asks = asking.contains(&one.by[..]);
+        work.asks = asking.scripts.contains(&one.by[..]);
         let mut unknown = work.command(one, &all, index);
         // What came out of it when nothing was left is not what it does.
         if !work.spend(COMMAND) {
-            tell(&mut accounts.elsewhere, too_many.to_string());
-            return 0;
+            is_whole = false;
+            break;
         }
         for (group, name) in std::mem::take(&mut work.somebody) {
             accounts.joins(group, name);
@@ -697,20 +725,40 @@ fn follow_these(
             decided.clone_from(&open);
         }
         unknown.truncate(CHANGES_MAX);
-        for Unknown { of, whose, asked } in unknown {
+        let is_said = unknown.iter().any(|unknown| unknown.asked) && {
+            let reads = work.input(&all, index, 0).unwrap_or_default();
+            let words = one.open.iter().map(Vec::as_slice);
+            asking.is_said(words.chain([&reads[..], &one.reads]))
+        };
+        for Unknown {
+            of,
+            whose,
+            asked,
+            of_ranges,
+        } in unknown
+        {
             let whose = whose.map_or("some account".to_string(), |name| {
                 format!("`{}`", shown(&name))
             });
             let what = match of {
-                _ if asked => "with what somebody says who is asked for it".to_string(),
-                [] => "who is in which group then only the running system knows".to_string(),
-                [Asks::Who, ..] => {
-                    "which accounts there are then only the running system knows".to_string()
+                _ if asked && is_said => "with what somebody says who is asked for it".to_string(),
+                _ if of_ranges => {
+                    "which numbers of others somebody may use then is not known here".to_string()
                 }
-                _ => format!("which password {whose} has then only the running system knows"),
+                [] => "who is in which group then is not known here".to_string(),
+                [Asks::Who, ..] => "which accounts there are then is not known here".to_string(),
+                _ => format!("which password {whose} has then is not known here"),
             };
             let says = format!("{runs}: {what}");
-            match of.is_empty() || asked || is_aside {
+            if is_aside {
+                let open = format!("{by}: {what}");
+                match aside.iter_mut().find(|(known, ..)| *known == open) {
+                    Some((_, _, more)) => *more += 1,
+                    None => aside.push((open, says, 0)),
+                }
+                continue;
+            }
+            match of.is_empty() || asked {
                 true => tell(&mut accounts.told, says),
                 false => accounts.has_no_answer(of, says),
             }
@@ -723,8 +771,8 @@ fn follow_these(
         count += 1;
         let size: usize = work.files.values().map(|text| text.len()).sum();
         if count > CHANGES_MAX || !work.spend(size * LOOK) {
-            tell(&mut accounts.elsewhere, too_many.to_string());
-            return 0;
+            is_whole = false;
+            break;
         }
         let texts = work
             .files
@@ -746,6 +794,24 @@ fn follow_these(
             is_aside,
             accounts: later,
         });
+    }
+    for (_, mut says, more) in aside {
+        if more > 0 {
+            says.push_str(&format!(
+                ". {} it as open",
+                counted(
+                    more,
+                    "more command of it leaves",
+                    "more commands of it leave"
+                )
+            ));
+        }
+        tell(&mut accounts.told, says);
+    }
+    if !is_whole {
+        let says = "more commands change accounts when the system starts than were followed";
+        tell(&mut accounts.elsewhere, says.to_string());
+        return 0;
     }
     work.left.get()
 }
@@ -784,6 +850,7 @@ impl Unknown {
             of,
             whose: None,
             asked: false,
+            of_ranges: false,
         }
     }
 
@@ -857,10 +924,10 @@ impl Work<'_> {
         self.spend(4 * text.len()).then(|| lines(text))
     }
 
-    pub fn edited(&self, script: &[u8], extended: bool, text: &[u8]) -> Option<Vec<u8>> {
+    pub fn edited(&self, script: &[u8], told: sed::Told, text: &[u8]) -> Option<Vec<u8>> {
         let given = self.left.get() / STEP;
         let mut left = given;
-        let new = sed::edited(script, extended, text, &mut left);
+        let new = sed::edited(script, told, text, &mut left);
         self.spend((given - left) * STEP);
         new
     }
@@ -930,7 +997,7 @@ impl Work<'_> {
             self.written(file, text, at, unknown);
         } else if let Some(named) = start_names::named(path) {
             // `> /etc/$f`
-            unknown.push(Unknown::of(can_be(named)));
+            unknown.push(can_be(named));
         } else if path.starts_with(b"/") && path != b"/dev/null" {
             let there = || {
                 self.others
@@ -1036,7 +1103,23 @@ impl Work<'_> {
                 if !start_names::is_harmless(program, rest)
                     && !self.is_gone_through(one, program, rest) =>
             {
-                unknown.extend(self.names(rest, one.went.as_deref()));
+                // `xfs_growfs /` is about the file system there. Told nothing else that
+                // has files in it, a program puts none there.
+                let is_the_root = |word: &&Vec<u8>| start_names::plain(word) == b"/";
+                let mut others = rest.iter().filter(|word| !is_the_root(word));
+                let is_given = one.of_file.is_some()
+                    || !one.reads.is_empty()
+                    || all.from[index].is_some()
+                    || others.any(|word| word.contains(&b'/') || word.contains(&MARK));
+                // What a function does of a file that was not read is as little known
+                // as the rest of that file. Only the name of one of these says more.
+                let is_named = |word: &&Vec<u8>| FILES.iter().any(|file| file.as_bytes() == **word);
+                let rest = rest
+                    .iter()
+                    .filter(|word| is_given || !is_the_root(word))
+                    .filter(|word| !one.is_of_a_file_not_read || is_named(word));
+                let rest: Vec<Vec<u8>> = rest.cloned().collect();
+                unknown.extend(self.names(&rest, one.went.as_deref()));
             }
             _ => {}
         }
@@ -1059,7 +1142,7 @@ impl Work<'_> {
     /// not known to leave them as they are.
     fn names(&self, words: &[Vec<u8>], went: Option<&[u8]>) -> Vec<Unknown> {
         let all = start_names::by_words(words, went).into_iter();
-        all.map(|named| Unknown::of(can_be(named))).collect()
+        all.map(can_be).collect()
     }
 
     /// Which of the account files a path is.
@@ -1195,7 +1278,7 @@ impl Work<'_> {
     }
 
     /// What a command puts out, as far as that can be told.
-    fn output(&self, all: &All, index: usize, deep: usize) -> Option<Vec<u8>> {
+    pub fn output(&self, all: &All, index: usize, deep: usize) -> Option<Vec<u8>> {
         let one = &all.started[index];
         if let Some(only) = hangs_on(one) {
             self.hangs_on(only);
@@ -1249,9 +1332,10 @@ impl Work<'_> {
                 if files.is_empty() {
                     return given();
                 }
-                let texts = files.iter().map(|path| match &path[..] {
-                    b"-" => given(),
-                    path => self.content_for(one, path)?,
+                // One that is not there adds nothing.
+                let texts = files.iter().filter_map(|path| match &path[..] {
+                    b"-" => Some(given()),
+                    path => self.content_for(one, path),
                 });
                 let texts = texts.collect::<Option<Vec<_>>>()?;
                 self.bounded(texts.concat())
@@ -1262,11 +1346,11 @@ impl Work<'_> {
                 let text = match &told.files[..] {
                     [] => given()?,
                     files => {
-                        let texts = files.iter().map(|path| self.content_for(one, path)?);
+                        let texts = files.iter().filter_map(|path| self.content_for(one, path));
                         texts.collect::<Option<Vec<_>>>()?.concat()
                     }
                 };
-                self.edited(&told.script, told.extended, &text)
+                self.edited(&told.script, told.how, &text)
             }
             b"grep" | b"egrep" => {
                 // The same as a line of `sed` that takes lines away.
@@ -1287,7 +1371,11 @@ impl Work<'_> {
                     [file] => self.content_for(one, file)??,
                     _ => return None,
                 };
-                self.edited(&script, has(b'E') || first.starts_with(b"e"), &text)
+                let told = sed::Told {
+                    extended: has(b'E') || first.starts_with(b"e"),
+                    quiet: false,
+                };
+                self.edited(&script, told, &text)
             }
             _ => None,
         }
@@ -1475,7 +1563,7 @@ impl Work<'_> {
         }
         // The shadow tools do not unlock what then has no password.
         let program = one.program.as_deref().map(name).unwrap_or_default();
-        let careful = !program.starts_with(b"busybox") && program != b"toybox";
+        let careful = !is_many_in_one(program);
         self.password(whose, |before| match () {
             () if told.has('d') => Vec::new(),
             () if told.has('l') => locked(before),
@@ -1851,7 +1939,7 @@ impl Work<'_> {
             let Some(before) = self.files.get(file).filter(|_| told.in_place) else {
                 continue;
             };
-            match self.edited(&told.script, told.extended, before) {
+            match self.edited(&told.script, told.how, before) {
                 Some(text) => self.becomes(file, text, unknown),
                 None => unknown.push(of_file(file)),
             }
@@ -1985,11 +2073,15 @@ fn left_open(password: &[u8]) -> &'static [Asks] {
 }
 
 /// The same for what a command names.
-fn can_be(named: Named) -> &'static [Asks] {
-    match named {
+fn can_be(named: Named) -> Unknown {
+    let of = match named {
         Named::File("shadow") => ANY_PASSWORD,
         Named::File("passwd") | Named::All => EVERYTHING,
         Named::File(_) => NOTHING,
+    };
+    Unknown {
+        of_ranges: matches!(named, Named::File("subuid" | "subgid")),
+        ..Unknown::of(of)
     }
 }
 
@@ -2042,28 +2134,52 @@ pub(super) struct Edits<'a> {
     pub script: Vec<u8>,
     files: Vec<&'a [u8]>,
     in_place: bool,
-    pub extended: bool,
+    pub how: sed::Told,
 }
 
 impl<'a> Edits<'a> {
+    /// `-i.old`, `-Ei`. What stands behind `e` is a script.
     pub fn is_in_place(word: &[u8]) -> bool {
-        word.starts_with(b"-i") || word.starts_with(b"--in-place")
+        let letters = word.strip_prefix(b"-").unwrap_or_default();
+        let mut letters = letters.iter().skip_while(|b| b"nErsu".contains(b));
+        letters.next() == Some(&b'i') || word.starts_with(b"--in-place")
     }
 
     /// `None` with an option that is not known here.
     pub fn read(words: &[&'a [u8]]) -> Option<Edits<'a>> {
         let (mut scripts, mut files, mut words) = (Vec::new(), Vec::new(), words.iter().copied());
-        let (mut in_place, mut extended) = (false, false);
+        let (mut in_place, mut how) = (false, sed::Told::default());
         while let Some(word) = words.next() {
             match word {
-                _ if Edits::is_in_place(word) => in_place = true,
-                b"-e" | b"--expression" => scripts.push(words.next()?.to_vec()),
-                b"-E" | b"-r" | b"--regexp-extended" => extended = true,
-                b"-s" | b"-u" | b"--separate" | b"--posix" | b"--" => {}
-                b"-Ei" | b"-ri" => (in_place, extended) = (true, true),
-                _ if word.starts_with(b"-e") => scripts.push(word[2..].to_vec()),
+                b"--expression" => scripts.push(words.next()?.to_vec()),
+                b"--regexp-extended" => how.extended = true,
+                b"--quiet" | b"--silent" => how.quiet = true,
+                b"--separate" | b"--unbuffered" | b"--posix" | b"--" => {}
+                _ if word.starts_with(b"--in-place") => in_place = true,
                 _ if word.starts_with(b"--expression=") => scripts.push(word[13..].to_vec()),
-                _ if word.starts_with(b"-") && word.len() > 1 => return None,
+                _ if word.starts_with(b"--") => return None,
+                // `-nEe 's/a/b/p'`
+                [b'-', letters @ ..] if !letters.is_empty() => {
+                    for (at, letter) in letters.iter().enumerate() {
+                        match letter {
+                            b'n' => how.quiet = true,
+                            b'E' | b'r' => how.extended = true,
+                            b's' | b'u' => {}
+                            b'i' => {
+                                in_place = true;
+                                break;
+                            }
+                            b'e' => {
+                                scripts.push(match &letters[at + 1..] {
+                                    [] => words.next()?.to_vec(),
+                                    script => script.to_vec(),
+                                });
+                                break;
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
                 _ => files.push(word),
             }
         }
@@ -2074,7 +2190,7 @@ impl<'a> Edits<'a> {
             script: scripts.join(&b'\n'),
             files,
             in_place,
-            extended,
+            how,
         })
     }
 }

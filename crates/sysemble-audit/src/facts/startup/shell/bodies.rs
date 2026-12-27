@@ -25,6 +25,9 @@ use super::{Command, MARK};
 const OF_ONE: usize = 128 * 1024;
 const OF_ALL: usize = 4 * 1024 * 1024;
 const COMMANDS_MAX: usize = 10_000;
+/// And only this part of it where there are too many scripts to go through each
+/// of them so closely.
+pub(super) const GENERAL: usize = 16;
 /// With so many lists of words a function is gone through in general before
 /// they are open. Most are called with few, and of a file that is written to a
 /// place that they name nobody could say where it is.
@@ -74,9 +77,11 @@ pub(super) enum Whose<'n> {
 impl Runner<'_> {
     /// Whether a body is only gone through in general from now on.
     pub fn is_dear(&self, number: usize) -> bool {
-        let is_one = |body: &Body| body.cost > OF_ONE;
-        self.steps < STEPS_MAX - OF_ALL
-            || self.found.len() > COMMANDS_MAX
+        let in_general = self.disk.is_some_and(|disk| disk.in_general());
+        let part = if in_general { GENERAL } else { 1 };
+        let is_one = |body: &Body| body.cost > OF_ONE / part;
+        self.steps < STEPS_MAX - OF_ALL / part
+            || self.found.len() > COMMANDS_MAX / part
             || self.bodies.get(&number).is_some_and(is_one)
     }
 

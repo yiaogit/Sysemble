@@ -278,9 +278,8 @@ fn json(what: &impl serde::Serialize) -> Result<String, String> {
 /// Copies of a root as layers over it, in a directory with a file system of
 /// its own in memory.
 struct Layers {
-    /// What the layers go over, and where each is below the root: the root
-    /// itself first.
-    parts: Vec<(PathBuf, PathBuf)>,
+    /// The root itself first.
+    parts: Vec<Part>,
     place: PathBuf,
     count: AtomicU32,
 }
@@ -292,8 +291,19 @@ struct Copy {
 }
 
 /// Nothing can be laid over a vfat: up to so many bytes on one are kept in
-/// memory instead, as the disk reader does it.
+/// memory instead, as the disk reader does it. Where there is more, so many of
+/// its largest files are in each copy as they are.
 const DOUBLE_MAX: u64 = 128 << 20;
+const AS_THEY_ARE_MAX: usize = 32;
+
+/// A file system of the system.
+struct Part {
+    /// What each copy has a layer over, and where that is below the root.
+    from: PathBuf,
+    below: PathBuf,
+    /// Files that are empty there, and where they are.
+    as_they_are: Vec<(PathBuf, PathBuf)>,
+}
 
 impl Layers {
     fn in_directory(root: &Path, place: &Path) -> Result<Layers, String> {
@@ -307,22 +317,25 @@ impl Layers {
         for (number, at) in mounted_below(&root).into_iter().enumerate() {
             let below = at.strip_prefix(&root).unwrap_or(&at).to_path_buf();
             let double = place.join(format!("double{number}"));
-            let from = match kind_of(&at).as_deref() {
-                Some("vfat") if bytes_in(&at) <= DOUBLE_MAX => {
-                    std::fs::create_dir(&double).map_err(|error| error.to_string())?;
-                    let all = [&at.join("."), &double];
-                    let done = std::process::Command::new("cp")
-                        .arg("-a")
-                        .args(all)
-                        .status();
-                    if !done.is_ok_and(|done| done.success()) {
-                        return Err(format!("{} cannot be kept in memory", at.display()));
-                    }
-                    double
-                }
-                _ => at,
+            let is_fat = kind_of(&at).as_deref() == Some("vfat");
+            let kept = match is_fat.then(|| in_memory(&at, &double)) {
+                Some(kept) => kept.map_err(|error| {
+                    format!("{} cannot be kept in memory: {error}", at.display())
+                })?,
+                None => None,
             };
-            layers.parts.push((from, below));
+            layers.parts.push(match kept {
+                Some(as_they_are) => Part {
+                    from: double,
+                    below,
+                    as_they_are,
+                },
+                None => Part {
+                    from: at,
+                    below,
+                    as_they_are: Vec::new(),
+                },
+            });
         }
         Ok(layers)
     }
@@ -338,7 +351,8 @@ impl Layers {
         let make = |path: &Path| std::fs::create_dir(path).map_err(|error| error.to_string());
         make(&copy.place)?;
         make(&copy.root)?;
-        for (number, (from, below)) in self.parts.iter().enumerate() {
+        for (number, part) in self.parts.iter().enumerate() {
+            let (from, below) = (&part.from, &part.below);
             let upper = copy.place.join(format!("upper{number}"));
             let work = copy.place.join(format!("work{number}"));
             make(&upper)?;
@@ -361,7 +375,11 @@ impl Layers {
                 // written to it.
                 as_it_is(from, &at)?;
             }
-            copy.mounted.push(at);
+            copy.mounted.push(at.clone());
+            for (path, own) in &part.as_they_are {
+                as_it_is(own, &at.join(path))?;
+                copy.mounted.push(at.join(path));
+            }
         }
         Ok(copy)
     }
@@ -409,14 +427,48 @@ fn mounted_below(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn bytes_in(directory: &Path) -> u64 {
-    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
-    let one = |entry: std::fs::DirEntry| match entry.metadata() {
-        Ok(meta) if meta.is_dir() => bytes_in(&entry.path()),
-        Ok(meta) => meta.len(),
-        Err(_) => 0,
-    };
-    entries.map(one).sum()
+/// Keep what is in a directory in memory, with its owners and rights. What it
+/// gives back are the files that are too large for that, which are empty there;
+/// `None` where there are too many of them.
+fn in_memory(from: &Path, to: &Path) -> std::io::Result<Option<Vec<(PathBuf, PathBuf)>>> {
+    let mut all = vec![(PathBuf::new(), std::fs::metadata(from)?)];
+    let mut next = 0;
+    while let Some((path, meta)) = all.get(next).cloned() {
+        next += 1;
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(from.join(&path))? {
+                let entry = entry?;
+                all.push((path.join(entry.file_name()), entry.metadata()?));
+            }
+        }
+    }
+    let files = all.iter().filter(|(_, meta)| !meta.is_dir());
+    let mut files: Vec<(u64, PathBuf)> = files
+        .map(|(path, meta)| (meta.len(), path.clone()))
+        .collect();
+    files.sort();
+    let mut bytes: u64 = files.iter().map(|(length, _)| length).sum();
+    let mut large = Vec::new();
+    while bytes > DOUBLE_MAX {
+        let Some((length, path)) = files.pop().filter(|_| large.len() < AS_THEY_ARE_MAX) else {
+            return Ok(None);
+        };
+        bytes -= length;
+        large.push((path.clone(), from.join(path)));
+    }
+    for (path, meta) in all {
+        let own = to.join(&path);
+        if meta.is_dir() {
+            std::fs::create_dir(&own)?;
+        } else if large.iter().any(|(other, _)| *other == path) {
+            std::fs::File::create(&own)?;
+        } else {
+            std::fs::copy(from.join(&path), &own)?;
+        }
+        std::os::unix::fs::chown(&own, Some(meta.uid()), Some(meta.gid()))?;
+        std::fs::set_permissions(&own, meta.permissions())?;
+    }
+    Ok(Some(large))
 }
 
 impl AsRef<Path> for Copy {
@@ -489,11 +541,42 @@ fn unmount(target: &Path) -> bool {
     }
 }
 
-/// The same directory at another place, and nothing can be written there.
+/// What is mounted below it from now on is mounted nowhere else.
+#[cfg(target_os = "linux")]
+fn by_itself(at: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes());
+    let path = path.map_err(|error| error.to_string())?;
+    let (from, none) = (c"none", std::ptr::null());
+    // SAFETY: strings that end with a zero and outlive the call. No other flag
+    // may be there.
+    let done = unsafe {
+        libc::mount(
+            from.as_ptr(),
+            path.as_ptr(),
+            none,
+            libc::MS_PRIVATE,
+            none.cast(),
+        )
+    };
+    match done {
+        0 => Ok(()),
+        _ => Err(format!(
+            "{}: {}",
+            at.display(),
+            std::io::Error::last_os_error()
+        )),
+    }
+}
+
+/// The same directory at another place, and nothing can be written there. What is
+/// mounted below it there is mounted only there: a system shares its mounts, and
+/// what goes into one copy would else be in every other one, too.
 #[cfg(target_os = "linux")]
 fn as_it_is(from: &Path, at: &Path) -> Result<(), String> {
     let from = from.to_string_lossy();
     mount(&from, at, "none", "", libc::MS_BIND)?;
+    by_itself(at)?;
     let only_read = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
     mount(&from, at, "none", "", only_read)
 }

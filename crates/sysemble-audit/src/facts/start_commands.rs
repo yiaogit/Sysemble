@@ -139,7 +139,7 @@ pub(super) fn follow(work: &mut Work, started: &[Started]) -> Option<String> {
     };
     // A script that is run in two ways says the same twice.
     let mut said = HashSet::new();
-    for one in started.iter().filter(|one| one.as_root) {
+    for one in started.iter().filter(|one| one.as_root && !one.uncalled) {
         if commands.work.ahead == 0 {
             break;
         }
@@ -158,14 +158,14 @@ pub(super) fn follow(work: &mut Work, started: &[Started]) -> Option<String> {
     let first = commands.unknown.first()?;
     let many = commands.unknown.len();
     Some(format!(
-        "{} rights, and only the running system knows which or to what; the first one is `{}` in \
+        "{} rights, and which or to what is not known here; the first one is `{}` in \
          `{}`",
         counted(
             many,
             "command that runs by itself gives",
             "commands that run by themselves give"
         ),
-        cut_name(shown(&first.words.join(&b' '))),
+        cut_name(shown(&first.line())),
         shown(&first.by)
     ))
 }

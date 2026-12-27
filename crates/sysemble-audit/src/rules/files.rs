@@ -11,8 +11,9 @@ use crate::catalogue::Severity;
 use crate::facts::access::{self, Others, Person, State, START, WRITE};
 use crate::facts::contents::Content;
 use crate::facts::loader::{command, FirstLine};
-use crate::facts::packages::{Rights, LOOKED_IN};
+use crate::facts::packages::Rights;
 use crate::facts::secrets::{self, is_history};
+use crate::facts::start_files::taken_away;
 use crate::facts::startup::decides::Decides;
 use crate::facts::startup::shell::whole;
 use crate::facts::startup::systemd::{words, Unit};
@@ -458,7 +459,8 @@ pub(crate) fn privileged(facts: &Facts) -> Verdict {
     }
     if !known && facts.packages.unread.is_empty() {
         let nobody = format!(
-            "There is no declaration that says which programs may have such rights, and {LOOKED_IN}."
+            "There is no declaration that says which programs may have such rights, and {}.",
+            facts.packages.not_found()
         );
         let there = match unsure.len() {
             0 => String::new(),
@@ -655,7 +657,8 @@ fn only_before(facts: &Facts, state: &State, still: impl Fn(&State) -> bool) -> 
     let over = facts.mounts.over(state.path);
     let in_memory = over.filter(|mount| {
         let kind = [&b"tmpfs"[..], b"ramfs"].contains(&&mount.kind[..]);
-        kind && mount.at != b"/" && !mount.can_be_absent()
+        let is_sure = mount.only.is_none() && !mount.can_be_absent();
+        kind && is_sure && mount.at != b"/"
     });
     if let Some(mount) = in_memory {
         return Some(format!(
@@ -1099,6 +1102,7 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
     // whom, the way there is shut.
     type Stops<'a> = HashMap<(&'a [u8], u32), Option<&'a [u8]>>;
     let stops: RefCell<Stops> = RefCell::default();
+    let above_what_is_led_to = above_what_is_led_to(facts, system);
     let wrong = judged(facts, |state| {
         // Who owns a link does not matter: its directory's owner decides.
         let (uid, directory) = (state.meta.uid, state.meta.is_directory());
@@ -1110,7 +1114,9 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
         let of_the_system = facts.tree.is_in(state.path, system)
             || state.path == b"/"
             || (program && !facts.tree.is_in(state.path, THEIRS));
-        if at_boot.is_none() && !of_the_system {
+        let led = above_what_is_led_to.get(state.path);
+        let led = led.filter(|_| directory && at_boot.is_none() && !of_the_system);
+        if at_boot.is_none() && !of_the_system && led.is_none() {
             return None;
         }
         let owner = facts.accounts.call_user(uid);
@@ -1139,9 +1145,10 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
             );
             return Some((why, low));
         }
-        let can = match directory {
-            true => "put anything in the place of what is in it",
-            false => "put anything in it",
+        let can = match (led, directory) {
+            (Some(where_to), _) => &where_to[..],
+            (_, true) => "put anything in the place of what is in it",
+            (_, false) => "put anything in it",
         };
         let but = not_written_to(facts, state.path);
         let own = at_boot.is_none() && is_its_own(facts, state.path, uid);
@@ -1235,6 +1242,30 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
              disk."
         )),
     }
+}
+
+/// The directories that something of the system lies below which is somewhere
+/// else, and what whoever has one of them can do: what root owns there is gone when
+/// he puts another one in its place.
+fn above_what_is_led_to(facts: &Facts, system: &[&str]) -> HashMap<Vec<u8>, String> {
+    let mut found = HashMap::new();
+    for real in facts.tree.led_to_from(b"/") {
+        let is_roots = facts.tree.entry(&real).is_ok_and(|meta| meta.uid == 0);
+        if !is_roots || !facts.tree.is_in(&real, system) {
+            continue;
+        }
+        let can = format!(
+            "put something else in the place of `{}`, which `{}` leads to",
+            shown(&real),
+            shown(&facts.tree.called(&real))
+        );
+        let mut above = split(&real).0;
+        while above.len() > 1 {
+            found.entry(above.to_vec()).or_insert(can.clone());
+            above = split(above).0;
+        }
+    }
+    found
 }
 
 /// A file that somebody else than root can change, or put another one in the
@@ -1566,14 +1597,43 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
             facts.tree.placed(&path).unwrap_or(path)
         })
         .collect();
-    let mut findings = Vec::new();
+    let mut findings: Vec<Finding> = Vec::new();
     let mut unread = Vec::new();
+    // One that the first start takes away is only there until then.
+    let until_then = |one: &mut Finding, path: &[u8]| {
+        let Some(by) = taken_away(&facts.startup.started, path) else {
+            return;
+        };
+        let only = by.only.as_ref().map(|only| format!(", but {only}"));
+        one.why.push_str(&format!(
+            " When the system starts, `{}` takes it away{}: what is said here is so until then.",
+            shown(&by.by),
+            only.unwrap_or_default()
+        ));
+        if by.only.is_none() {
+            one.severity = Some(Severity::Low);
+        }
+    };
     let programs = facts.contents.programs.iter();
     let compiled = programs.filter(|(_, content)| matches!(content, Content::Elf(_)));
     let compiled: HashSet<usize> = compiled.map(|(index, _)| *index).collect();
+    // What Python made of a text with a key has that key as well: one finding.
+    let with_a_key = facts.contents.keys.iter();
+    let with_a_key = with_a_key.map(|(index, _)| &facts.walk.entries[*index].path);
+    let with_a_key: BTreeSet<&Vec<u8>> = with_a_key
+        .filter(|path| !declared.contains(*path))
+        .collect();
+    let mut made_of_it: HashMap<Vec<u8>, Vec<String>> = HashMap::new();
+    for path in &with_a_key {
+        let source = compiled_from(path).filter(|source| with_a_key.contains(source));
+        if let Some(source) = source {
+            made_of_it.entry(source).or_default().push(shown(path));
+        }
+    }
     for (index, kind) in &facts.contents.keys {
         let path = &facts.walk.entries[*index].path;
-        if declared.contains(path) {
+        let is_said = compiled_from(path).is_some_and(|source| made_of_it.contains_key(&source));
+        if declared.contains(path) || is_said {
             continue;
         }
         let mut kind = kind.to_string();
@@ -1591,7 +1651,8 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
         let locked = locked.iter().any(|how| kind.contains(how));
         // What Python makes of a file of a package is the same everywhere, too.
         let source = compiled_from(path);
-        let who = match is_of_one(path) || source.is_some_and(|source| is_of_one(&source)) {
+        let is_packaged = is_of_one(path) || source.is_some_and(|source| is_of_one(&source));
+        let who = match is_packaged {
             true => {
                 let managers: Vec<&str> =
                     facts.packages.read.iter().map(|(name, _)| *name).collect();
@@ -1611,6 +1672,9 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
             let example = "an example for people to read: nothing uses it from there, but \
                            whoever copies it has a key that others have too";
             (Some(Severity::Low), format!("{kind}, {example}."))
+        } else if is_packaged && secrets::is_for_tests(&facts.tree.called(path)) {
+            let test = "by the name of its place one to try something out with";
+            (Some(Severity::Low), format!("{kind}, {test}: {who}."))
         } else if compiled.contains(index) {
             // From outside nobody can tell one from the other.
             let program = "in a program, which may use it or only test itself with it";
@@ -1620,11 +1684,20 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
         };
         let mut one = finding(shown(path), why);
         one.severity = severity;
+        if let Some(all) = made_of_it.get_mut(path) {
+            all.sort_unstable();
+            let made = listed(all, 3);
+            one.why
+                .push_str(&format!(" So has what was made of it: {made}."));
+        }
+        until_then(&mut one, path);
         findings.push(one);
     }
     let mut add = |path: &[u8], why: String| {
         if !declared.contains(path) {
-            findings.push(finding(shown(path), why));
+            let mut one = finding(shown(path), why);
+            until_then(&mut one, path);
+            findings.push(one);
         }
     };
     for (path, why, is_one) in secrets::IDENTITIES {
@@ -1660,9 +1733,10 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
     }
     if !contents.archives.is_empty() {
         verdict = verdict.noting(format!(
-            "What is compressed inside of {} was not searched either: archives, images of file \
-             systems, initial memory disks.",
-            counted(contents.archives.len(), "file", "files")
+            "What is compressed or encrypted inside of a file was not searched either: {} \
+             something in it that looks so, such as an archive, an initial memory disk or the \
+             image of a file system, and in others it may not show.",
+            counted(contents.archives.len(), "file has", "files have")
         ));
     }
     verdict.noting("Passwords and tokens that stand in files were not looked for.")

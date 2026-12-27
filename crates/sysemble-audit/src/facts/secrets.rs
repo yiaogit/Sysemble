@@ -1,6 +1,7 @@
 //! What every copy of an image would share and must not: private keys, what a
 //! machine is known by, and what somebody typed.
 
+use super::kernel::UBOOT;
 use super::search::Word;
 use crate::text::from_base64;
 use crate::tree::{split, within, Meta};
@@ -30,24 +31,26 @@ pub(crate) fn private_key(path: &[u8], bytes: &[u8], first: bool) -> Option<&'st
     }
     let (directory, name) = split(path);
     let ends = |end: &[u8]| name.ends_with(end);
-    // Each program that sets WireGuard up has a name of its own for it.
+    // Each program that sets WireGuard up has a name of its own for it. One of them
+    // takes every file in its directory: a file there can still be another one's.
     let connections = directory.ends_with(b"/system-connections");
-    let named: &[&[u8]] = if ends(b".conf") || ends(b".netdev") {
-        &[b"PrivateKey"]
-    } else if ends(b".nmconnection") || connections {
-        &[b"private-key"]
-    } else if (ends(b".yaml") || ends(b".yml")) && position(bytes, b"wireguard").is_some() {
-        &[b"key", b"private"]
-    } else if path == b"/etc/config/network" {
+    let is_yaml = ends(b".yaml") || ends(b".yml");
+    let by_whom: [(bool, &[&[u8]]); 4] = [
+        (ends(b".conf") || ends(b".netdev"), &[b"PrivateKey"]),
+        (ends(b".nmconnection") || connections, &[b"private-key"]),
+        (
+            is_yaml && position(bytes, b"wireguard").is_some(),
+            &[b"key", b"private"],
+        ),
         // OpenWrt's.
-        &[b"private_key"]
-    } else {
-        &[]
-    };
+        (path == b"/etc/config/network", &[b"private_key"]),
+    ];
+    let named = by_whom.iter().filter(|(is_its_own, _)| *is_its_own);
+    let named: Vec<&[u8]> = named.flat_map(|(_, names)| names.iter().copied()).collect();
     // By itself such a line looks like a public one: `wg genkey > privatekey`.
     let is_called_one = position(name, b"priv").is_some() || ends(b".key");
     let is_alone = first && directory == b"/etc/wireguard" && is_called_one;
-    if !named.is_empty() && wireguard(bytes, named) || is_alone && is_one_of_wireguard(bytes) {
+    if !named.is_empty() && wireguard(bytes, &named) || is_alone && is_one_of_wireguard(bytes) {
         return Some("a private key (WireGuard)");
     }
     let json = ends(b".json") || ends(b".jwk") || ends(b".jwks");
@@ -608,11 +611,16 @@ pub(crate) fn is_packed(head: &[u8]) -> bool {
         &[0x28, 0xb5, 0x2f, 0xfd],
         b"BZh",
         &[0x04, 0x22, 0x4d, 0x18],
+        &[0x02, 0x21, 0x4c, 0x18],
+        &[0x1f, 0x9d],
+        b"LZIP",
+        b"\x89LZO\0",
         b"\x89PNG",
         &[0xff, 0xd8, 0xff],
     ]
     .iter()
     .any(|start| head.starts_with(start))
+        || is_lzma(head)
 }
 
 /// Whether something is packed together in a file, and what is in it can be
@@ -625,8 +633,69 @@ pub(crate) fn is_an_archive(head: &[u8]) -> bool {
         b"7z\xbc\xaf\x27\x1c",
         b"070701",
         b"070702",
+        // Packages: Debian's, and those of rpm.
+        b"!<arch>\ndebian-binary",
+        &[0xed, 0xab, 0xee, 0xdb],
+        b"ANDROID!",
+        b"QFI\xfb",
     ];
-    starts.iter().any(|start| head.starts_with(start))
+    if starts.iter().any(|start| head.starts_with(start)) {
+        return true;
+    }
+    // A kernel that the firmware starts, with its initial memory disk in it.
+    let is_for_the_firmware = head.starts_with(b"MZ");
+    if is_for_the_firmware && position(head, b".initrd\0").is_some() {
+        return true;
+    }
+    // What U-Boot starts has a head of its own in front.
+    let below = head.strip_prefix(UBOOT).and_then(|head| head.get(60..));
+    below.is_some_and(|below| is_an_archive(below) || is_packed(below) || is_lzma(below))
+}
+
+/// What packs with nothing else than LZMA has no word of its own in front: how
+/// it was packed, how much it may keep in mind, and how long it was.
+fn is_lzma(head: &[u8]) -> bool {
+    let Some((front, long)) = head
+        .split_first_chunk::<5>()
+        .filter(|(one, _)| one[0] == 0x5d)
+    else {
+        return false;
+    };
+    let kept = u32::from_le_bytes([front[1], front[2], front[3], front[4]]);
+    // One bit of it, or two beside each other.
+    let is_round = kept >= 4096 && (kept >> kept.trailing_zeros()) | 2 == 3;
+    let long = long
+        .first_chunk::<8>()
+        .map(|eight| u64::from_le_bytes(*eight));
+    is_round && long.is_some_and(|long| long == u64::MAX || long < 1 << 40)
+}
+
+/// Whether somebody's public key for OpenPGP is what a file begins with: a packet
+/// for one, its length, and the version. It is a large number, which looks like
+/// something encrypted, and is there to be given away.
+pub(crate) fn is_a_public_key(head: &[u8]) -> bool {
+    matches!(head, [0x98, _, 4 | 6, ..] | [0x99, _, _, 4 | 6, ..])
+}
+
+/// How much is looked at to say what a part of a file looks like.
+pub(crate) const PART: usize = 2048;
+
+/// Whether each byte is as common as any other here, as in nothing that people
+/// or programs write: this was compressed or encrypted, whatever it begins with.
+/// By the sum of squares that tells chance from choice: it is about 255 by
+/// chance, some more for what is packed badly, and thousands for text, tables and
+/// programs.
+pub(crate) fn is_like_noise(part: &[u8]) -> bool {
+    const MOST: usize = 450;
+    if part.len() < PART / 2 {
+        return false;
+    }
+    let mut count = [0usize; 256];
+    for byte in part {
+        count[usize::from(*byte)] += 1;
+    }
+    let squares: usize = count.iter().map(|count| count * count).sum();
+    squares * 256 / part.len() < MOST + part.len()
 }
 
 /// Whether a file is there to be read by people, with examples among it.
@@ -645,9 +714,54 @@ pub(crate) fn is_documentation(path: &[u8]) -> bool {
     .any(|place| within(path, place.as_bytes()))
 }
 
+/// Whether a file is there to try something out with, by a word in the name of its
+/// place: `SelfTest/test_rsa.py`, `tests/key.pem`, `testdata`.
+pub(crate) fn is_for_tests(path: &[u8]) -> bool {
+    const WORDS: &[&[u8]] = &[
+        b"test",
+        b"tests",
+        b"testing",
+        b"testdata",
+        b"selftest",
+        b"selftests",
+    ];
+    let mut words: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut before = b'/';
+    for byte in path {
+        // `SelfTest` is two words.
+        if !byte.is_ascii_alphabetic() || byte.is_ascii_uppercase() && before.is_ascii_lowercase() {
+            words.push(Vec::new());
+        }
+        if byte.is_ascii_alphabetic() {
+            words.last_mut().unwrap().push(byte.to_ascii_lowercase());
+        }
+        before = *byte;
+    }
+    words.iter().any(|word| WORDS.contains(&&word[..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_in_the_name_says_that_it_is_for_tests() {
+        for path in [
+            "/usr/lib/python3/dist-packages/x/SelfTest/rsa.py",
+            "/usr/lib/python3/dist-packages/x/test_rsa.py",
+            "/usr/share/x/tests/key.pem",
+            "/usr/share/x/testdata/key.pem",
+        ] {
+            assert!(is_for_tests(path.as_bytes()), "{path}");
+        }
+        for path in [
+            "/usr/share/latest/key.pem",
+            "/usr/lib/contest.py",
+            "/usr/lib/attestation",
+        ] {
+            assert!(!is_for_tests(path.as_bytes()), "{path}");
+        }
+    }
 
     /// Written in two parts, so that nothing takes this file for a key.
     fn pem(kind: &str, below: &str) -> Vec<u8> {
@@ -809,6 +923,56 @@ mod tests {
             &[5, 2, 0, 0, 0, 0x4e, 0, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1]
         )
         .is_some());
+    }
+
+    /// Whatever a file begins with: what was compressed or encrypted looks like
+    /// chance, and nothing that people or programs write does.
+    #[test]
+    fn what_is_packed_looks_like_chance() {
+        let mut state = 0x1234_5678_9abc_def1_u64;
+        let mut chance = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        };
+        let noise: Vec<u8> = (0..PART).map(|_| chance()).collect();
+        assert!(is_like_noise(&noise) && is_like_noise(&noise[..PART / 2]));
+        // Too little to say it.
+        assert!(!is_like_noise(&noise[..PART / 4]));
+        let text: Vec<u8> = b"What people write has some letters more often. ".repeat(50);
+        let base64: Vec<u8> = noise
+            .iter()
+            .map(|b| b"ABCDEFGHabcdefgh01234567+/"[*b as usize % 26])
+            .collect();
+        let numbers: Vec<u8> = (0..PART as u32 / 4)
+            .flat_map(|n| (n * 37).to_le_bytes())
+            .collect();
+        for plain in [
+            &text[..PART],
+            &base64,
+            &numbers,
+            &[0; PART][..],
+            &[0xff; PART],
+        ] {
+            assert!(!is_like_noise(plain));
+        }
+        // LZMA alone says how it was packed; a text can begin with the same sign.
+        let head = |kept: u32, long: u64| {
+            [
+                &[0x5d][..],
+                &kept.to_le_bytes(),
+                &long.to_le_bytes(),
+                &[0; 9],
+            ]
+            .concat()
+        };
+        assert!(is_packed(&head(1 << 23, u64::MAX)) && is_packed(&head(3 << 20, 70_000)));
+        assert!(!is_packed(&head(12345, 70_000)) && !is_packed(&head(1 << 23, 1 << 50)));
+        assert!(!is_packed(b"]\n[x]\na = 1\nb = 2\n"));
+        // A kernel for the firmware, with and without a memory disk of its own.
+        let kernel = |part: &[u8]| [b"MZ", &[0; 200][..], part, &[0; 40]].concat();
+        assert!(is_an_archive(&kernel(b".initrd\0")) && !is_an_archive(&kernel(b".text\0\0\0")));
     }
 
     /// The stores that Java's `keytool` makes, entry by entry.

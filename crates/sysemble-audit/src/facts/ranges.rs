@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::accounts::FILE_MAX;
+use super::accounts::{switch, FILE_MAX};
 use crate::text::shown;
 use crate::tree::Tree;
 
@@ -58,7 +58,10 @@ fn is_zero(field: &[u8]) -> Option<bool> {
 /// Who has the ranges when it is not these files: `subid: sss` in the settings
 /// of the C library, which has the programs ask the library `libsubid_sss.so`.
 pub(crate) fn asked_from(tree: &Tree) -> Option<String> {
-    let text = tree.read(b"/etc/nsswitch.conf", FILE_MAX).there()?.clone();
+    let text = tree
+        .read(switch(tree).as_bytes(), FILE_MAX)
+        .there()?
+        .clone();
     let text = String::from_utf8_lossy(&text).into_owned();
     let mut sources = text.lines().filter_map(|line| {
         let (what, sources) = line.split_once(':')?;

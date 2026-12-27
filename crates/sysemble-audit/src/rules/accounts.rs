@@ -13,6 +13,8 @@ use crate::facts::crypt::{kept_in, Kept};
 use crate::facts::ssh::{Directive, OpenSsh};
 use crate::facts::start_accounts::Asks;
 use crate::facts::startup::first_start::{FirstStart, Makes};
+use crate::facts::startup::shell::MARK;
+use crate::facts::startup::starts::Comes;
 use crate::facts::Facts;
 use crate::report::{Finding, Outcome};
 use crate::system::{Login, SystemDeclaration};
@@ -266,7 +268,32 @@ pub(crate) fn no_empty_password(facts: &Facts) -> Verdict {
         true => "Whether a hash is that of the empty password was not tried.",
         false => "",
     };
-    passwords_read(facts, of_all(facts, Asks::Without, findings)).noting(not_tried)
+    let verdict = of_all(facts, Asks::Without, findings).noting(who_is_logged_in(facts));
+    passwords_read(facts, verdict).noting(not_tried)
+}
+
+/// Where something logs somebody in by itself nobody is asked for a password: that
+/// is none that is empty, and whoever reads this answer wants to know it.
+fn who_is_logged_in(facts: &Facts) -> String {
+    let all = &facts.startup.logs_in;
+    let Some(first) = all.iter().min_by_key(|one| one.only.is_some()) else {
+        return String::new();
+    };
+    let only = first.only.as_ref().map(|only| format!(", but {only}"));
+    let user = match first.user.contains(&MARK) || first.user.contains(&b'$') {
+        true => "somebody".to_string(),
+        false => format!("`{}`", shown(&first.user)),
+    };
+    let more = match all.len() {
+        1 => String::new(),
+        more => format!(" And {} more like this.", more - 1),
+    };
+    format!(
+        "`{}` logs {user} in by itself{}: nobody is asked for a password there, and that is no \
+         empty one.{more}",
+        shown(&first.by),
+        only.unwrap_or_default()
+    )
 }
 
 /// Whether the shell of an account ends at once, or is not there.
@@ -795,7 +822,7 @@ fn in_the_way(facts: &Facts, account: Option<&str>, file: &[u8]) -> Vec<String> 
             let none = none.then(|| "that there is no SSH server on the disk".to_string());
             return none.into_iter().collect();
         };
-        let started = dropbear.options.is_some() || !facts.ssh.others.is_empty();
+        let started = !dropbear.told.is_empty() || !facts.ssh.others.is_empty();
         let never = (!started).then(never_started).flatten();
         return never.into_iter().collect();
     };
@@ -803,7 +830,7 @@ fn in_the_way(facts: &Facts, account: Option<&str>, file: &[u8]) -> Vec<String> 
         return Vec::new();
     }
     let mut found = Vec::new();
-    if !ssh.is_started {
+    if ssh.comes == Comes::NotSeen {
         found.extend(never_started());
     }
     let off = |called: &str| {

@@ -8,12 +8,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::shell::MARK;
 use super::Started;
-use crate::facts::start_accounts::Edits;
+use crate::facts::start_accounts::{All, Edits, Work, WORK_MAX};
 use crate::text::{listed, shown};
 use crate::tree::{name, within, Found, Tree};
 
 /// A list is a short text.
 const LIST_MAX: u64 = 256 * 1024;
+/// Files with a page of a manual that says what stands in them: something else
+/// than which files a script has to change.
+const NO_LISTS: &[&str] = &[
+    "/etc/crontab",
+    "/etc/fstab",
+    "/etc/group",
+    "/etc/gshadow",
+    "/etc/inittab",
+    "/etc/ld.so.conf",
+    "/etc/login.defs",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/profile",
+    "/etc/shadow",
+    "/etc/shells",
+    "/etc/sudoers",
+];
 /// Settings of the kernel begin with one of these.
 const OF_THE_KERNEL: &[&str] = &["abi", "dev", "fs", "kernel", "net", "user", "vm"];
 
@@ -105,21 +122,55 @@ pub(super) fn read(tree: &Tree, started: &[Started]) -> Vec<ByAList> {
     }
     // What it is told, and what it asks for itself by its name.
     let mut told: BTreeSet<(&[u8], &[u8])> = BTreeSet::new();
+    // What a shell reads in is a part of its script.
+    let mut read_in: BTreeSet<(&[u8], &[u8])> = BTreeSet::new();
     for one in started.iter().filter(runs) {
         let called = one.program.as_deref();
         for script in called.into_iter().chain([&one.by[..]]) {
             if !changing.contains(script) {
                 continue;
             }
+            let reads_in = |word: &Vec<u8>| [&b"."[..], b"source"].contains(&&word[..]);
+            if one.words.first().is_some_and(reads_in) {
+                read_in.extend(one.words[1..].first().map(|path| (script, &path[..])));
+                continue;
+            }
             for word in one.words.iter().chain(&one.of_file) {
                 let value = word.iter().position(|b| *b == b'=');
                 let value = value.map_or(&word[..], |at| &word[at + 1..]);
-                if value.starts_with(b"/") && !value.contains(&MARK) {
+                let is_no_list = NO_LISTS.iter().any(|own| own.as_bytes() == value);
+                if value.starts_with(b"/") && !value.contains(&MARK) && !is_no_list {
                     told.insert((script, value));
                 }
             }
         }
     }
+    told.retain(|one| !read_in.contains(one));
+    // What it takes out of a list can be something else than names of files: which
+    // terminals there are. Where that is known it says so, and else there is
+    // nothing here.
+    let (all, mut work) = (All::of(started), Work::of(WORK_MAX, tree));
+    type Word<'w> = (&'w [u8], &'w [u8]);
+    let mut takes: BTreeMap<Word<'_>, Option<Vec<u8>>> = BTreeMap::new();
+    for (index, one) in started.iter().enumerate().filter(|(_, one)| runs(one)) {
+        let _ = work.command(one, &all, index);
+        for word in one.words.iter().chain(&one.of_file) {
+            let key = (&one.by[..], &word[..]);
+            if told.contains(&key) {
+                let text = work.output(&all, index, 0);
+                let text = text.filter(|text| !text.contains(&MARK));
+                let before = takes.entry(key).or_insert_with(|| Some(Vec::new()));
+                *before = before
+                    .take()
+                    .zip(text)
+                    .map(|(all, text)| [all, text].concat());
+            }
+        }
+    }
+    let takes_names = |by: &[u8], list: &[u8], files: &BTreeSet<Vec<u8>>| {
+        let known = takes.get(&(by, list)).and_then(Option::as_ref);
+        known.is_none_or(|text| parts(text).any(|part| files.contains(part)))
+    };
     let one = |(by, path): (&[u8], &[u8])| {
         let (list, meta) = tree.stat(path)?;
         let can_be = meta.is_file() && meta.size <= LIST_MAX && list != by;
@@ -159,7 +210,8 @@ pub(super) fn read(tree: &Tree, started: &[Started]) -> Vec<ByAList> {
             }
         }
         // A list says something of more than one file.
-        (files.len() > 1).then(|| ByAList {
+        let is_one = files.len() > 1 && takes_names(by, path, &files);
+        is_one.then(|| ByAList {
             by: by.to_vec(),
             list,
             files,

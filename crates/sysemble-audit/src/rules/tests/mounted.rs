@@ -149,7 +149,7 @@ fn not_every_such_place_is_for_everybody() {
         little.file("/etc/fstab", 0o644, format!("{line} 0 0\n"));
         super::why(&little, RULE)
     };
-    const ALL: &str = "Everybody can write there";
+    const ALL: &str = "Everybody can write to `/";
     for (line, is_open) in [
         ("tmpfs /tmp tmpfs nosuid", true),
         ("tmpfs /tmp tmpfs mode=1777", true),
@@ -161,7 +161,10 @@ fn not_every_such_place_is_for_everybody() {
     ] {
         let why = why(line);
         assert_eq!(why.contains(ALL), is_open, "{line}: {why}");
-        assert_ne!(why.contains("Not everybody can write there"), is_open);
+        assert_ne!(
+            why.contains("Not everybody can write to this place"),
+            is_open
+        );
     }
 }
 
@@ -177,4 +180,105 @@ fn the_partition_of_the_firmware_is_fat_by_any_name() {
     assert_eq!(fstab("auto"), ["pass"]);
     assert_eq!(fstab("vfat"), ["pass"]);
     assert_eq!(fstab("ext4"), ["/boot/efi"]);
+}
+
+/// A new and empty layer over `/etc` leaves all that is there, and what is not
+/// there now is not there then either. Of another layer nobody knows it.
+#[test]
+fn an_empty_layer_changes_no_answer_of_a_script() {
+    let with_a_layer = |upper: &str| {
+        let little = good();
+        let script = format!(
+            "#!/bin/sh\nmkdir -p /run/new/up /run/new/work\n\
+             mount -t overlay -o lowerdir=/etc,upperdir={upper},workdir=/run/new/work over /etc\n\
+             if [ -e /etc/no-telnet ]; then exit 0; fi\ntelnetd -l /bin/sh\n"
+        );
+        little
+            .file("/etc/init.d/rcS", 0o755, script)
+            .file("/usr/sbin/telnetd", 0o755, linked().bytes())
+            .tools();
+        why(&little, "no-remote-shell-at-boot")
+    };
+    let says = "only where `[ -e /etc/no-telnet ]` fails";
+    assert!(!with_a_layer("/run/new/up").contains(says));
+    assert!(with_a_layer("/srv/up").contains(says));
+}
+
+/// A script can ask for something before it mounts: what it asks decides what
+/// counts, and where nobody knows it here, it is not said as if it were known.
+#[test]
+fn a_mount_that_may_not_come_is_none_that_is_there() {
+    let with = |fstab: &str, lines: &str| {
+        let little = good();
+        little
+            .file("/etc/fstab", 0o644, fstab)
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{lines}\n"))
+            .tools();
+        let rules = little.look(Some(&declared()));
+        let rule = of(&rules, RULE).clone();
+        let whys: Vec<String> = rule.findings.iter().map(|one| one.why.clone()).collect();
+        (rule.outcome, whys.join("\n"), rule.note.unwrap_or_default())
+    };
+    const OPEN: &str = "tmpfs /tmp tmpfs nosuid,nodev 0 0\n";
+    const CLOSED: &str = "tmpfs /tmp tmpfs nosuid,nodev,noexec 0 0\n";
+    const LACKS: &str = "mount -t tmpfs -o nosuid,nodev tmpfs /tmp";
+    // It is mounted already, and the script sees that.
+    for asks in [
+        "mountpoint -q /tmp || {}",
+        "if ! mountpoint -q /tmp/; then {}; fi",
+        "if grep -qs ' /tmp ' /proc/mounts; then :; else {}; fi",
+        "P=/tmp; mountinfo -q \"$P\" || {}",
+        "if ! findmnt /tmp > /dev/null; then if [ -n \"$x\" ]; then {}; fi; fi",
+    ] {
+        let (outcome, _, note) = with(CLOSED, &asks.replace("{}", LACKS));
+        assert_eq!(outcome, Outcome::Pass, "{asks}: {note}");
+    }
+    // Something else is asked, or for another place.
+    for asks in [
+        "if [ -b /dev/sdz ]; then {}; fi",
+        "mountpoint -q /srv || {}",
+        "mountpoint -q /tmp && {}",
+    ] {
+        let (outcome, _, note) = with(CLOSED, &asks.replace("{}", LACKS));
+        assert_eq!(outcome, Outcome::NotAnswered, "{asks}");
+        let says = "Whether `noexec` counts at `/tmp` is only known once the system has started: \
+                    `/etc/init.d/rcS` mounts it without that, but only where";
+        assert!(note.contains(says), "{asks}: {note}");
+    }
+    // What the list says is so in any case, also where a script does something
+    // else at times.
+    let more = "if [ -b /dev/sdz ]; then mount -t tmpfs -o $more tmpfs /tmp; fi";
+    let (outcome, why, _) = with(OPEN, more);
+    assert_eq!(outcome, Outcome::Fail);
+    assert!(
+        why.starts_with("`/etc/fstab` mounts it without `noexec`."),
+        "{why}"
+    );
+    let (outcome, _, note) = with(CLOSED, more);
+    assert_eq!(outcome, Outcome::NotAnswered);
+    assert!(note.contains("that are not known here (`$more`)"), "{note}");
+    // Alone it is what is mounted there when anything is.
+    let (_, why, _) = with("", &format!("if [ -b /dev/sdz ]; then {LACKS}; fi"));
+    let says = "mounts it without `noexec`, and only where `[ -b /dev/sdz ]` succeeds.";
+    assert!(why.contains(says), "{why}");
+    // Other options for the one that is there.
+    for (again, outcome) in [
+        ("mount -o remount,noexec /tmp", Outcome::Pass),
+        (
+            "[ -b /dev/sdz ] && mount -o remount,noexec /tmp",
+            Outcome::NotAnswered,
+        ),
+        (
+            "[ -b /dev/sdz ] && mount -o remount,size=1m /tmp",
+            Outcome::Fail,
+        ),
+    ] {
+        let (its, why, note) = with(OPEN, again);
+        assert_eq!(its, outcome, "{again}: {why} {note}");
+    }
+    let (_, _, note) = with(CLOSED, "[ -b /dev/sdz ] && mount -o remount,exec /tmp");
+    assert!(
+        note.contains("mounts it without that, but only where"),
+        "{note}"
+    );
 }

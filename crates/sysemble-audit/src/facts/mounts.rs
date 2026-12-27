@@ -2,6 +2,7 @@
 //! commands in the start scripts of small systems.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::extensions::laid_over;
 use super::kernel_line::KernelLines;
@@ -9,10 +10,10 @@ use super::startup::shell::MARK;
 use super::startup::systemd::{Unit, Units};
 use super::startup::{is_wrapped, waits_for_a_word, Init, Started, Startup, Way};
 use super::uci;
-use crate::text::{counted, shown};
+use crate::text::shown;
 use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Mount {
     pub source: Vec<u8>,
     /// Where; `none` for swap space.
@@ -21,6 +22,8 @@ pub(crate) struct Mount {
     pub options: Vec<Vec<u8>>,
     /// The file that says so.
     pub by: Vec<u8>,
+    /// Why it may not come to it: `only where …`, by a branch of the script.
+    pub only: Option<Arc<str>>,
 }
 
 /// The rights and the owner of all files of one file system.
@@ -40,22 +43,42 @@ impl Mount {
     /// Whether the kernel refuses something there: `suid`, `dev` or `exec`. The
     /// last word counts, some stand for several, and `defaults` for none: `mount`
     /// passes over it. FAT keeps neither marks nor device files, whatever it is
-    /// told.
-    pub fn forbids(&self, what: &str) -> bool {
+    /// told. `None` where only the running system knows what the words are:
+    /// `-o $options`.
+    fn says_no(&self, what: &str) -> Option<bool> {
         if self.is_fat() && what != "exec" {
-            return true;
+            return Some(true);
         }
-        let mut forbidden = false;
+        let mut forbidden = Some(false);
         for option in &self.options {
             forbidden = match &option[..] {
-                b"user" | b"users" => true,
-                b"owner" | b"group" => forbidden || what != "exec",
-                other if other == what.as_bytes() => false,
-                other if other.strip_prefix(b"no") == Some(what.as_bytes()) => true,
+                b"user" | b"users" => Some(true),
+                b"owner" | b"group" if what != "exec" => Some(true),
+                other if other == what.as_bytes() => Some(false),
+                other if other.strip_prefix(b"no") == Some(what.as_bytes()) => Some(true),
+                other if is_open(other) => None,
                 _ => forbidden,
             };
         }
         forbidden
+    }
+
+    /// The same, where that is known.
+    pub fn forbids(&self, what: &str) -> bool {
+        self.says_no(what) == Some(true)
+    }
+
+    /// Whether it is mounted at each start.
+    fn is_for_sure(&self) -> bool {
+        self.only.is_none() && !self.has("noauto")
+    }
+
+    /// The first of its options that only the running system knows.
+    pub fn unknown(&self) -> Option<&[u8]> {
+        self.options
+            .iter()
+            .map(Vec::as_slice)
+            .find(|one| is_open(one))
     }
 
     pub fn is_swap(&self) -> bool {
@@ -131,7 +154,11 @@ pub(crate) struct Mounts {
     pub fstab: Option<Result<(), String>>,
     /// What of all this is not in `mounts`, and why.
     pub unseen: Vec<String>,
-    /// The last one at each place, of so many.
+    /// One of these with other options, which a script may give it: its place
+    /// among them, and what it is then.
+    again: Vec<(usize, Mount)>,
+    /// The last one at each place, of so many. One that may not come to it is not
+    /// the last where another one certainly does.
     places: BTreeMap<Vec<u8>, usize>,
     known: usize,
 }
@@ -227,6 +254,7 @@ fn of_openwrt(text: &[u8]) -> Vec<Mount> {
             kind: kind.unwrap_or(b"auto").to_vec(),
             options: split_options(section.says("options").unwrap_or_default()),
             by: OPENWRTS.to_vec(),
+            ..Mount::default()
         })
     };
     uci::sections(text).into_iter().filter_map(one).collect()
@@ -254,6 +282,7 @@ fn fstab(bytes: &[u8]) -> Vec<Mount> {
             kind: kind.clone(),
             options: rest.first().map(|o| split_options(o)).unwrap_or_default(),
             by: FSTAB.to_vec(),
+            ..Mount::default()
         });
     }
     found
@@ -282,6 +311,7 @@ fn usr_of_the_line(line: &KernelLines) -> Option<Mount> {
         kind: last("mount.usrfstype", "usrfstype").unwrap_or_else(|| b"auto".to_vec()),
         options: split_options(&last("mount.usrflags", "usrflags").unwrap_or_default()),
         by: word.by.into_bytes(),
+        ..Mount::default()
     })
 }
 
@@ -295,6 +325,7 @@ fn state_in_memory(line: &KernelLines) -> Option<Mount> {
         kind: b"tmpfs".to_vec(),
         options: vec![b"mode=0755".to_vec()],
         by: word.by.into_bytes(),
+        ..Mount::default()
     })
 }
 
@@ -319,6 +350,7 @@ fn others_of_the_line(line: &KernelLines) -> Vec<Mount> {
             kind: kind.as_bytes().to_vec(),
             options: split_options(next().unwrap_or_default().as_bytes()),
             by: word.by.clone().into_bytes(),
+            ..Mount::default()
         })
     });
     own.collect()
@@ -336,8 +368,8 @@ enum Command {
     AllOf(Vec<u8>),
     /// What is mounted at the first place comes to the second one.
     Moved(Vec<u8>, Vec<u8>),
-    /// Other options for what is mounted there already.
-    Again(Vec<u8>, Vec<Vec<u8>>),
+    /// Other options for what is mounted there already, and who gives them.
+    Again(Vec<u8>, Vec<Vec<u8>>, Vec<u8>),
     /// What stands in the fstab for this place, by whom; and where it has no
     /// line for it this fails: `fstabinfo --mount /dev/shm`.
     OfItsLine(Vec<u8>, Vec<u8>),
@@ -358,11 +390,8 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
         return None;
     }
     let mut mount = Mount {
-        source: Vec::new(),
-        at: Vec::new(),
-        kind: Vec::new(),
-        options: Vec::new(),
         by: by.to_vec(),
+        ..Mount::default()
     };
     let (mut all, mut moves, mut of_file, mut plain) = (false, false, None, Vec::new());
     let mut words = words[own + 1..].iter().cloned();
@@ -383,6 +412,7 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
                 b"target" => mount.at = value()?,
                 b"bind" | b"rbind" => mount.options.push(key.to_vec()),
                 b"read-only" => mount.options.push(b"ro".to_vec()),
+                b"mkdir" => mount.options.push(b"x-mount.mkdir".to_vec()),
                 b"all" => all = true,
                 b"move" => moves = true,
                 b"fstab" => of_file = value(),
@@ -420,6 +450,7 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
                 b'B' => mount.options.push(b"bind".to_vec()),
                 b'R' => mount.options.push(b"rbind".to_vec()),
                 b'r' => mount.options.push(b"ro".to_vec()),
+                b'm' => mount.options.push(b"x-mount.mkdir".to_vec()),
                 b'a' => all = true,
                 b'M' => moves = true,
                 _ => {}
@@ -436,7 +467,12 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
     mount.at = simple(&mount.at);
     if let Some(again) = mount.options.iter().position(|one| one == b"remount") {
         mount.options.remove(again);
-        return Some(Command::Again(mount.at, mount.options));
+        return Some(Command::Again(mount.at, mount.options, mount.by));
+    }
+    // `-t $kind -o x` without a kind: `mount` takes the option for one, and there
+    // is none of that name.
+    if mount.kind.starts_with(b"-") {
+        return None;
     }
     if mount.source.is_empty() {
         // Without one it stands in the fstab.
@@ -449,6 +485,59 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
         true => Command::New(mount),
         false => Command::Somewhere,
     })
+}
+
+/// Why a script may not come to mount something at a place, and whether it does
+/// so only where nothing is mounted there yet: `mountpoint -q /tmp || mount …`.
+/// That alone is no reason, for then something is.
+fn when(one: &Started, at: &[u8]) -> (Option<Arc<str>>, bool) {
+    let all: Vec<&Arc<str>> = one.around.iter().chain(&one.only).collect();
+    let (asks_that, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|says| is_where_nothing_is(says, at));
+    let only = others.last().map(|only| Arc::clone(only));
+    let only = only.or_else(|| one.only_if.map(Arc::from));
+    (only, !asks_that.is_empty())
+}
+
+/// Whether a condition says that nothing is mounted at a place.
+fn is_where_nothing_is(says: &str, at: &[u8]) -> bool {
+    const PROGRAMS: [&str; 3] = ["mountpoint", "mountinfo", "findmnt"];
+    const LISTS: [&str; 4] = [
+        "/proc/mounts",
+        "/proc/self/mounts",
+        "/proc/self/mountinfo",
+        "/etc/mtab",
+    ];
+    let asked = says.strip_prefix("only where `").unwrap_or_default();
+    let (asked, succeeds) = match asked.strip_suffix("` succeeds") {
+        Some(asked) => (asked, true),
+        None => (asked.strip_suffix("` fails").unwrap_or_default(), false),
+    };
+    let (asked, is_mounted) = match asked.strip_prefix('!') {
+        Some(asked) => (asked, !succeeds),
+        None => (asked, succeeds),
+    };
+    let words = asked.split(|c: char| c.is_whitespace() || "\"'^$".contains(c));
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    let is_a_list = |word: &&str| LISTS.contains(word);
+    let asks = words
+        .iter()
+        .any(|word| is_a_list(word) || PROGRAMS.contains(word));
+    // Of another place it says nothing about this one.
+    let mut places = words
+        .iter()
+        .filter(|word| word.starts_with('/') && !is_a_list(word));
+    let first = places.next();
+    let is_this = |place: &&str| simple(place.as_bytes()) == at;
+    asks && !is_mounted && first.is_none_or(|first| is_this(first) || places.any(is_this))
+}
+
+/// Whether only the running system knows which option this is. `size=$x` is one
+/// that is known.
+fn is_open(option: &[u8]) -> bool {
+    let name = option.split(|b| *b == b'=').next().unwrap_or_default();
+    name.iter().any(|b| b"$`".contains(b))
 }
 
 /// The words of a command, and what only the running system knows as it is
@@ -472,6 +561,21 @@ pub(super) fn somewhere_unknown(one: &Started) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// Whether a command only puts something new and empty over a place, below which
+/// all shows that was there: `lowerdir=/etc,upperdir=/run/etc/new,… /etc`.
+pub(super) fn adds_nothing(one: &Started) -> bool {
+    let Some(Command::New(mount)) = command(&as_written(one), b"") else {
+        return false;
+    };
+    let has = |key: &[u8], is_it: &dyn Fn(&[u8]) -> bool| {
+        let mut values = mount.options.iter().filter_map(|one| one.strip_prefix(key));
+        values.any(|value| value.split(|b| *b == b':').any(is_it))
+    };
+    mount.kind == b"overlay"
+        && has(b"lowerdir=", &|layer| simple(layer) == mount.at)
+        && has(b"upperdir=", &made_later)
 }
 
 /// Whether what a command mounts is among [`Mounts`], with its place.
@@ -614,6 +718,7 @@ fn of_unit(unit: &Unit) -> Option<Mount> {
         kind,
         options,
         by: unit.path.clone(),
+        ..Mount::default()
     })
 }
 
@@ -677,6 +782,32 @@ impl Mounts {
         self.mounts.get(*index)
     }
 
+    /// What may be mounted at a place once the system has started, by where that
+    /// really is: the one that counts first, then those that a script puts there
+    /// or gives other options only where something is so.
+    pub fn each_at(&self, tree: &Tree, real: &[u8]) -> Vec<&Mount> {
+        let is_there = |mount: &Mount| real_place(tree, &mount.at) == real;
+        let Some(own) = self.places.get(real).copied() else {
+            return Vec::new();
+        };
+        if !is_there(&self.mounts[own]) {
+            return Vec::new();
+        }
+        let is_sure = self.mounts[own].only.is_none();
+        let others = self.mounts.iter().enumerate().filter(|(index, mount)| {
+            *index != own && mount.only.is_some() && (*index > own || !is_sure) && is_there(mount)
+        });
+        let all: Vec<usize> = std::iter::once(own)
+            .chain(others.map(|(index, _)| index))
+            .collect();
+        let again = self.again.iter().filter(|(index, _)| all.contains(index));
+        let again = again.map(|(_, mount)| mount);
+        all.iter()
+            .map(|index| &self.mounts[*index])
+            .chain(again)
+            .collect()
+    }
+
     /// Whether everybody finds the same in a place once this is mounted there.
     /// Systems whose root cannot be written to lay something new and empty over a
     /// directory, or put a copy of it in memory into its place.
@@ -736,7 +867,7 @@ impl Mounts {
         const DEEP: usize = 8;
         let (mut now, mut is_sure) = (mount, true);
         for _ in 0..DEEP {
-            if now.forbids(what) {
+            if now.says_no(what)? {
                 return is_sure.then_some(true);
             }
             let Some(next) = self.lies_in(now) else {
@@ -762,9 +893,12 @@ impl Mounts {
     /// The places of those that were added since the last time.
     fn look_up(&mut self, tree: &Tree) {
         for (index, mount) in self.mounts.iter().enumerate().skip(self.known) {
-            let real = real_place(tree, &mount.at);
-            self.places
-                .extend([(real, index), (mount.at.clone(), index)]);
+            for place in [real_place(tree, &mount.at), mount.at.clone()] {
+                let other = self.places.get(&place).map(|index| &self.mounts[*index]);
+                if mount.only.is_none() || !other.is_some_and(Mount::is_for_sure) {
+                    self.places.insert(place, index);
+                }
+            }
         }
         self.known = self.mounts.len();
     }
@@ -806,13 +940,13 @@ impl Mounts {
             .chain(&lines)
             .any(|mount| mount.at == b"/usr");
         found.mounts.splice(0..0, usr.filter(|_| !again));
-        let mut commands: Vec<Command> = Vec::new();
+        let mut commands: Vec<(Command, &Started)> = Vec::new();
         let words = startup.kernel_line.words_for_sure();
         let started = startup.started.iter();
         let mut waits: BTreeMap<&[u8], bool> = BTreeMap::new();
         // One that comes in several ways through its script is one.
         let mut said: BTreeSet<(&[u8], &[Vec<u8>])> = BTreeSet::new();
-        for one in started.filter(|one| one.when.on_the_way_up()) {
+        for one in started.filter(|one| one.when.on_the_way_up() && !one.uncalled) {
             let Some(command) = command(&as_written(one), &one.by) else {
                 continue;
             };
@@ -849,20 +983,21 @@ impl Mounts {
                     continue;
                 }
             }
-            commands.push(command);
+            commands.push((command, one));
         }
         // Where nothing says when, the fstab comes first.
-        if !commands.contains(&Command::All) {
+        if !commands.iter().any(|(command, _)| *command == Command::All) {
             found.mounts.append(&mut lines);
         }
         if startup.first.init == Some(Init::Procd) && tree.stat(b"/sbin/block").is_some() {
             let text = tree.says(OPENWRTS, 16 * 1024 * 1024, &mut found.unseen);
             found.mounts.extend(of_openwrt(&text.unwrap_or_default()));
         }
-        let mut somewhere = 0;
+        let mut somewhere: BTreeSet<&[u8]> = BTreeSet::new();
         let mut by_its_line: BTreeSet<(Vec<u8>, Vec<u8>)> = BTreeSet::new();
-        for command in commands {
+        for (command, one) in commands {
             found.look_up(tree);
+            let only = one.only.clone().or_else(|| one.only_if.map(Arc::from));
             match command {
                 Command::OfItsLine(at, by) => {
                     let all = lines.iter().chain(&found.mounts);
@@ -883,28 +1018,50 @@ impl Mounts {
                         cut(&mut of_file, &mut found.unseen);
                         for mount in &mut of_file {
                             mount.by.clone_from(&file);
+                            mount.only.clone_from(&only);
                         }
                         found.mounts.extend(of_file);
                     }
-                    _ => somewhere += 1,
+                    _ => _ = somewhere.insert(&one.by),
                 },
                 Command::Moved(from, to) => match found.places.get(&from) {
                     Some(index) => {
+                        let own = &found.mounts[*index];
                         let moved = Mount {
                             at: to,
-                            ..found.mounts[*index].clone()
+                            only: own.only.clone().or(only),
+                            ..own.clone()
                         };
                         found.mounts.push(moved);
                     }
-                    None => somewhere += 1,
+                    None => _ = somewhere.insert(&one.by),
                 },
-                Command::New(mount) => found.mounts.push(mount),
-                Command::Again(at, options) => {
-                    if let Some(index) = found.places.get(&at) {
-                        found.mounts[*index].options.extend(options);
+                Command::New(mount) => {
+                    let there = found.places.get(&mount.at);
+                    let there = there.map(|index| &found.mounts[*index]);
+                    let is_sure = there.is_some_and(Mount::is_for_sure);
+                    let (only, else_nothing) = when(one, &mount.at);
+                    if !(is_sure && else_nothing) {
+                        found.mounts.push(Mount { only, ..mount });
                     }
                 }
-                Command::Somewhere => somewhere += 1,
+                Command::Again(at, options, by) => {
+                    let Some(index) = found.places.get(&at).copied() else {
+                        continue;
+                    };
+                    if only.is_none() {
+                        found.mounts[index].options.extend(options);
+                        continue;
+                    }
+                    let mut mount = Mount {
+                        by,
+                        only,
+                        ..found.mounts[index].clone()
+                    };
+                    mount.options.extend(options);
+                    found.again.push((index, mount));
+                }
+                Command::Somewhere => _ = somewhere.insert(&one.by),
             }
         }
         // When all else is mounted.
@@ -912,10 +1069,10 @@ impl Mounts {
         found.mounts.extend(extensions);
         cut(&mut found.mounts, &mut found.unseen);
         found.look_up(tree);
-        if somewhere > 0 {
+        for by in somewhere {
             found.unseen.push(format!(
-                "{} of the start scripts to a place that is only known once they run",
-                counted(somewhere, "mount", "mounts")
+                "`{}` mounts something at a place that is only known once it runs",
+                shown(by)
             ));
         }
         for mount in found
@@ -944,6 +1101,8 @@ pub struct BootMount {
     pub options: Vec<String>,
     /// The file that says so.
     pub by: String,
+    /// Why it may not come to it: `only where …`, by a branch of the script.
+    pub only: Option<String>,
 }
 
 impl BootMount {
@@ -957,6 +1116,7 @@ impl BootMount {
             kind: text(&mount.kind)?,
             options: options.collect::<Option<_>>()?,
             by: text(&mount.by)?,
+            only: mount.only.as_deref().map(str::to_string),
         })
     }
 }
@@ -1224,6 +1384,23 @@ mod tests {
         assert_eq!(told(&little), ["t /tmp tmpfs nosuid"]);
     }
 
+    /// `-t $kind` where the script has emptied that: the option behind it is
+    /// taken for a kind, and nothing is mounted.
+    #[test]
+    fn a_mount_without_its_kind_is_none() {
+        let words = |text: &str| -> Vec<Vec<u8>> {
+            let words = text.split(' ').map(|word| word.as_bytes().to_vec());
+            words.collect()
+        };
+        for (line, is_one) in [
+            ("mount -t -onodev,nosuid sysfs /sys", false),
+            ("mount -t sysfs -onodev,nosuid sysfs /sys", true),
+            ("mount -onodev,nosuid sysfs /sys", true),
+        ] {
+            assert_eq!(command(&words(line), b"").is_some(), is_one, "{line}");
+        }
+    }
+
     #[test]
     fn what_is_mounted_comes_in_the_order_it_is_mounted_in() {
         let little = with_script("mount -t tmpfs a /a\nmount -a\nmount --bind /c/x /a/x");
@@ -1362,7 +1539,8 @@ mod tests {
             let own = own.map(|mount| format!("{} at {}", text(&mount.source), text(&mount.at)));
             (own.collect::<Vec<_>>(), all.unseen.join("; "))
         };
-        let nowhere = "1 mount of the start scripts to a place that is only known once they run";
+        let nowhere =
+            "`/etc/init.d/rcS` mounts something at a place that is only known once it runs";
         for lines in [
             "mount --bind /srv \"$(mktemp -d)/boot\"",
             "at=$(sed -n 1p /run/x)\nmount --bind /srv \"$at/boot\"",

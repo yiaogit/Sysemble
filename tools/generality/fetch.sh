@@ -28,13 +28,18 @@ AFTER="yocto openeuler"
 # Two more, each looked at for the first time when all was mended that those
 # before it had shown.
 LAST="photon ipfire"
+# Four at once, for finding what is wrong before the next one is looked at.
+PRACTICE="devuan dietpi kali raspios-desktop"
+# The one after these is drawn among systems that nobody had opened
+# (by-lot.sh --disks), so that whoever mends does not choose it.
+DRAW="anolis armbian centos cirros gardenlinux webos"
 HELD="arch opensuse void haos nixos"
 # In no result of the test: the last Ubuntu that ready-made rules are written
 # for (ready-made.sh).
 OTHER="talos ubuntu-noble"
 
 die() { printf 'fetch: %s\n' "$*" >&2; exit 1; }
-[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nlast: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$LAST" "$HELD" "$OTHER"; exit 0; }
+[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nlast: %s\npractice: %s\ndraw: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$LAST" "$PRACTICE" "$DRAW" "$HELD" "$OTHER"; exit 0; }
 [ $# -eq 2 ] || { sed -n 2,19p "$0" >&2; exit 2; }
 system=$1 out=$2
 [ ! -e "$out" ] || die "$out is there already"
@@ -180,6 +185,69 @@ case "$system" in
     url=$(grep -oE "https://downloads\.ipfire\.org/releases/ipfire-2\.x/[0-9.]+-core[0-9]+/ipfire-[0-9.]+-core[0-9]+-$machine\.img\.xz" "$work/index" | sort -uV | tail -1)
     version=$(printf '%s' "$url" | grep -oE '[0-9.]+-core[0-9]+' | tail -1)
     blake=$(page "$url.b2" | grep -oE '^[0-9a-f]{128}') ;;
+  devuan)
+    # Debian's packages with the older way to start, for a small board.
+    base=https://arm-files.devuan.org/RaspberryPi%20Latest%20Builds
+    page "$base/" | grep -oE 'href="[^"]+\.zip"' | cut -d'"' -f2 >"$work/index"
+    file=$(grep -i excalibur "$work/index" | grep -iE 'rpi[-_]?4' | sort -uV | tail -1)
+    version=${file%.zip} url=$base/${file##*/} ;;
+  dietpi)
+    # Debian's packages, with many scripts of its own around them.
+    base=https://dietpi.com/downloads/images
+    file=$(last "$base/" 'DietPi_RPi[0-9]*-ARMv8-Trixie\.img\.xz')
+    version=Trixie url=$base/$file ;;
+  kali)
+    # What Debian will be, with the tools of people who look for holes.
+    page https://www.kali.org/get-kali/ >"$work/index"
+    url=$(grep -oE "https://kali\.download/cloud-images/[a-z0-9.-]+/kali-linux-[0-9.]+[a-z]?-cloud-genericcloud-$deb\.tar\.xz" "$work/index" | sort -uV | tail -1)
+    version=$(printf '%s' "$url" | grep -oE '[0-9]{4}\.[0-9]+[a-z]?' | tail -1) ;;
+  raspios-desktop)
+    # The same small board with everything that people have who sit in front of
+    # it: a desktop.
+    base=https://downloads.raspberrypi.com/raspios_arm64/images
+    version=$(last "$base/" 'raspios_arm64-[0-9]{4}-[0-9]{2}-[0-9]{2}')
+    url=$base/$version/$(last "$base/$version/" '[0-9]{4}-[0-9]{2}-[0-9]{2}-raspios-[a-z]+-arm64\.img\.xz')
+    version=${version#raspios_arm64-} ;;
+  anolis)
+    # Packages as Red Hat makes them, by yet other people.
+    base=https://mirrors.openanolis.cn/anolis/23/isos/GA/$machine
+    file=$(last "$base/" "AnolisOS-[0-9.]+-$machine\.qcow2")
+    version=$(printf '%s' "$file" | grep -oE '[0-9]+(\.[0-9]+)+')
+    expected=$(page "$base/$file.sha256sum" | grep -oE '^[0-9a-f]{64}') url=$base/$file ;;
+  armbian)
+    # The packages of Debian, with scripts and settings of their own by people
+    # who make small boards start.
+    page "https://dl.armbian.com/uefi-$deb/Trixie_cloud_minimal-qcow2.sha" >"$work/sum"
+    url=$(curl -fsSLI --retry 3 -m 60 -o /dev/null -w '%{url_effective}' "https://dl.armbian.com/uefi-$deb/Trixie_cloud_minimal-qcow2")
+    version=${url##*/} expected=$(grep -oE '^[0-9a-f]{64}' "$work/sum") ;;
+  centos)
+    # What the next Red Hat is made from.
+    base=https://cloud.centos.org/centos/10-stream/$machine/images
+    file=$(last "$base/" "CentOS-Stream-GenericCloud-10-[0-9]{8}\.[0-9]+\.$machine\.qcow2")
+    version=$(printf '%s' "$file" | grep -oE '[0-9]{8}\.[0-9]+')
+    expected=$(page "$base/$file.SHA256SUM" | grep -oE '[0-9a-f]{64}') url=$base/$file ;;
+  cirros)
+    # The smallest one, for trying out clouds, with a start of its own.
+    top=https://download.cirros-cloud.net
+    version=$(last "$top/" 'href="[0-9]+\.[0-9]+\.[0-9]+/' | grep -oE '[0-9.]+')
+    file=cirros-$version-$machine-disk.img url=$top/$version/$file
+    expected=$(page "$top/$version/SHA256SUMS" | awk -v file="$file" '{sub(/^\*/, "", $2)} $2 == file {print $1}') ;;
+  gardenlinux)
+    # The packages of Debian, put together by a maker of software for its own
+    # machines, who also tightened it.
+    page https://api.github.com/repos/gardenlinux/gardenlinux/releases/latest >"$work/index"
+    version=$(jq -r .tag_name "$work/index")
+    read -r url expected < <(jq -r --arg name "^kvm-gardener_prod-$deb-.*\\.tar\\.xz$" '.assets[]
+      | select(.name | test($name)) | "\(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"' "$work/index" | head -1) || true
+    # Only for one cloud, where it is not there for a machine like this one.
+    [ -n "$url" ] || read -r url expected < <(jq -r --arg name "^aws-gardener_prod-$deb-.*\\.tar\\.xz$" '.assets[]
+      | select(.name | test($name)) | "\(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"' "$work/index" | head -1) || true ;;
+  webos)
+    # For devices with a screen: made by a company with Yocto, for a small board.
+    page https://api.github.com/repos/webosose/build-webos/releases >"$work/index"
+    [ "$machine" = aarch64 ] || die "no whole disk of webos for $machine"
+    read -r version url expected < <(jq -r '[.[] | .tag_name as $tag | .assets[] | select(.name | test("raspberrypi4-64\\.tar\\.bz2$"))
+      | "\($tag) \(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"] | first' "$work/index") || true ;;
   openwrt)
     version=$(page https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
     case "$machine" in
@@ -238,12 +306,36 @@ case "$file" in
   # The images of routers have something after the packed part; gzip says so
   # with 2 and has unpacked all of it.
   *.img.gz) gzip -dc "$file" >"$work/disk" || [ $? -eq 2 ] ;;
-  *.img.xz) need xz xz-utils; xz -dc "$file" >"$work/disk" ;;
+  *.img.xz) need xz xz-utils; xz -dc "$file" | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
+  *.zip)
+    # The disk, and perhaps something to read.
+    python3 -I - "$file" "$work/disk" <<'P'
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    name = max(z.infolist(), key=lambda one: one.file_size).filename
+    with z.open(name) as one, open(sys.argv[2], "wb") as out:
+        shutil.copyfileobj(one, out, 1 << 20)
+P
+    ;;
   *.img.bz2) need bzip2 bzip2; bzip2 -dc "$file" >"$work/packed" && qemu-img convert -O raw "$work/packed" "$work/disk" && rm "$work/packed" ;;
   *.raw.zst|*.ext4.zst) need zstd zstd; zstd -q -d "$file" -o "$work/disk" ;;
   */photon-ami-*.tar.gz)
     # The disk itself, packed.
     tar --wildcards -xzOf "$file" '*.raw' | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
+  */*-gardener_prod-*.tar.xz | */kali-linux-*-cloud-*.tar.xz)
+    need xz xz-utils
+    tar --wildcards -xJOf "$file" '*.raw' | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
+  */webos-ose-*.tar.bz2)
+    # A disk among other files, packed once more or not.
+    need bzip2 bzip2
+    inside=$(tar -tjf "$file" | grep -E '\.(wic|rpi-sdimg|img)(\.(bz2|gz|xz))?$' | head -1)
+    case "$inside" in
+      "") die "no disk is in ${file##*/}" ;;
+      *.bz2) tar -xjOf "$file" "$inside" | bzip2 -dc ;;
+      *.gz) tar -xjOf "$file" "$inside" | gzip -dc ;;
+      *.xz) need xz xz-utils; tar -xjOf "$file" "$inside" | xz -dc ;;
+      *) tar -xjOf "$file" "$inside" ;;
+    esac | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
   *.tar.gz|*.tar.xz)
     # Only the files: a partition of their own, unpacked with owners, rights,
     # capabilities and ACLs, as its maker's instructions for a disk say.
@@ -261,6 +353,8 @@ case "$file" in
     losetup -d "$loop" && loop="" ;;
   *) die "what is ${file##*/}?" ;;
 esac
+# A disk has whole sectors, and not every maker fills the last one.
+truncate -s %512 "$work/disk"
 # A kernel that its maker keeps outside: from-inside.sh starts the disk with it.
 [ -z "$kernel" ] || curl -fSL --retry 3 -sS -m 600 -o "$out.kernel" "$kernel"
 mv "$work/disk" "$out"

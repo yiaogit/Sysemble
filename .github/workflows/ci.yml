@@ -27,6 +27,7 @@ jobs:
           bash tools/tests/generality-lot-test.sh
           bash tools/tests/generality-outsider-test.sh
           bash tools/tests/generality-run-test.sh
+          bash tools/tests/generality-everywhere-test.sh
           bash tools/tests/generality-ready-made-test.sh
           bash tools/tests/same-answers-test.sh
           bash tools/tests/audit-crosscheck-test.sh

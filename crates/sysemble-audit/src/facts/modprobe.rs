@@ -10,6 +10,9 @@ use super::kernel::{module_name, plain, release, Modules};
 use super::kernel_line::{is_no, KernelLines};
 use super::loader::command;
 use super::search::Word;
+use super::start_accounts::{own_word, All, Work, WORK_MAX};
+use super::start_lists::each;
+use super::startup::shell::MARK;
 use super::startup::{Started, Startup};
 use super::Facts;
 use crate::text::{fits, shown};
@@ -427,6 +430,9 @@ fn named<'a>(mut words: impl Iterator<Item = &'a [u8]>) -> (Vec<&'a [u8]>, How) 
         if letters.iter().any(|letter| b"rnDcR".contains(letter)) {
             return (Vec::new(), how);
         }
+        if matches!(word, b"--set-version" | b"--dirname" | b"--config") {
+            words.next();
+        }
         all |= letters.contains(&b'a');
         if letters.contains(&b'b') {
             how = How::Listed;
@@ -476,24 +482,98 @@ fn at_every_start(tree: &Tree, startup: &Startup, unseen: &mut Vec<String>) -> V
             }
         }
     }
-    let on_the_way_up = |one: &&Started| one.when.on_the_way_up();
-    for one in startup.started.iter().filter(on_the_way_up) {
-        let words = one.words.iter().map(|word| &word[..]);
-        let mut words =
-            words.skip_while(|word| matches!(name(word), b"busybox" | b"toybox" | b"kmod"));
-        match words.next().map(name) {
-            Some(b"modprobe") => {
-                let (names, how) = named(words);
-                names.into_iter().for_each(|name| add(name, &one.by, how));
+    for (driver, by, how) in by_commands(tree, &startup.started, unseen) {
+        add(&driver, &by, how);
+    }
+    found
+}
+
+/// What commands load that are run at every start, and by which file.
+fn by_commands(
+    tree: &Tree,
+    started: &[Started],
+    unseen: &mut Vec<String>,
+) -> Vec<(Vec<u8>, Vec<u8>, How)> {
+    let loads = |word: &[u8]| matches!(name(word), b"modprobe" | b"insmod");
+    let runs = |one: &Started| {
+        one.when.on_the_way_up() && !one.uncalled && one.words.iter().any(|word| loads(word))
+    };
+    let texts = started.iter().filter(|one| runs(one)).map(|one| one.text);
+    let texts: BTreeSet<usize> = texts.collect();
+    let started = started.iter().filter(|one| texts.contains(&one.text));
+    let started: Vec<Started> = started.cloned().collect();
+    let (all, mut work) = (All::of(&started), Work::of(WORK_MAX, tree));
+    let mut found = Vec::new();
+    for (index, one) in started.iter().enumerate() {
+        // What is in a file by then that it reads.
+        let _ = work.command(one, &all, index);
+        let words = one.with_marks();
+        let own = own_word(words, loads).filter(|at| loads(&words[*at]) && runs(one));
+        let Some(own) = own else {
+            continue;
+        };
+        let mut told = words[own + 1..].to_vec();
+        let mut is_known = true;
+        if words[..own].iter().any(|word| name(word) == b"xargs") {
+            // `cat list | xargs modprobe -a`
+            let more = work.input(&all, index, 0);
+            is_known &= more.is_some();
+            let more = more.unwrap_or_default();
+            let more = more.split(u8::is_ascii_whitespace);
+            told.extend(more.filter(|word| !word.is_empty()).map(<[u8]>::to_vec));
+        }
+        let is_modprobe = name(&words[own]) == b"modprobe";
+        let (names, how) = match is_modprobe {
+            true => named(told.iter().map(Vec::as_slice)),
+            false => {
+                let mut files = told.iter().filter(|word| !word.starts_with(b"-"));
+                (
+                    files.next().map(Vec::as_slice).into_iter().collect(),
+                    How::Put,
+                )
             }
-            Some(b"insmod") => {
-                let file = words
-                    .find(|word| !word.starts_with(b"-"))
-                    .unwrap_or_default();
-                let driver = module_name(name(file)).unwrap_or_default();
-                add(driver.as_bytes(), &one.by, How::Put);
+        };
+        for word in names {
+            // `insmod /lib/modules/$(uname -r)/kernel/x.ko`
+            let end = word.rsplit(|b| *b == MARK).next().unwrap_or_default();
+            let word = if end.contains(&b'/') { name(end) } else { word };
+            let names = match word.contains(&MARK) {
+                true => each(word, &started, &all, index, &work),
+                false => Some(vec![word.to_vec()]),
+            };
+            is_known &= names.is_some();
+            for mut word in names.into_iter().flatten() {
+                // `modprobe $line`, with more in the line.
+                let end = word.iter().position(u8::is_ascii_whitespace);
+                word.truncate(end.unwrap_or(word.len()));
+                let driver = match is_modprobe {
+                    true => word,
+                    false => match module_name(name(&word)) {
+                        Some(driver) => driver.into_bytes(),
+                        None => continue,
+                    },
+                };
+                found.push((driver, one.by.clone(), how));
             }
-            _ => {}
+        }
+        // The lists that everybody has are read here already, and what a device
+        // calls itself is known to it alone.
+        let goes_through = |list: &&str| {
+            let mut own = started.iter().filter(|other| other.text == one.text);
+            own.any(|other| {
+                let words = other.with_marks().iter().chain(&other.of_file);
+                let mut words = words.map(|word| String::from_utf8_lossy(word));
+                words.any(|word| word.contains(*list))
+            })
+        };
+        let lists = ["/etc/modules", "/modules-load.d", "modalias"];
+        if !is_known && !lists.iter().any(goes_through) {
+            let says = format!(
+                "`{}` loads a driver whose name is not known here: `{}`",
+                shown(&one.by),
+                shown(&one.line())
+            );
+            tell(unseen, says);
         }
     }
     found

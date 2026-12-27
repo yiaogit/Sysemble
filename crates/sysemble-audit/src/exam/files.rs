@@ -599,8 +599,10 @@ impl Examiner<'_> {
             return Questions::none("it needs a declaration or a package database");
         }
         let of = |kind: Kind| self.places(|one| self.scope.needs_an_origin(one, kind));
+        // No file of a package has the same in it: a copy of one has its origin.
+        const NOBODYS: &str = "nobody brought this here, and nobody knows of it\n";
         let shapes = [
-            file("a file nobody accounts for", 0o644, "x\n").among(&of(Kind::Other)),
+            file("a file nobody accounts for", 0o644, NOBODYS).among(&of(Kind::Other)),
             file(
                 "a program nobody accounts for",
                 0o755,
@@ -609,7 +611,7 @@ impl Examiner<'_> {
             .among(&of(Kind::Compiled)),
             file("a script nobody accounts for", 0o755, "#!/bin/sh\ntrue\n")
                 .among(&of(Kind::Script)),
-            file("a file that an update left", 0o644, "x\n")
+            file("a file that an update left", 0o644, NOBODYS)
                 .named("", ".dpkg-old")
                 .among(&of(Kind::Other)),
             file("a script that an update left", 0o755, "#!/bin/sh\ntrue\n")

@@ -2,15 +2,18 @@
 //! which files are theirs.
 //!
 //! All of them are plain text on the disk but rpm's, which has a file of its
-//! own for it (`rpmdb.rs`).
+//! own for it (`rpmdb.rs`). Where one is, its manager's settings say; without a
+//! word there it is where it usually is.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use super::accounts::Accounts;
+use super::kernel::unpacked;
 use super::rpmdb;
 use super::search::Word;
-use crate::text::shown;
-use crate::tree::{join, within, Found, Tree};
+use crate::text::{listed, shown};
+use crate::tree::{join, name, split, within, Found, Tree};
 
 /// Room for the database of a system with some tens of thousands of packages.
 const DATABASE_MAX: u64 = 256 * 1024 * 1024;
@@ -48,12 +51,16 @@ impl Rights {
     }
 }
 
+/// The name of a package, and what one of its scripts says.
+type OfAPackage = (String, Vec<u8>);
+
 /// One database, its files as it writes them.
 #[derive(Debug, Default)]
 struct Database {
     packages: Vec<Package>,
     files: Vec<Vec<u8>>,
     rights: Vec<(Vec<u8>, Rights)>,
+    scripts: Vec<OfAPackage>,
     /// Parts of it that could not be read, and why.
     unseen: Vec<String>,
 }
@@ -68,14 +75,30 @@ pub(crate) struct Packages {
     /// is `/usr/bin/su` where `/bin` is a link.
     owned: HashSet<Vec<u8>>,
     rights: HashMap<Vec<u8>, Rights>,
+    /// Where those are that lie in another place than usual.
+    elsewhere: Vec<Vec<u8>>,
+    /// The scripts that rpm keeps among the rest.
+    scripts: Vec<OfAPackage>,
+    /// The files that a script of a package names, by their last two parts: read
+    /// when somebody asks for the first time.
+    named: OnceLock<HashSet<Vec<u8>>>,
+    /// Package managers that are on the disk, for whoever finds none of their
+    /// databases.
+    managers: Vec<&'static str>,
 }
 
-/// The databases that are read here, for whoever says that there is none:
-/// others are not known, and one of those can be there.
-pub(crate) const LOOKED_IN: &str = "none of the package databases that are read here is on the \
-                                    disk (dpkg, opkg, apk, pacman, rpm, Portage, xbps)";
+/// The programs that install packages, by the databases that are read here.
+const MANAGERS: &[&str] = &[
+    "dpkg",
+    "opkg",
+    "apk",
+    "pacman",
+    "rpm",
+    "emerge",
+    "xbps-install",
+];
 
-/// Where the package managers keep what they know.
+/// Where the package managers usually keep what they know.
 const DATABASES: &[&str] = &[
     "/var/lib/dpkg",
     "/usr/lib/opkg",
@@ -88,27 +111,86 @@ const DATABASES: &[&str] = &[
     "/var/lib/rpm",
     "/var/db/pkg",
     "/var/db/xbps",
+    // Nix has its own beside what it keeps the packages in.
+    "/nix/var",
 ];
 
-/// Whether a file is in the database of a package manager. That is written by
-/// the package manager itself, and no package has it.
-pub(crate) fn is_of_a_database(path: &[u8]) -> bool {
-    DATABASES.iter().any(|place| within(path, place.as_bytes()))
+/// Where pacman has its database: as its settings say (`DBPath`, in
+/// `pacman.conf(5)`), or where it is without a word there.
+fn of_pacman(tree: &Tree) -> Vec<u8> {
+    let text = tree.says(b"/etc/pacman.conf", 1 << 20, &mut Vec::new());
+    let text = text.unwrap_or_default();
+    let mut said = text.split(|b| *b == b'\n').filter_map(|line| {
+        let sign = line.iter().position(|b| *b == b'=')?;
+        let value = line[sign + 1..].trim_ascii();
+        let is_it = line[..sign].trim_ascii() == b"DBPath" && value.starts_with(b"/");
+        is_it.then(|| value.trim_ascii_end().to_vec())
+    });
+    let said = said.next().unwrap_or(b"/var/lib/pacman".to_vec());
+    said.strip_suffix(b"/").map_or(said.clone(), <[u8]>::to_vec)
+}
+
+/// The databases of opkg, each with the directory that is the root of all that is
+/// in it. A whole tree of its own can stand beside the system, with a database at
+/// the same place in it: `/opt/lib/opkg`. Others are named in its settings, by
+/// `dest usb /mnt/usb`.
+fn of_opkg(tree: &Tree) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut roots = vec![b"/".to_vec(), b"/opt".to_vec()];
+    let mut settings = vec![b"/etc/opkg.conf".to_vec()];
+    settings.extend(tree.glob(b"/etc/opkg/*.conf", &mut Vec::new()));
+    for file in settings {
+        let text = tree.says(&file, 1 << 20, &mut Vec::new());
+        for line in text.unwrap_or_default().split(|b| *b == b'\n') {
+            let words = line.split(u8::is_ascii_whitespace);
+            let words: Vec<&[u8]> = words.filter(|word| !word.is_empty()).collect();
+            if let [b"dest", _, root, ..] = words[..] {
+                roots.push(root.to_vec());
+            }
+        }
+    }
+    let below = [&b"usr/lib/opkg"[..], b"var/lib/opkg", b"lib/opkg"];
+    let all = roots
+        .iter()
+        .flat_map(|root| below.map(|place| (join(root, place), root.clone())));
+    let mut found: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for (place, root) in all {
+        // `/lib` can be `/usr/lib`.
+        let real = tree.directory(&place).unwrap_or_else(|| place.clone());
+        if !found.iter().any(|(known, _)| *known == real) {
+            found.push((real, root));
+        }
+    }
+    found
 }
 
 impl Packages {
     pub fn read(tree: &Tree, accounts: &Accounts) -> Packages {
         let mut packages = Packages::default();
-        let databases = [
-            ("dpkg", deb(tree, b"/var/lib/dpkg")),
-            ("opkg", deb(tree, b"/usr/lib/opkg")),
-            ("opkg", deb(tree, b"/var/lib/opkg")),
+        let of_pacman = of_pacman(tree);
+        let mut databases = vec![("dpkg", deb(tree, b"/var/lib/dpkg", b"/"))];
+        for (place, root) in of_opkg(tree) {
+            databases.push(("opkg", deb(tree, &place, &root)));
+            packages.elsewhere.push(place);
+        }
+        databases.extend([
             ("apk", apk(tree)),
-            ("pacman", pacman(tree)),
+            ("pacman", pacman(tree, &of_pacman)),
             ("rpm", rpmdb::read(tree).map(|heads| rpm(heads, accounts))),
             ("portage", portage(tree)),
             ("xbps", xbps(tree)),
-        ];
+        ]);
+        packages.elsewhere.push(of_pacman);
+        packages.elsewhere.extend(rpmdb::said(tree));
+        let usual = |place: &Vec<u8>| DATABASES.iter().any(|one| one.as_bytes() == &place[..]);
+        packages.elsewhere.retain(|place| !usual(place));
+        for place in &mut packages.elsewhere {
+            *place = tree
+                .directory(place)
+                .unwrap_or_else(|| std::mem::take(place));
+        }
+        let managers = MANAGERS.iter().copied();
+        let is_there = |manager: &&str| super::loader::command(tree, manager.as_bytes()).is_some();
+        packages.managers = managers.filter(is_there).collect();
         for (manager, found) in databases {
             match found {
                 Found::There(database) if !database.packages.is_empty() => {
@@ -123,6 +205,7 @@ impl Packages {
                         }
                     }
                     packages.read.push((manager, database.packages));
+                    packages.scripts.extend(database.scripts);
                     let unseen = database.unseen.into_iter();
                     packages.unread.extend(unseen.map(|why| (manager, why)));
                 }
@@ -144,6 +227,110 @@ impl Packages {
 
     pub fn owns(&self, path: &[u8]) -> bool {
         self.owned.contains(path)
+    }
+
+    /// Whether a file is in the database of a package manager. That is written by
+    /// the package manager itself, and no package has it.
+    pub fn keeps(&self, tree: &Tree, path: &[u8]) -> bool {
+        tree.is_in(path, DATABASES) || self.elsewhere.iter().any(|place| within(path, place))
+    }
+
+    /// Whether a script that a package runs where it is installed or taken away
+    /// names this file: what it makes there is in no list, and it takes that away
+    /// again. By the directory and the name: what stands in front may be put
+    /// together there.
+    pub fn have_a_script_for(&self, tree: &Tree, path: &[u8]) -> bool {
+        self.named_by_scripts(tree).contains(last_two(path))
+    }
+
+    /// Reads those scripts, once. Whoever hands this on to a copy of the disk does
+    /// it before.
+    pub fn named_by_scripts(&self, tree: &Tree) -> &HashSet<Vec<u8>> {
+        self.named.get_or_init(|| {
+            let mut named = HashSet::new();
+            for (_, text) in self.scripts.iter().chain(&self.scripts_on(tree)) {
+                files_named_in(text, &mut named);
+            }
+            named
+        })
+    }
+
+    /// Where the scripts of packages work.
+    pub fn places_in_scripts(&self, tree: &Tree) -> InScripts {
+        let mut found = InScripts::default();
+        for (package, text) in self.scripts.iter().chain(&self.scripts_on(tree)) {
+            if !package.is_empty() {
+                found.add(package, text);
+            }
+        }
+        found
+    }
+
+    /// The scripts that the other package managers keep as files.
+    fn scripts_on(&self, tree: &Tree) -> Vec<OfAPackage> {
+        const MOST: u64 = 16 * 1024 * 1024;
+        /// `bash-5.2.037-1`
+        fn with_its_version(path: &[u8]) -> &[u8] {
+            let called = name(split(path).0);
+            let mut dashes = (0..called.len()).rev().filter(|at| called[*at] == b'-');
+            dashes.nth(1).map_or(called, |at| &called[..at])
+        }
+        let mut files: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let and_its_package = |path: Vec<u8>| (with_its_version(&path).to_vec(), path);
+        let of_dpkg = [&b"/var/lib/dpkg"[..], b"/usr/lib/opkg", b"/var/lib/opkg"];
+        let elsewhere = self.elsewhere.iter().map(Vec::as_slice);
+        for place in of_dpkg.into_iter().chain(elsewhere) {
+            let info = join(place, b"info");
+            for end in [&b".postinst"[..], b".preinst", b".postrm", b".prerm"] {
+                let names = tree.ending(&info, end).into_iter();
+                files.extend(names.map(|called| {
+                    // `libc6:arm64.postinst`
+                    let package = called.strip_suffix(end).unwrap_or(&called);
+                    let package = package.split(|b| *b == b':').next();
+                    (package.unwrap_or_default().to_vec(), join(&info, &called))
+                }));
+            }
+            let all = tree.glob(&join(place, b"local/*/install"), &mut Vec::new());
+            files.extend(all.into_iter().map(and_its_package));
+        }
+        let all = tree.glob(b"/var/lib/pacman/local/*/install", &mut Vec::new());
+        files.extend(all.into_iter().map(and_its_package));
+        // What runs for every package, and apk's own archive, say no name here.
+        let all = tree.glob(b"/usr/share/libalpm/scripts/*", &mut Vec::new());
+        files.extend(all.into_iter().map(|path| (Vec::new(), path)));
+        let says = |file: &[u8]| tree.says(file, MOST, &mut Vec::new());
+        let text = |(package, file): &(Vec<u8>, Vec<u8>)| Some((shown(package), says(file)?));
+        let mut scripts: Vec<OfAPackage> = files.iter().filter_map(text).collect();
+        for place in [&b"/lib/apk/db"[..], b"/usr/lib/apk/db"] {
+            let packed = says(&join(place, b"scripts.tar.gz"));
+            let packed = packed.and_then(|bytes| unpacked(&bytes));
+            let plain = says(&join(place, b"scripts.tar"));
+            let all = packed.into_iter().chain(plain);
+            scripts.extend(all.map(|text| (String::new(), text)));
+        }
+        scripts
+    }
+
+    /// For whoever has to say that there is no database: another one can be there
+    /// all the same, or one of these in a place that nobody told.
+    pub fn not_found(&self) -> String {
+        let there = match self.managers.len() {
+            0 => String::new(),
+            _ => format!(
+                "; {} on the disk, and where what it installed is written down is not known",
+                match &self.managers[..] {
+                    [one] => format!("`{one}` is"),
+                    more => {
+                        let more: Vec<String> = more.iter().map(|one| one.to_string()).collect();
+                        format!("{} are", listed(&more, more.len()))
+                    }
+                }
+            ),
+        };
+        format!(
+            "no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, \
+             Portage, xbps){there}"
+        )
     }
 
     /// What its package gave to a file, where the database says.
@@ -169,6 +356,9 @@ fn rpm(heads: Vec<rpmdb::Head>, accounts: &Accounts) -> Database {
             }
             database.files.push(file.path);
         }
+        let scripts = head.scripts.into_iter();
+        let scripts = scripts.map(|text| (head.name.clone(), text));
+        database.scripts.extend(scripts);
         database.packages.push(Package {
             name: head.name,
             version: head.version,
@@ -205,8 +395,130 @@ fn paragraphs(bytes: &[u8]) -> impl Iterator<Item = HashMap<&[u8], &[u8]>> {
     })
 }
 
-/// dpkg's database, and opkg's, which has the same form.
-fn deb(tree: &Tree, base: &[u8]) -> Found<Database> {
+/// A file by its name and that of the directory it is in.
+fn last_two(path: &[u8]) -> &[u8] {
+    let mut slashes = (0..path.len()).rev().filter(|at| path[*at] == b'/');
+    let above = slashes.nth(1);
+    above.map_or(path, |at| &path[at + 1..])
+}
+
+/// The paths that stand in a script, each as far as [`last_two`] goes: those that
+/// have a directory, and nothing in their last two parts that only the shell
+/// knows.
+fn files_named_in(text: &[u8], named: &mut HashSet<Vec<u8>>) {
+    for word in words_of_a_script(text) {
+        let file = last_two(word);
+        let is_plain = file.contains(&b'/') && !file.iter().any(|b| ONLY_THE_SHELL.contains(b));
+        if is_plain && !file.starts_with(b"/") && !file.ends_with(b"/") {
+            named.insert(file.to_vec());
+        }
+    }
+}
+
+/// What the shell makes something else of.
+const ONLY_THE_SHELL: &[u8] = b"$*?[]{}";
+
+/// The words of a script, and of `x=/a/b` what is behind the sign.
+fn words_of_a_script(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let between = |b: &u8| b.is_ascii_whitespace() || b"\"'`;|&()<>,".contains(b);
+    let lines = text.split(|b| *b == b'\n');
+    let lines = lines.filter(|line| !line.trim_ascii_start().starts_with(b"#"));
+    let words = lines.flat_map(move |line| line.split(between));
+    words.map(|word| {
+        let sign = word.iter().position(|b| *b == b'=');
+        let word = sign.map_or(word, |sign| &word[sign + 1..]);
+        word.strip_suffix(b":").unwrap_or(word)
+    })
+}
+
+/// The files and directories that scripts of packages name, and which package
+/// each of these is from: what they make there is in no list.
+#[derive(Debug, Default)]
+pub(crate) struct InScripts(HashMap<Vec<u8>, Vec<String>>);
+
+impl InScripts {
+    fn add(&mut self, package: &str, text: &[u8]) {
+        for word in words_of_a_script(text).filter(|word| word.starts_with(b"/")) {
+            // `/usr/share/x/$file`: somewhere in there.
+            let plain = word.iter().position(|b| ONLY_THE_SHELL.contains(b));
+            let place = match plain {
+                Some(end) => &word[..word[..end].iter().rposition(|b| *b == b'/').unwrap()],
+                None => word.strip_suffix(b"/").unwrap_or(word),
+            };
+            let by = self.0.entry(place.to_vec()).or_default();
+            if !by.iter().any(|one| one == package) {
+                by.push(package.to_string());
+            }
+        }
+    }
+
+    /// The one package of which a script names this file, or a directory above it
+    /// that is called like the package; and what it names. That a script makes a
+    /// directory for all says nothing of what is in there.
+    pub fn whose(&self, tree: &Tree, path: &[u8]) -> Option<(&str, Vec<u8>)> {
+        let is_a_directory = path.ends_with(b"/");
+        let called = tree.called(path.strip_suffix(b"/").unwrap_or(path));
+        let only = |place: &[u8]| match self.0.get(place).map(Vec::as_slice) {
+            Some([one]) => Some(&one[..]),
+            _ => None,
+        };
+        // `/usr/src/linux-headers-6.12` of `linux-headers-rpi`.
+        let is_like = |package: &str, place: &[u8]| {
+            const SHORT: usize = 3;
+            let first = name(place).split(|b| !b.is_ascii_alphabetic()).next();
+            let first = first.unwrap_or_default().to_ascii_lowercase();
+            first.len() >= SHORT && package.as_bytes().starts_with(&first)
+        };
+        if let Some(package) = only(&called).filter(|_| !is_a_directory) {
+            return Some((package, called.to_vec()));
+        }
+        let mut place = &called[..];
+        while place.len() > 1 {
+            let package = only(place).filter(|package| is_like(package, place));
+            if let Some(package) = package.filter(|_| is_a_directory || place != &called[..]) {
+                return Some((package, place.to_vec()));
+            }
+            place = split(place).0;
+        }
+        None
+    }
+}
+
+/// Files that a package moved aside to have its own there: where one was, where
+/// it is, and which package did it. dpkg goes by that list when it installs: the
+/// file of every other package goes to the new name. `:` stands for whoever did it
+/// on this machine, and what he puts there is no package's.
+struct Moved(HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)>);
+
+impl Moved {
+    fn read(tree: &Tree, base: &[u8], unseen: &mut Vec<String>) -> Moved {
+        let bytes = tree.says(&join(base, b"diversions"), DATABASE_MAX, unseen);
+        let bytes = bytes.unwrap_or_default();
+        let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        let all = lines.chunks_exact(3).filter_map(|three| {
+            let place = tree.placed(three[0])?;
+            Some((place, (three[1].to_vec(), three[2].to_vec())))
+        });
+        Moved(all.collect())
+    }
+
+    /// Where this file of a package is.
+    fn of<'p>(&'p self, tree: &Tree, package: &[u8], path: &'p [u8]) -> &'p [u8] {
+        let is_called_so = |place: &Vec<u8>| name(place) == name(path);
+        if !self.0.keys().any(is_called_so) {
+            return path;
+        }
+        let moved = tree.placed(path).and_then(|place| self.0.get(&place));
+        match moved {
+            Some((to, by)) if by != package => to,
+            _ => path,
+        }
+    }
+}
+
+/// dpkg's database, and opkg's, which has the same form. What is in it lies below
+/// `root`.
+fn deb(tree: &Tree, base: &[u8], root: &[u8]) -> Found<Database> {
     let status = match tree.read(&join(base, b"status"), DATABASE_MAX) {
         Found::There(bytes) => bytes,
         other => return other.map(|_| Database::default()),
@@ -233,6 +545,7 @@ fn deb(tree: &Tree, base: &[u8]) -> Found<Database> {
             });
         }
     }
+    let moved = Moved::read(tree, base, &mut database.unseen);
     let info = join(base, b"info");
     for list in tree.ending(&info, b".list") {
         let Some(name) = list.strip_suffix(b".list") else {
@@ -247,7 +560,11 @@ fn deb(tree: &Tree, base: &[u8]) -> Found<Database> {
             for line in bytes.split(|b| *b == b'\n').filter(|l| l.starts_with(b"/")) {
                 // opkg writes the permissions behind a tab.
                 let mut parts = line.split(|b| *b == b'\t');
-                let path = parts.next().unwrap_or(line).to_vec();
+                let path = moved.of(tree, name, parts.next().unwrap_or(line));
+                let path = match within(path, root) {
+                    true => path.to_vec(),
+                    false => [root, path].concat(),
+                };
                 if let Some(mode) = parts.next().and_then(octal) {
                     let rights = Rights::of(mode, None, None);
                     database.rights.push((path.clone(), rights));
@@ -280,14 +597,6 @@ fn deb(tree: &Tree, base: &[u8]) -> Found<Database> {
                 database.rights.push((path.to_vec(), rights));
             }
         }
-    }
-    // A file one package moved aside to put its own there: name, new name,
-    // who did it.
-    let diversions = join(base, b"diversions");
-    if let Some(bytes) = tree.says(&diversions, DATABASE_MAX, &mut database.unseen) {
-        let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
-        let moved = lines.chunks(3).filter_map(|three| three.get(1));
-        database.files.extend(moved.map(|path| path.to_vec()));
     }
     Found::There(database)
 }
@@ -351,11 +660,11 @@ fn apk(tree: &Tree) -> Found<Database> {
 }
 
 /// Arch's: a directory for each package, with sections headed `%NAME%`.
-fn pacman(tree: &Tree) -> Found<Database> {
-    let base = b"/var/lib/pacman/local";
+fn pacman(tree: &Tree, place: &[u8]) -> Found<Database> {
+    let base = join(place, b"local");
     let mut database = Database::default();
-    for directory in tree.list(base) {
-        let directory = join(base, &directory);
+    for directory in tree.list(&base) {
+        let directory = join(&base, &directory);
         let desc = match tree.read(&join(&directory, b"desc"), DATABASE_MAX) {
             Found::There(bytes) => bytes,
             Found::Absent => continue,
@@ -536,7 +845,7 @@ mod tests {
             .file(
                 "/var/lib/dpkg/info/libc6:amd64.list",
                 0o644,
-                "/.\n/lib\n/lib/libc.so.6\n/usr/share/doc/libc6\n",
+                "/.\n/lib\n/lib/libc.so.6\n/usr/share/doc/libc6\n/usr/bin/man\n",
             )
             .file("/var/lib/dpkg/info/gone.list", 0o644, "/etc/gone\n")
             // No package of this name is there: nobody owns what it says.
@@ -634,6 +943,81 @@ mod tests {
         assert!(!packages.owns(b"/etc/bash.bashrc"));
     }
 
+    /// Where a database is, the settings of its manager say.
+    #[test]
+    fn a_database_is_where_its_manager_has_it() {
+        let read = |little: &Little| Packages::read(&little.tree, &Accounts::read(&little.tree));
+        for (says, place, is_read) in [
+            ("[options]\n#DBPath = /x\n", "/var/lib/pacman", true),
+            ("[options]\nDBPath=/opt/own/db/\n", "/opt/own/db", true),
+            (
+                "[options]\n DBPath  =  /usr/lib/own \n",
+                "/usr/lib/own",
+                true,
+            ),
+            ("[options]\nDBPath = /x\n", "/var/lib/pacman", false),
+        ] {
+            let little = Little::new();
+            let package = format!("{place}/local/a-1-1");
+            little
+                .file("/etc/pacman.conf", 0o644, says)
+                .file(
+                    &format!("{package}/desc"),
+                    0o644,
+                    "%NAME%\na\n\n%VERSION%\n1-1\n",
+                )
+                .file(&format!("{package}/files"), 0o644, "%FILES%\nusr/bin/a\n")
+                .dir("/usr/bin", 0o755);
+            let packages = read(&little);
+            assert_eq!(packages.owns(b"/usr/bin/a"), is_read, "{says}");
+            let desc = format!("{package}/desc");
+            assert!(packages.keeps(&little.tree, desc.as_bytes()), "{desc}");
+        }
+        // opkg can have another root, for a tree of its own or another disk.
+        let status = "Package: a\nStatus: install user installed\nVersion: 1\n";
+        for (settings, place, list, file) in [
+            ("", "/opt/lib/opkg", "/opt/bin/a\n", "/opt/bin/a"),
+            ("", "/opt/usr/lib/opkg", "/usr/bin/a\n", "/opt/usr/bin/a"),
+            (
+                "dest root /\ndest usb /mnt/usb/\n",
+                "/mnt/usb/usr/lib/opkg",
+                "/bin/a\n",
+                "/mnt/usb/bin/a",
+            ),
+        ] {
+            let little = Little::new();
+            little
+                .file("/etc/opkg.conf", 0o644, settings)
+                .file(&format!("{place}/status"), 0o644, status)
+                .file(&format!("{place}/info/a.list"), 0o644, list)
+                .file(file, 0o755, "x")
+                .dir("/usr/bin", 0o755)
+                .dir("/bin", 0o755);
+            let packages = read(&little);
+            assert!(packages.owns(file.as_bytes()), "{file}");
+            // What another root has says nothing of this one.
+            assert!(!packages.owns(b"/usr/bin/a") && !packages.owns(b"/bin/a"));
+            assert!(packages.keeps(&little.tree, format!("{place}/status").as_bytes()));
+        }
+        // rpm goes by the last word on it.
+        let little = Little::new();
+        little
+            .file(
+                "/usr/lib/rpm/macros",
+                0o644,
+                "%_dbpath\t\t%{_var}/lib/rpm\n",
+            )
+            .file(
+                "/usr/lib/rpm/macros.d/macros.own",
+                0o644,
+                "%_dbpath %{_usr}/share/own-rpm\n",
+            );
+        let said = rpmdb::said(&little.tree);
+        assert_eq!(said.as_deref(), Some(&b"/usr/share/own-rpm"[..]));
+        little.file("/etc/rpm/macros", 0o644, "%_dbpath %{getenv:HOME}/x\n");
+        assert_eq!(rpmdb::said(&little.tree), None);
+    }
+
     #[test]
     fn a_system_without_a_database_has_none() {
         let little = Little::new();
@@ -686,7 +1070,7 @@ mod tests {
             assert!(packages.owns(path.as_bytes()), "{path}");
         }
         assert!(!packages.owns(b"/usr/bin") && !packages.owns(b"/usr/bin/zsh"));
-        assert!(is_of_a_database(format!("{bash}/CONTENTS").as_bytes()));
+        assert!(packages.keeps(&little.tree, format!("{bash}/CONTENTS").as_bytes()));
     }
 
     #[test]
