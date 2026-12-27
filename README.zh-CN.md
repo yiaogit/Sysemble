@@ -23,6 +23,7 @@ coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据
 | **干活** | 约 8 秒拿到一台自己的 Linux 虚拟机，仓库挂在 `/work`；执行命令和脚本，跟踪后台任务 | `sysemble env up`、`env exec`、`job wait` |
 | **倒回** | 半秒内打一个检查点，约 7 秒回到它，并查看之后改了什么 | `env checkpoint`、`env restore`、`env diff` |
 | **启动** | 把自己构建的磁盘镜像（x86_64 或 arm64）启动起来，跟踪启动阶段，读串口和屏幕，往里敲键，在里面执行命令，把文件拷进拷出 | `target up`、`target wait`、`target ui`、`target exec` |
+| **检查** | 不启动，直接对着它造出来的盘过 29 条规则：不要口令的账户、起不来的程序、落在盘上的钥匙、不严的设置；每一个“通过”都在这块盘上考过 | `audit`、`audit --draft` |
 | **弄坏** | 把最多 8 台被测机接到不通外网的网络上；给一台断电、拔网线、加延迟和丢包、让磁盘写失败、挤占内存、拨表 | `net create`、`target link`、`target fault`、检验 |
 | **证明** | 写一份检验，先自测，再交给封闭检验机判定，留下事后改动查得出的证据；在多组设置上跑矩阵，或者用它对提交做二分 | `check run`、`verify`、`evidence verify`、`bisect` |
 | **拿得出手** | 说明确实是这次工作带来的变化、检验本来是会不通过的；写下它声称做成了什么；导出别人可以核对的报告 | `verify compare`、`verify probe`、`claim add`、`evidence export` |
@@ -48,6 +49,7 @@ coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据
 | 分清一台机器是因为 agent 的改动才满足要求，还是本来就满足 | 在一台 Mac 上验收过（[记录](docs/acceptance/MC-real-machine.md)，R760–R771） |
 | 按六条安全要求检查加固过的服务器，每份检验都先证明自己查得出种下的缺陷 | 在一台 Mac、一份 Debian 镜像上验收过（[记录](docs/acceptance/MC-real-machine.md)，R790–R799 与 R840–R846） |
 | 不联网工作，并且凭导出的证据把判定再跑一次 | 在一台 Mac 上验收过，用的是另一个家目录，不是另一台电脑（[记录](docs/acceptance/MC-real-machine.md)，R800–R809） |
+| 不启动，直接看一个正在造的系统的盘：账户、权限、钥匙、开机自己会起什么、各种设置、内核怎样编译 | 在一台 Mac（[记录](docs/acceptance/AU-real-machine.md)）和一台 Linux 电脑（[记录](docs/acceptance/AU-linux-machine.md)）上验收；看过 13 个系统的镜像：8 个是写规则时用的，另外 5 个写完才打开，第一次看，29 条规则里只有 7 到 27 条给得出考过的答案，之后照着改了；[原定的试验](docs/plan/generality-test.md)还没有做 |
 | 在一台用完就扔的干净 Linux 机器里构建项目、跑测试 | 能力具备，未作为场景验收 |
 | 启动和调试 agent 自己造的内核、init 系统、引导器或安装器 | 能力具备，未作为场景验收 |
 | 在一台新机器上复现一份缺陷报告，交出发生了什么的证据 | 能力具备，未作为场景验收 |
@@ -64,9 +66,18 @@ agent 通过 `sysemble` 命令使用 Sysemble，会发给运行时的命令都�
 一个任务里第一次用 Sysemble 之前，先运行 `sysemble skill`，按它的输出做。
 ```
 
-## 试一试
+## 下载
 
-还没有预先构建好的下载。需要 Rust 工具链，以及 `jq` 或 `python3` 之一。下面的本地流程到试运行为止；真正的构建与启动检查在 CI 上执行。
+[0.1.0 版](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0)是第一个可以下载的版本。工位镜像、运行时、命令行，还有负责判定和看盘的机器都在里面，之后不用再构建或下载什么。
+
+- **Apple 芯片的 Mac，macOS 14 或更新。** 解开 `Sysemble-0.1.0-macos-arm64.zip`，把 `Sysemble.app` 放进“应用程序”再打开。它没有经过 Apple 公证，所以第一次会被 macOS 拦下；到“系统设置 → 隐私与安全性”里点“仍要打开”。它只在构建它的那一台 Mac 上用过，还没有在第二台上试过。
+- **有 KVM 的 x86_64 Linux 电脑。** 它的安装包比 Mac 的晚一步，在 Linux 电脑上做好以后放到同一页：Debian 13 和 Ubuntu 26.04 用 `sudo apt install ./sysemble_0.1.0_amd64.deb`，Arch 用 `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst`。要什么、试过哪些，写在[下面](#在-linux-电脑上)。
+
+同一页的 `SHA256SUMS` 是已经放上去的文件的摘要。这些包都没有签名。
+
+## 从源代码试一试
+
+需要 Rust 工具链，以及 `jq` 或 `python3` 之一。下面的本地流程到试运行为止；真正的构建与启动检查在 CI 上执行。
 
 ```bash
 cargo test --workspace
@@ -83,7 +94,7 @@ Sysemble 也能在有 KVM 的 x86_64 Linux 电脑上运行。这一边比 Mac �
 
 **需要什么。** 你的用户能打开 `/dev/kvm`，QEMU，1.13 或更新的 `virtiofsd`，`passt`，OVMF 固件，OpenSSH；这些程序都写在安装包的依赖里。`.deb` 适用于 Debian 13 起和 Ubuntu 26.04 起；Ubuntu 24.04 自带的 `virtiofsd` 太旧。文件系统能共享块（比如 btrfs）时，检查点又快又小；在 ext4 上，每个检查点都要把盘里已有的内容整份复制一遍。
 
-**怎样装。** 还没有现成的安装包可以下载，要在自己的电脑上做。需要 Rust 工具链、Docker（或带 `docker` 命令的 podman）、`zstd`，以及 GTK 3、WebKitGTK 4.1、librsvg 和 OpenSSL 的开发文件：
+**怎样装。** 安装包放上[发布页](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0)以后，从那里下载。要自己做，需要 Rust 工具链、Docker（或带 `docker` 命令的 podman）、`zstd`，以及 GTK 3、WebKitGTK 4.1、librsvg 和 OpenSSL 的开发文件：
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -91,6 +102,8 @@ cargo fetch --locked
 bash tools/build-guest.sh --arch x86_64
 bash engine/vm/image/build-image.sh
 bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/checker/build-checker.sh
+bash engine/vm/reader/build-reader.sh
 bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
 bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
@@ -209,6 +222,18 @@ agent 在工位里把自己构建的磁盘镜像作为**被测机**起来：一�
 
 仓库里有六份**安全检验**可以直接用（[checks/baseline](checks/baseline/README.zh.md)）：断电之后的包过滤、声明过的 TCP 端口、SSH 只收密钥、特权程序、重启之后失败的服务、磁盘写满时的审计日志。每份都带着它必须看得出的缺陷。`assert probe` 从外面看，由做检验的那台机器去看；`sbom` 记录被判定的机器里装着什么。
 
+### 从外面看一个系统的盘
+
+`sysemble audit <盘>` 不启动系统，直接读它的盘，所以造到一半、没有包管理器的系统也能看。另起一台没有网卡的小机器，把一份副本只读挂上，逐条过 29 条规则；盘上的程序一个都不运行。
+
+- **规则看的是内核和通用文件格式定义的东西**，不看它是哪个发行版：没有口令的账户、让启动它的人变成 root 的程序、谁都能改的文件、私钥、起不来的程序、开机就交出外壳的服务、SSH 的设置、内核怎样编译、启动时告诉它什么。`sysemble audit --rules` 列出全部规则，写着各自和哪几条公开的要求有关。
+- **“通过”要在这块盘上挣来。** 先在它的副本里埋下这一类错误；没有全认出来的、没有考过的，规则不给答案。报告写明埋了什么、认出了多少。
+- **说不准的就写说不准。** 每条规则是通过、不通过、不适用或没有答案，报告写明哪些地方没有看。
+- **有意还是疏忽，由造系统的人说。** 说明书（`system.yaml`；`--draft` 从盘上写一份草稿，由人读过再用）写明该有哪些账户、端口、能提权的程序。没写在上面的就是问题；看过、决定接受的写在里面，要有理由。
+- 检验里的 `audit` 步骤把这件事放进封闭判定，报告进证据。
+
+它从不说一个系统是安全的，也不说它符合某个标准。这个方法能说明什么、到哪里为止，写在[设计 0039](docs/design/0039-method.md)；到今天为止有哪些证据对它不利、因此改了什么，写在[账本](docs/method/README.md)。
+
 ### 带得出去的证据
 
 - `sysemble evidence export` 写出一份任何浏览器都能打开的报告（英文、西班牙文或中文）、原始记录、覆盖这次判定的那一段操作记录和一份摘要清单；需要时另出 JUnit 与 SARIF。`sysemble evidence sign` 在你于 App 里批准之后，用你自己的 SSH 密钥签名。
@@ -294,6 +319,7 @@ Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，�
 - **对照只覆盖工位。** 被测机的盘不在工位的检查点里，判被测机的检验没有前后可比。`caused` 的意思是这份检验在两个状态之间由不过变成了过，不说明是谁、是什么造成的。
 - **被判定的机器用它自己的程序回答。** 封闭管住的是判定时 agent 插不了手；agent 准备的盘里如果放着会说谎的程序，它看不出来。
 - **试过的范围还小。** 上面这些检验在一台 Mac 和一台 Linux 笔记本电脑上跑过，各用一份 Debian 镜像；软件清单在虚拟机里只取过 Debian 的，Fedora、Arch 与 Alpine 只在容器里对过；还没有在第二台电脑上重跑过证据。
+- **看盘只看得见盘上的东西。** 它是用来找忘了的、配错的，找不出有人存心藏的后门。写在文件里的密码和令牌不找，程序有没有公布过的漏洞不查，初始内存盘里做的事不读。根要第一次启动才造的系统（例如 Flatcar）读不了，报告会照实说。
 - **从光盘装系统只用一种系统试过。** 是 arm64 的 Debian 13：一次答案事先放在里面，窗口前没有人；一次在窗口里用文字界面一步一步装（[记录](docs/acceptance/MV-in-the-app.md)）。别的系统、带图形界面的安装程序都还没有试过。装得很小的系统可能不理会电源键，这时 App 会说明它还在运行，不会替你断电。
 - **窗口不改变客户机的分辨率。** 画面是缩放出来的，每秒最多约 29 幅。
 - **停掉工位等于给它的被测机断电。** 被测机和它们的网络仍然登记着，可以用 `sysemble target up` 再起来，但没落盘的内容会丢。

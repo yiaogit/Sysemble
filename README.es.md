@@ -23,6 +23,7 @@ Un agente de programación puede escribir por su cuenta un sistema Linux, un ser
 | **Trabajar** | Tener su propia máquina virtual Linux en unos 8 s, con tu repositorio en `/work`; ejecutar órdenes y scripts, seguir tareas en segundo plano | `sysemble env up`, `env exec`, `job wait` |
 | **Rebobinar** | Guardar un punto de control en menos de medio segundo, volver a él en unos 7 s y ver qué cambió desde entonces | `env checkpoint`, `env restore`, `env diff` |
 | **Arrancar** | Arrancar la imagen de disco que ha construido —x86_64 o arm64—, seguir sus etapas de arranque, leer su consola serie y su pantalla, teclear en ella, ejecutar órdenes dentro y copiar archivos de ida y vuelta | `target up`, `target wait`, `target ui`, `target exec` |
+| **Examinar** | Pasar 29 reglas al disco del sistema que ha construido, sin arrancarlo: cuentas abiertas, programas que no pueden arrancar, claves olvidadas, ajustes débiles; cada aprobado se demuestra en ese mismo disco | `audit`, `audit --draft` |
 | **Romper** | Poner hasta 8 máquinas de prueba en redes sin salida; cortar la corriente de una, desenchufar su cable, añadir retardo y pérdida, hacer que su disco falle al escribir, apretarle la memoria, cambiarle la hora | `net create`, `target link`, `target fault`, comprobaciones |
 | **Demostrar** | Escribir una comprobación, ejecutarla como autoprueba y después hacer que la juzgue una máquina sellada que deja evidencias en las que cualquier cambio posterior se detecta; ejecutarla sobre una matriz de ajustes o usarla para biseccionar commits | `check run`, `verify`, `evidence verify`, `bisect` |
 | **Respaldarlo** | Mostrar que el cambio se debe al trabajo y que la comprobación podía haber fallado; dejar escrito qué afirma haber hecho; exportar un informe que otros puedan verificar | `verify compare`, `verify probe`, `claim add`, `evidence export` |
@@ -48,6 +49,7 @@ Cada uso indica si se ha aceptado como escenario en una máquina real en este re
 | Saber si una máquina cumple un requisito gracias al cambio del agente o si ya lo cumplía antes | Aceptado en un solo Mac ([registro](docs/acceptance/MC-real-machine.md), R760–R771) |
 | Comprobar un servidor reforzado frente a seis requisitos de seguridad, con comprobaciones que demuestran detectar su propio defecto | Aceptado en un solo Mac con una sola imagen de Debian ([registro](docs/acceptance/MC-real-machine.md), R790–R799 y R840–R846) |
 | Trabajar sin red y repetir un veredicto a partir de sus evidencias exportadas | Aceptado en un solo Mac, en otro directorio personal y no en otro ordenador ([registro](docs/acceptance/MC-real-machine.md), R800–R809) |
+| Mirar el disco de un sistema en construcción sin arrancarlo: cuentas, permisos, claves, qué arranca por sí solo, ajustes, cómo se compiló el núcleo | Aceptado en un Mac ([registro](docs/acceptance/AU-real-machine.md)) y en un ordenador con Linux ([registro](docs/acceptance/AU-linux-machine.md)); probado con las imágenes de 13 sistemas: ocho con los que se escribió y cinco abiertos después, en los que a primera vista entre 7 y 27 de las 29 reglas dieron una respuesta demostrada; desde entonces se ha corregido, y [la prueba prevista](docs/plan/generality-test.md) está por hacer |
 | Compilar un proyecto y pasar sus pruebas en una máquina Linux limpia y desechable | Posible, no aceptado como escenario |
 | Arrancar y depurar kernels, sistemas init, cargadores de arranque o instaladores construidos por el agente | Posible, no aceptado como escenario |
 | Reproducir un informe de error en una máquina nueva y entregar evidencias de lo ocurrido | Posible, no aceptado como escenario |
@@ -66,9 +68,18 @@ usa Sysemble. Antes de la primera orden de Sysemble en una tarea, ejecuta
 `sysemble skill` y sigue lo que indique.
 ```
 
-## Pruébalo
+## Descárgalo
 
-Todavía no hay una descarga precompilada. Necesitas las herramientas de Rust y `jq` o `python3`. Este flujo local termina en una ejecución de prueba; las compilaciones reales y las comprobaciones de arranque se hacen en la CI.
+La [versión 0.1.0](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) es la primera que se puede descargar. La imagen del puesto de trabajo, el entorno de ejecución, la línea de órdenes y las máquinas que juzgan y miran discos van dentro, así que después no hay que compilar ni bajar nada.
+
+- **Un Mac con Apple silicon, macOS 14 o posterior.** Descomprime `Sysemble-0.1.0-macos-arm64.zip`, mueve `Sysemble.app` a *Aplicaciones* y ábrela. Apple no la ha certificado, así que macOS la rechaza la primera vez; permítela en *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. Se ha usado en el único Mac en que se construyó, todavía no en otro.
+- **Un ordenador Linux x86_64 con KVM.** Sus paquetes llegan a la misma página después que el del Mac, cuando se hayan construido en un ordenador con Linux: `sudo apt install ./sysemble_0.1.0_amd64.deb` en Debian 13 y Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` en Arch. Lo que necesita y lo que se ha probado allí está [más abajo](#en-un-ordenador-con-linux).
+
+`SHA256SUMS`, en la misma página, tiene los resúmenes de lo que ya está. Ninguno de los paquetes está firmado.
+
+## Pruébalo desde el código fuente
+
+Necesitas las herramientas de Rust y `jq` o `python3`. Este flujo local termina en una ejecución de prueba; las compilaciones reales y las comprobaciones de arranque se hacen en la CI.
 
 ```bash
 cargo test --workspace
@@ -85,7 +96,7 @@ Sysemble también funciona en un ordenador x86_64 con Linux y KVM. Es más recie
 
 **Qué necesita.** `/dev/kvm` accesible para tu usuario, QEMU, `virtiofsd` 1.13 o posterior, `passt`, el firmware OVMF y OpenSSH; el paquete declara esos programas como dependencias. El `.deb` es para Debian 13 o posterior y Ubuntu 26.04 o posterior; el `virtiofsd` de Ubuntu 24.04 es demasiado antiguo. Un sistema de archivos que pueda compartir bloques, como btrfs, hace que un punto de control sea rápido y pequeño; en ext4 cada uno es una copia completa de lo que contiene el disco.
 
-**Instalación.** Todavía no hay un paquete para descargar. Lo construyes en tu propio ordenador, con las herramientas de Rust, Docker (o podman con su orden `docker`), `zstd` y los archivos de desarrollo de GTK 3, WebKitGTK 4.1, librsvg y OpenSSL:
+**Instalación.** Descarga el paquete de [la versión publicada](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) cuando esté allí. Para construirlo tú necesitas las herramientas de Rust, Docker (o podman con su orden `docker`), `zstd` y los archivos de desarrollo de GTK 3, WebKitGTK 4.1, librsvg y OpenSSL:
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -93,6 +104,8 @@ cargo fetch --locked
 bash tools/build-guest.sh --arch x86_64
 bash engine/vm/image/build-image.sh
 bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/checker/build-checker.sh
+bash engine/vm/reader/build-reader.sh
 bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
 bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
@@ -211,6 +224,18 @@ Que una comprobación apruebe dice poco si habría aprobado de todos modos. Esta
 
 El repositorio trae seis **comprobaciones de seguridad** para empezar ([checks/baseline](checks/baseline/README.es.md)): el filtro de paquetes tras un corte de corriente, los puertos TCP declarados, SSH solo con clave, los programas con privilegios, los servicios fallidos tras un reinicio y el registro de auditoría con el disco lleno. Cada una trae el defecto que tiene que detectar. `assert probe` añade una mirada desde fuera, desde la máquina que comprueba, y `sbom` anota qué hay instalado en la máquina juzgada.
 
+### Mirar desde fuera el disco de un sistema
+
+`sysemble audit <disco>` lee el disco de un sistema sin arrancarlo, así que también sirve para uno a medio hacer y sin gestor de paquetes. Una máquina pequeña, sin tarjeta de red, monta una copia de solo lectura y recorre 29 reglas; no se ejecuta ningún programa del disco.
+
+- **Las reglas se guían por lo que definen el núcleo y los formatos de archivo comunes**, no por qué distribución es: cuentas sin contraseña, programas que convierten en root a quien los llama, archivos que cualquiera puede cambiar, claves privadas, programas que no pueden arrancar, intérpretes de órdenes que se ofrecen al arrancar, los ajustes de SSH, cómo se compiló el núcleo y qué se le dice. `sysemble audit --rules` las enumera, con los números de los requisitos publicados con los que tienen que ver.
+- **Un aprobado hay que ganárselo en este mismo disco.** Antes se plantan en una copia defectos del tipo de cada regla. La que no los nota todos, o no se ha examinado, no da respuesta. El informe dice qué se plantó y cuánto se notó.
+- **Lo que no se puede saber se dice.** Una regla se cumple, no se cumple, no viene al caso o no tiene respuesta, y el informe nombra lo que no se miró.
+- **Qué es intencionado lo dice quien hace el sistema.** Una declaración (`system.yaml`; `--draft` escribe una primera a partir del disco, para que la lea una persona) nombra las cuentas, los puertos y los programas con privilegios que debe haber. Lo que no figura en ella es un hallazgo; lo que alguien ha revisado se acepta en ella, con un motivo.
+- Un paso `audit` en una comprobación lo hace parte de un veredicto sellado, con el informe en su evidencia.
+
+Nunca dice que un sistema sea seguro ni que cumpla una norma. Qué puede mostrar el método y dónde termina se argumenta en el [diseño 0039](docs/design/0039-method.md); lo que hasta ahora ha hablado en su contra, y qué se cambió por ello, está en [el registro](docs/method/README.md).
+
 ### Evidencias que se pueden entregar
 
 - `sysemble evidence export` escribe un informe que se abre en cualquier navegador (en inglés, español o chino), los registros originales, la parte del historial que cubre el veredicto y una lista de resúmenes; también JUnit y SARIF si los pides. `sysemble evidence sign` lo firma con tu propia clave SSH cuando lo apruebas en la aplicación.
@@ -296,6 +321,7 @@ Sysemble es para el trabajo intermedio: lo que hace el agente es un sistema, o f
 - **Una comparación solo cubre el puesto.** Los discos de las máquinas de prueba no están en los puntos de control del puesto, así que las comprobaciones que las juzgan no tienen un antes y un después. `caused` significa que esa comprobación pasó de suspender a aprobar entre los dos estados; no dice quién ni qué lo causó.
 - **La máquina juzgada responde con sus propios programas.** El sellado impide que el agente intervenga durante un veredicto. No puede saber si un disco preparado por el agente contiene programas que mienten.
 - **Probado en poco todavía.** Estas comprobaciones se ejecutaron en un solo Mac y en un solo portátil con Linux, con una sola imagen de Debian en cada uno; los inventarios se tomaron allí de Debian, y de Fedora, Arch y Alpine solo en contenedores; ningún paquete se ha repetido en un segundo ordenador.
+- **Mirar un disco solo ve lo que hay en el disco.** Sirve para encontrar lo que se olvidó o se configuró mal, no una puerta trasera que alguien esconde a propósito. No se buscan contraseñas ni tokens en archivos, ni programas con vulnerabilidades publicadas, y no se lee lo que hace el disco de memoria inicial. Un sistema que crea su raíz en el primer arranque, como Flatcar, no se puede leer, y el informe lo dice.
 - **La instalación desde un disco se probó con un solo sistema.** Fue Debian 13 para arm64: una vez con las respuestas incluidas y sin nadie ante la ventana, y otra paso a paso en la ventana con el instalador de texto ([registro](docs/acceptance/MV-in-the-app.md)). Otros sistemas y los instaladores gráficos no se han probado. Un sistema muy pequeño puede no hacer caso del botón de encendido; la aplicación lo dice y deja la máquina en marcha.
 - **La ventana no cambia la resolución del sistema invitado.** La imagen se escala y muestra como mucho unas 29 imágenes por segundo.
 - **Detener un puesto corta la corriente de sus máquinas de prueba.** Ellas y sus redes siguen registradas y vuelven a arrancar con `sysemble target up`, pero lo que no habían escrito en disco se pierde.

@@ -17,7 +17,7 @@ use crate::facts::Facts;
 use crate::report::{Finding, Outcome};
 use crate::system::{Login, SystemDeclaration};
 use crate::text::{fits, listed, shown};
-use crate::tree::{join, name, split, within, Found};
+use crate::tree::{join, name, split, Found};
 
 /// The accounts, or what a rule about them says without them.
 fn accounts<'a>(facts: &'a Facts) -> Result<&'a [Account], Box<Verdict>> {
@@ -413,7 +413,7 @@ const COPIES: &[&str] = &["/etc", "/run/userdb", "/var/backups", "/var/lib/extra
 /// whatever they are called, but for those that are asked by their names.
 fn open_copies(facts: &Facts, asked: &BTreeSet<Vec<u8>>, unsure: &mut Vec<String>) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let of_a_place = |path: &[u8]| COPIES.iter().any(|place| within(path, place.as_bytes()));
+    let of_a_place = |path: &[u8]| facts.tree.is_in(path, COPIES);
     for (index, entry) in facts.walk.entries.iter().enumerate() {
         if !entry.meta.is_file() || !of_a_place(&entry.path) || asked.contains(&entry.path) {
             continue;
@@ -952,8 +952,10 @@ fn key_files(facts: &Facts) -> (Vec<KeyFile>, Vec<String>) {
             paths.push((b"/etc/dropbear/authorized_keys".to_vec(), whose));
         }
     }
-    // A home whose account is gone, or was never made.
-    let homes: BTreeSet<&[u8]> = accounts.iter().map(|account| &account.home[..]).collect();
+    // A home whose account is gone, or was never made. Which one an account has
+    // goes by where it is: `/home/a` and `/var/home/a` can be the same.
+    let place = |home: &[u8]| facts.tree.directory(home).unwrap_or_else(|| home.to_vec());
+    let homes: BTreeSet<Vec<u8>> = accounts.iter().map(|one| place(&one.home)).collect();
     let mut others: Vec<(Vec<u8>, Whose)> = Vec::new();
     for name in facts.tree.list(b"/home") {
         others.push((join(b"/home", &name), Whose::Nobodys));
@@ -961,7 +963,7 @@ fn key_files(facts: &Facts) -> (Vec<KeyFile>, Vec<String>) {
     others.push((b"/root".to_vec(), Whose::Nobodys));
     others.push((SKELETON.as_bytes().to_vec(), Whose::Every));
     for (home, whose) in others {
-        if !homes.contains(&home[..]) {
+        if !homes.contains(&place(&home)) {
             let inside = patterns.iter().filter_map(|one| one.strip_prefix(b"%h/"));
             let inside = inside.filter(|file| !file.contains(&b'%'));
             paths.extend(inside.map(|file| (join(&home, file), whose.clone())));

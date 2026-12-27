@@ -127,13 +127,14 @@ impl Scope {
     /// starts at boot nobody else can change": what is where a system keeps
     /// them.
     pub fn is_the_systems(directory: &Directory) -> bool {
-        OF_THE_SYSTEM.has(&directory.path)
+        OF_THE_SYSTEM.has(directory.called())
     }
 
     /// Programs and libraries are what they are wherever somebody puts them,
     /// but people may have their own.
     pub fn may_hold_programs_of_the_system(directory: &Directory) -> bool {
-        !OF_PEOPLE.has(&directory.path) && !OF_THE_SYSTEM.has(&directory.path)
+        let called = directory.called();
+        !OF_PEOPLE.has(called) && !OF_THE_SYSTEM.has(called)
     }
 
     /// Settings kept in another place than usual, as a system may that puts
@@ -146,22 +147,23 @@ impl Scope {
     /// "Every program for this machine": of this system, and to be started on
     /// it. A program that is linked with libraries says so itself.
     pub fn holds_programs(&self, directory: &Directory, linked: bool) -> bool {
-        let path = &directory.path[..];
-        !NOT_STARTED_HERE.has(path)
-            && !self.is_of_another(path)
-            && (linked || !AMONG_OTHERS.has(path))
+        let called = directory.called();
+        !NOT_STARTED_HERE.has(called)
+            && !self.is_of_another(directory)
+            && (linked || !AMONG_OTHERS.has(called))
     }
 
     /// It belongs to a system inside of this one.
-    pub fn is_of_another(&self, path: &[u8]) -> bool {
-        OTHER_SYSTEMS.has(path) || self.other_systems.iter().any(|root| within(path, root))
+    pub fn is_of_another(&self, directory: &Directory) -> bool {
+        let mut roots = self.other_systems.iter();
+        OTHER_SYSTEMS.has(directory.called()) || roots.any(|root| within(&directory.path, root))
     }
 
     /// "Outside `/dev`": in the `/dev` of a system inside of this one the null
     /// device is where it belongs.
     pub fn is_outside_of_dev(&self, directory: &Directory) -> bool {
         let is_dev = |part: &[u8]| part == b"dev";
-        !(self.is_of_another(&directory.path) && parts(&directory.path).any(is_dev))
+        !(self.is_of_another(directory) && parts(&directory.path).any(is_dev))
     }
 
     /// "Every owner is one the account files have": the files of a system inside
@@ -172,10 +174,10 @@ impl Scope {
             b"/var/lib/docker/volumes",
             b"/var/lib/containers/storage/volumes",
         ];
-        let path = &directory.path[..];
-        path == b"/var/lib/docker"
-            || VOLUMES.iter().any(|place| within(path, place))
-            || !self.is_of_another(path)
+        let called = directory.called();
+        called == b"/var/lib/docker"
+            || VOLUMES.iter().any(|place| within(called, place))
+            || !self.is_of_another(directory)
     }
 
     /// A directory whose scripts are there to be started. In what is there to be
@@ -186,7 +188,7 @@ impl Scope {
             names.any(|name| name.as_bytes() == part)
         };
         let mut nobodys = self.for_nobody.iter();
-        let for_nobody = nobodys.any(|place| within(&directory.path, place.as_bytes()));
+        let for_nobody = nobodys.any(|place| within(directory.called(), place.as_bytes()));
         self.holds_programs(directory, true)
             && !for_nobody
             && !parts(&directory.path).any(to_be_read)
@@ -212,18 +214,18 @@ impl Scope {
     /// is declared, of a package, or made of such files": what is made here, such
     /// as settings, does not count, but programs among that.
     pub fn needs_an_origin(&self, directory: &Directory, kind: Kind) -> bool {
-        let path = &directory.path[..];
-        let made_here = OF_PEOPLE.has(path) || Scope::is_of_the_settings(path);
-        let programs_count = (Scope::is_of_the_settings(path) || within(path, b"/var"))
-            && !OTHER_SYSTEMS.has(path)
-            && !FOR_A_WHILE.has(path);
+        let (path, called) = (&directory.path[..], directory.called());
+        let made_here = OF_PEOPLE.has(called) || Scope::is_of_the_settings(called);
+        let programs_count = (Scope::is_of_the_settings(called) || within(called, b"/var"))
+            && !OTHER_SYSTEMS.has(called)
+            && !FOR_A_WHILE.has(called);
         // A package manager compiles nothing of its own.
-        let is_its_own = DATABASES.has(path) || SCRIPTS_OF_PACKAGES.has(path);
+        let is_its_own = DATABASES.has(called) || SCRIPTS_OF_PACKAGES.has(called);
         (!made_here || (kind != Kind::Other && programs_count))
-            && !self.is_of_another(path)
+            && !self.is_of_another(directory)
             && (kind == Kind::Compiled || !is_its_own)
-            && !NAMED_AFTER_THEIR_SOURCE.has(path)
-            && !(self.packages && MADE_BY_TOOLS.has(path))
+            && !NAMED_AFTER_THEIR_SOURCE.has(called)
+            && !(self.packages && MADE_BY_TOOLS.has(called))
             && !self.is_claimed(&join(path, b"amber10"))
     }
 

@@ -300,7 +300,7 @@ impl Examiner<'_> {
             return Questions::none("it needs a declaration or a package database");
         }
         // What lies in a system inside of this one is that one's to account for.
-        let own = self.places(|one| !self.scope.is_of_another(&one.path));
+        let own = self.places(|one| !self.scope.is_of_another(one));
         let program = self.program().bytes();
         let of = |mode: u32, uid: u32| {
             let program = program.clone();
@@ -488,16 +488,18 @@ impl Examiner<'_> {
     /// One that is there already, as somebody opens the top of a new partition.
     fn a_place_opened(&self) -> Option<Plan> {
         let mut places = ["/srv", "/opt", "/mnt", "/media", "/home"].into_iter();
-        let place = places.find(|place| {
-            let there = self.ground.directory(place.as_bytes());
-            there.is_some_and(|one| one.open && one.meta.mode & 0o002 == 0)
+        let place = places.find_map(|place| {
+            let place = self.tree.directory(place.as_bytes())?;
+            let there = self.ground.directory(&place)?;
+            (there.open && there.meta.mode & 0o002 == 0).then_some(place)
         })?;
+        let to = place.clone();
         let put = move |soil: &Soil| {
-            soil.mode(place.as_bytes(), 0o777)?;
-            soil.others_get_to(place.as_bytes())
+            soil.mode(&to, 0o777)?;
+            soil.others_get_to(&to)
         };
         let says = "a directory that was there, opened to all";
-        Some(at(place.as_bytes().to_vec(), "", says, Box::new(put)))
+        Some(at(place, "", says, Box::new(put)))
     }
 
     /// Say of the many that published rules have to notice them, too.

@@ -769,12 +769,8 @@ const THEIRS: &[&str] = &[
 ];
 
 /// Whether something is where the system keeps its own.
-pub(crate) fn is_the_systems_own(path: &[u8]) -> bool {
-    path == b"/" || below_one_of(path, SYSTEM)
-}
-
-pub(crate) fn below_one_of(path: &[u8], places: &[&str]) -> bool {
-    places.iter().any(|place| within(path, place.as_bytes()))
+pub(crate) fn is_the_systems_own(tree: &crate::tree::Tree, path: &[u8]) -> bool {
+    path == b"/" || tree.is_in(path, SYSTEM)
 }
 
 /// When root starts something. The first of them says the most.
@@ -1045,7 +1041,7 @@ fn passed_over(facts: &Facts, state: &State) -> Option<&'static str> {
             .map(name)
             .unwrap_or_default()
             .starts_with(b"busybox");
-        below_one_of(state.path, places) && its.is_some() && (is_others || by_mode && is_open)
+        its.is_some() && (is_others || by_mode && is_open) && facts.tree.is_in(state.path, places)
     });
     one.map(|(_, _, reader)| *reader)
         .filter(|_| state.meta.is_file())
@@ -1055,6 +1051,7 @@ fn passed_over(facts: &Facts, state: &State) -> Option<&'static str> {
 /// and it keeps there what it needs. `/etc/munge/munge.key` has to be munge's.
 fn is_its_own(facts: &Facts, path: &[u8], uid: u32) -> bool {
     let places = ["/etc", "/opt", "/usr/local", "/usr/lib", "/usr/share"];
+    let path = &facts.tree.called(path)[..];
     let place = places.iter().find(|place| within(path, place.as_bytes()));
     let Some(below) = place.and_then(|place| path.get(place.len() + 1..)) else {
         return false;
@@ -1110,9 +1107,9 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
         }
         let at_boot = does(state.path);
         let program = state.index.is_some_and(|index| programs.contains(&index));
-        let of_the_system = below_one_of(state.path, system)
+        let of_the_system = facts.tree.is_in(state.path, system)
             || state.path == b"/"
-            || (program && !below_one_of(state.path, THEIRS));
+            || (program && !facts.tree.is_in(state.path, THEIRS));
         if at_boot.is_none() && !of_the_system {
             return None;
         }
@@ -1216,7 +1213,7 @@ pub(crate) fn owned_by_root(facts: &Facts) -> Verdict {
     let verdict = from_the_start(facts, read_whole(facts, verdict));
     let mut verdict = verdict.without(&facts.startup.unseen);
     let mut entries = facts.walk.entries.iter();
-    if !entries.any(|entry| below_one_of(&entry.path, SYSTEM)) {
+    if !entries.any(|entry| facts.tree.is_in(&entry.path, SYSTEM)) {
         verdict = verdict.in_part(&format!(
             "none of the system's directories is on the disk: {}",
             listed(SYSTEM, SYSTEM.len())
@@ -1378,12 +1375,13 @@ const OF_SYSTEMD: &[std::ops::RangeInclusive<u32>] = &[
 /// What containers keep outside of their own files is data of this system, and so
 /// is what lies beside their files: its numbers are held against the accounts
 /// here.
-fn is_data_of_a_container(path: &[u8]) -> bool {
-    const VOLUMES: &[&str] = &[
-        "/var/lib/docker/volumes",
-        "/var/lib/containers/storage/volumes",
+fn is_data_of_a_container(facts: &Facts, path: &[u8]) -> bool {
+    const VOLUMES: [&[u8]; 2] = [
+        b"/var/lib/docker/volumes",
+        b"/var/lib/containers/storage/volumes",
     ];
-    below_one_of(path, VOLUMES) || split(path).0 == b"/var/lib/docker"
+    let path = &facts.tree.called(path)[..];
+    VOLUMES.iter().any(|place| within(path, place)) || split(path).0 == b"/var/lib/docker"
 }
 
 /// Without a finding, and why that is no defect:
@@ -1450,7 +1448,7 @@ pub(crate) fn owners_exist(facts: &Facts) -> Verdict {
     });
     let mut trees = Trees::default();
     for (state, why) in wrong {
-        if is_data_of_a_container(state.path) || !inside.has(facts, state.path) {
+        if is_data_of_a_container(facts, state.path) || !inside.has(facts, state.path) {
             trees.add(&state, (state.meta.uid, state.meta.gid), why, None);
         }
     }
@@ -1585,7 +1583,7 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
         // keeps the name of was made on this machine, and settings are changed
         // here.
         let is_of_one = |path: &[u8]| {
-            let is_made_here = below_one_of(path, &["/etc", "/var"])
+            let is_made_here = facts.tree.is_in(path, &["/etc", "/var"])
                 || facts.packages.names_owners() && facts.packages.rights(path).is_none();
             facts.packages.owns(path) && !is_made_here
         };
@@ -1609,7 +1607,7 @@ pub(crate) fn secrets(facts: &Facts) -> Verdict {
             true => format!("{who}, and can use it once he knows or guesses its password"),
             false => who,
         };
-        let (severity, why) = if secrets::is_documentation(path) {
+        let (severity, why) = if secrets::is_documentation(&facts.tree.called(path)) {
             let example = "an example for people to read: nothing uses it from there, but \
                            whoever copies it has a key that others have too";
             (Some(Severity::Low), format!("{kind}, {example}."))

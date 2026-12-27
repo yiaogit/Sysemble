@@ -311,9 +311,11 @@ impl<'a> Facts<'a> {
 
     /// Where the system is that a file inside of this one belongs to.
     pub fn system_of(&self, path: &[u8]) -> Option<&[u8]> {
-        let kept = KEPT_THERE.iter().map(|place| place.as_bytes());
-        let roots = self.other_roots.iter().map(Vec::as_slice);
-        kept.chain(roots).find(|place| within(path, place))
+        let called = self.tree.called(path);
+        let mut kept = KEPT_THERE.iter().map(|place| place.as_bytes());
+        let kept = kept.find(|place| within(&called, place));
+        let mut roots = self.other_roots.iter().map(Vec::as_slice);
+        kept.or_else(|| roots.find(|place| within(path, place)))
     }
 
     /// The places of these systems, for whoever says that they were left out. An
@@ -504,7 +506,7 @@ pub(crate) fn is_linked(elf: &Elf) -> bool {
 /// this system as well: some packages put all of a program there, and others
 /// tools to build with. Those are linked, and firmware is linked with nothing.
 /// Of a program that was cut off nobody can say whether it is.
-pub(crate) fn foreign_place(path: &[u8], elf: Option<&Elf>) -> Option<&'static str> {
+pub(crate) fn foreign_place(tree: &Tree, path: &[u8], elf: Option<&Elf>) -> Option<&'static str> {
     const FOREIGN: &[&str] = &[
         "/boot",
         "/efi",
@@ -519,5 +521,6 @@ pub(crate) fn foreign_place(path: &[u8], elf: Option<&Elf>) -> Option<&'static s
     let unlinked = elf.is_some_and(|elf| !is_linked(elf));
     let mixed = MIXED.iter().filter(|_| unlinked);
     let mut places = FOREIGN.iter().chain(mixed).copied();
-    places.find(|place| within(path, place.as_bytes()))
+    let called = tree.called(path);
+    places.find(|place| within(&called, place.as_bytes()))
 }

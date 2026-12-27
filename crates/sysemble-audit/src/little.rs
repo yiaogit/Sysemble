@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use crate::look::Look;
 use crate::report::RuleResult;
 use crate::system::SystemDeclaration;
-use crate::tree::{split, Kind, Meta, Tree};
+use crate::tree::{split, within, Kind, Meta, Tree};
 
 #[derive(Default, Clone)]
 struct Gift {
@@ -233,6 +233,16 @@ impl Given {
             all.insert(to.to_vec(), gift);
         }
     }
+
+    /// The same for all that is below a directory.
+    pub fn moved(&self, from: &[u8], to: &[u8]) {
+        let mut all = self.of.lock().unwrap();
+        let below: Vec<Vec<u8>> = all.keys().filter(|at| within(at, from)).cloned().collect();
+        for at in below {
+            let gift = all.remove(&at).unwrap();
+            all.insert([to, &at[from.len()..]].concat(), gift);
+        }
+    }
 }
 
 static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -391,6 +401,26 @@ impl Little {
         let _ = std::fs::remove_file(self.path(path));
         symlink(target, self.written(path.as_bytes())).unwrap();
         self.tree.forget();
+        self
+    }
+
+    /// A directory is somewhere else, and its name is a link that says so.
+    pub fn leads(&self, name: &str, says: &str, real: &str) -> &Little {
+        let above = std::str::from_utf8(split(real.as_bytes()).0).unwrap();
+        if std::fs::symlink_metadata(self.path(above)).is_err() {
+            self.dir(above, 0o755);
+        }
+        if self.path(name).exists() {
+            std::fs::rename(self.path(name), self.path(real)).unwrap();
+            self.tree.given.moved(name.as_bytes(), real.as_bytes());
+        } else {
+            self.dir(real, 0o755);
+        }
+        self.link(name, says);
+        assert_eq!(
+            self.tree.directory(name.as_bytes()).as_deref(),
+            Some(real.as_bytes())
+        );
         self
     }
 

@@ -609,7 +609,7 @@ fn entries(facts: &Facts, kind: &Kind, unsure: &mut Vec<String>) -> Vec<usize> {
         let people = accounts.filter(|one| one.uid == 0 || one.uid >= 1000);
         let homes = people.filter_map(|one| facts.tree.directory(&one.home));
         // The home of `nobody` and the like is no home.
-        let homes = homes.filter(|home| home == b"/root" || within(home, b"/home"));
+        let homes = homes.filter(|home| facts.tree.is_in(home, &["/home", "/root"]));
         found.extend(homes.filter_map(|home| facts.walk.find(&home)));
     }
     for (place, is_so) in kind.when {

@@ -171,20 +171,16 @@ fn where_the_start_goes_by_a_list_nothing_is_missed() {
 #[test]
 fn where_the_usual_directories_are_links_nothing_is_missed() {
     let (little, system) = rich();
-    for (name, to) in [
-        ("/home", "var/home"),
-        ("/mnt", "var/mnt"),
-        ("/opt", "var/opt"),
-        ("/srv", "var/srv"),
-        ("/usr/local", "../var/usrlocal"),
+    for (name, says, real) in [
+        ("/home", "var/home", "/var/home"),
+        ("/media", "/var/media", "/var/media"),
+        ("/mnt", "var/mnt", "/var/mnt"),
+        ("/opt", "var/opt", "/var/opt"),
+        ("/root", "var/roothome", "/var/roothome"),
+        ("/srv", "var/srv", "/var/srv"),
+        ("/usr/local", "../var/usrlocal", "/var/usrlocal"),
     ] {
-        let real = little.path(&format!("/{}", to.trim_start_matches("../")));
-        let before = little.path(name);
-        match before.exists() {
-            true => std::fs::rename(&before, &real).unwrap(),
-            false => std::fs::create_dir_all(&real).unwrap(),
-        }
-        little.link(name, to);
+        little.leads(name, says, real);
     }
     let (seen, _) = examined(&little, Some(&system));
     for rule in &seen.rules {

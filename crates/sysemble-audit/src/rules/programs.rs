@@ -81,6 +81,7 @@ pub(super) fn other_systems(facts: &Facts) -> String {
 /// read: that is left out, unless it starts by itself. How much that is, by the
 /// place, the note says.
 struct LeftOut<'a> {
+    tree: &'a Tree,
     started: HashSet<&'a [u8]>,
     places: BTreeMap<&'static str, usize>,
     to_be_read: BTreeMap<&'static str, usize>,
@@ -97,6 +98,7 @@ impl<'a> LeftOut<'a> {
         let started = started.filter_map(|one| one.program.as_deref());
         let scripts = facts.startup.scripts.iter().map(Vec::as_slice);
         LeftOut {
+            tree: facts.tree,
             started: started.chain(scripts).collect(),
             places: BTreeMap::new(),
             to_be_read: BTreeMap::new(),
@@ -121,11 +123,11 @@ impl<'a> LeftOut<'a> {
 
     /// Whether it is the script of a service for a program that this system does
     /// not have.
-    fn is_for_another_start(&mut self, tree: &Tree, path: &[u8], line: &[u8]) -> bool {
+    fn is_for_another_start(&mut self, path: &[u8], line: &[u8]) -> bool {
         let interpreter = name(FirstLine::read(line).interpreter);
         let mut all = START_SERVICES.iter();
         let own = all.find(|(starts, _)| starts.as_bytes() == interpreter);
-        let own = own.filter(|(_, whole)| command(tree, whole.as_bytes()).is_none());
+        let own = own.filter(|(_, whole)| command(self.tree, whole.as_bytes()).is_none());
         let own = own.filter(|_| !self.started.contains(path));
         if let Some((starts, _)) = own {
             *self.for_services.entry(starts).or_default() += 1;
@@ -135,9 +137,10 @@ impl<'a> LeftOut<'a> {
 
     /// Whether it lies where only a program looks that this system does not
     /// have.
-    fn is_for_another(&mut self, tree: &Tree, path: &[u8]) -> bool {
-        let mut all = GOES_THROUGH.iter();
-        let own = all.find(|(place, _)| within(path, place.as_bytes()));
+    fn is_for_another(&mut self, path: &[u8]) -> bool {
+        let tree = self.tree;
+        let (mut all, called) = (GOES_THROUGH.iter(), tree.called(path));
+        let own = all.find(|(place, _)| within(&called, place.as_bytes()));
         let Some((place, by)) = own.filter(|_| !self.started.contains(path)) else {
             return false;
         };
@@ -152,7 +155,8 @@ impl<'a> LeftOut<'a> {
     }
 
     fn has(&mut self, path: &[u8], elf: Option<&Elf>) -> bool {
-        let place = foreign_place(path, elf).filter(|_| !self.started.contains(path));
+        let place = foreign_place(self.tree, path, elf);
+        let place = place.filter(|_| !self.started.contains(path));
         if let Some(place) = place {
             *self.places.entry(place).or_default() += 1;
         }
@@ -331,9 +335,7 @@ pub(crate) fn can_start(facts: &Facts) -> Verdict {
                 if line.starts_with(b"[") || left_out.is_to_be_read(path) {
                     continue;
                 }
-                if left_out.is_for_another(facts.tree, path)
-                    || left_out.is_for_another_start(facts.tree, path, line)
-                {
+                if left_out.is_for_another(path) || left_out.is_for_another_start(path, line) {
                     continue;
                 }
                 any = true;

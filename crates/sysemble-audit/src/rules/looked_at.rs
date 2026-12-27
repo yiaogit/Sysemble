@@ -54,7 +54,7 @@ pub(super) fn looked_at(id: &str, facts: &Facts) -> Option<LookedAt> {
         "system-files-owned-by-root" => {
             let own = entries
                 .iter()
-                .filter(|entry| is_the_systems_own(&entry.path));
+                .filter(|entry| is_the_systems_own(facts.tree, &entry.path));
             (own.count(), "file or directory", "files and directories")
         }
         "every-owner-exists" | "no-stray-device-files" => {

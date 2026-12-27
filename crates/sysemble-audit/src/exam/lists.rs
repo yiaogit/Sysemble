@@ -154,7 +154,6 @@ pub(super) const NAMED_AFTER_THEIR_SOURCE: List = List {
 };
 
 /// All of them, for whoever goes through them.
-#[cfg(test)]
 pub(super) const TABLE: &[&List] = &[
     &OF_THE_SYSTEM,
     &OF_PEOPLE,
@@ -167,6 +166,11 @@ pub(super) const TABLE: &[&List] = &[
     &MADE_BY_TOOLS,
     &NAMED_AFTER_THEIR_SOURCE,
 ];
+
+/// Not named in a list, for all of `/usr` is, and still a link on many systems:
+/// what is in it belongs to one machine, and `/usr` to many.
+pub(super) const OF_ONE_MACHINE: &str = "/usr/local";
+
 /// Names of directories in which something is there to be read: a script in one
 /// of them may name any program in its first line.
 pub(super) const TO_BE_READ: &[&str] = &[

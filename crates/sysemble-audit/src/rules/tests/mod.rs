@@ -7,6 +7,7 @@ mod disks;
 mod drivers;
 mod files;
 mod kernel;
+mod links;
 mod looked_at;
 mod mounted;
 mod programs;

@@ -23,6 +23,7 @@ A coding agent can write a Linux system, a service or a data migration on its ow
 | **Work** | Get a Linux virtual machine of its own in about 8 s, with your repository at `/work`; run commands and scripts, follow background jobs | `sysemble env up`, `env exec`, `job wait` |
 | **Rewind** | Save a checkpoint in under half a second, go back to it in about 7 s, and see what changed since | `env checkpoint`, `env restore`, `env diff` |
 | **Boot** | Boot the disk image it built — x86_64 or arm64 — follow its boot stages, read its serial console and screen, type into it, run commands in it, copy files in and out | `target up`, `target wait`, `target ui`, `target exec` |
+| **Look** | Go through 29 rules on the disk of the system it built, without starting it: open accounts, programs that cannot start, keys left behind, weak settings; each pass is proven on that very disk | `audit`, `audit --draft` |
 | **Break** | Put up to 8 targets on networks with no route out; cut a target's power, pull its cable, add delay and loss, make its disk fail writes, squeeze its memory, set its clock | `net create`, `target link`, `target fault`, checks |
 | **Prove** | Write a check, run it as a self-test, then have it judged in a sealed machine that leaves tamper-evident evidence; run it over a matrix of settings, or bisect commits with it | `check run`, `verify`, `evidence verify`, `bisect` |
 | **Back it up** | Show that the work made the difference and that the check could have failed; state what it claims to have done; export a report that others can verify | `verify compare`, `verify probe`, `claim add`, `evidence export` |
@@ -48,6 +49,7 @@ Each use says whether it has been accepted as a scenario on a real machine in th
 | Tell whether an agent's change made a machine meet a requirement, or whether it met it all along | Accepted on one Mac ([record](docs/acceptance/MC-real-machine.md), R760–R771) |
 | Check a hardened server against six security requirements, each check shown to notice its own planted defect | Accepted on one Mac with one Debian image ([record](docs/acceptance/MC-real-machine.md), R790–R799 and R840–R846) |
 | Work without a network, and run a verdict again from its exported evidence | Accepted on one Mac, in a second home directory rather than on a second computer ([record](docs/acceptance/MC-real-machine.md), R800–R809) |
+| Look at the disk of a system that is being built, without starting it: accounts, rights, keys, what starts by itself, settings, how the kernel was built | Accepted on one Mac ([record](docs/acceptance/AU-real-machine.md)) and one Linux computer ([record](docs/acceptance/AU-linux-machine.md)); tried on the images of 13 systems: eight it was written with and five opened afterwards, where between 7 and 27 of the 29 rules gave a proven answer at first sight; mended since, and [the test planned for this](docs/plan/generality-test.md) is still to come |
 | Run a project's build and tests in a clean Linux machine that can be thrown away | Possible, not accepted as a scenario |
 | Boot and debug kernels, init systems, bootloaders or installers the agent built | Possible, not accepted as a scenario |
 | Reproduce a bug report on a fresh machine and hand over evidence of what happened | Possible, not accepted as a scenario |
@@ -65,9 +67,18 @@ rolling back, or producing a verdict with evidence), use Sysemble. Before the
 first Sysemble command in a task, run `sysemble skill` and follow its output.
 ```
 
-## Try it
+## Get it
 
-There is no prebuilt download yet. You need a Rust toolchain and either `jq` or `python3`. This local flow stops at a dry run; real builds and boot checks run in CI.
+[Version 0.1.0](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) is the first one to download. The workspace image, the runtime, the command line and the machines that judge and look are all in it, so nothing has to be built or fetched afterwards.
+
+- **A Mac with Apple silicon, macOS 14 or later.** Unpack `Sysemble-0.1.0-macos-arm64.zip`, move `Sysemble.app` to *Applications* and open it. Apple has not notarized it, so macOS refuses it the first time; allow it under *System Settings → Privacy & Security → Open Anyway*. It has been used on the one Mac it was built on, not yet on a second one.
+- **An x86_64 Linux computer with KVM.** Its packages come to the same page after the Mac's, once they are built on a Linux computer: `sudo apt install ./sysemble_0.1.0_amd64.deb` on Debian 13 and Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` on Arch. What it needs, and what has been tried there, is [below](#on-a-linux-computer).
+
+`SHA256SUMS` on the same page has the digests of what is there. None of the packages is signed.
+
+## Try it from the source
+
+You need a Rust toolchain and either `jq` or `python3`. This local flow stops at a dry run; real builds and boot checks run in CI.
 
 ```bash
 cargo test --workspace
@@ -84,7 +95,7 @@ Sysemble also runs on an x86_64 Linux computer with KVM. This is newer than the 
 
 **What it needs.** `/dev/kvm` open to your user, QEMU, `virtiofsd` 1.13 or later, `passt`, OVMF firmware and OpenSSH; the package names the programs as its dependencies. The `.deb` is for Debian 13 or later and Ubuntu 26.04 or later; the `virtiofsd` of Ubuntu 24.04 is too old. A filesystem that can share blocks, such as btrfs, makes a checkpoint quick and small; on ext4 each one is a full copy of what the disk holds.
 
-**Installing.** There is no package to download yet. You build it on your own computer, with a Rust toolchain, Docker (or podman with its `docker` command), `zstd` and the development files of GTK 3, WebKitGTK 4.1, librsvg and OpenSSL:
+**Installing.** Take the package from [the release](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) when it is there. To build it yourself you need a Rust toolchain, Docker (or podman with its `docker` command), `zstd` and the development files of GTK 3, WebKitGTK 4.1, librsvg and OpenSSL:
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -92,6 +103,8 @@ cargo fetch --locked
 bash tools/build-guest.sh --arch x86_64
 bash engine/vm/image/build-image.sh
 bash engine/vm/bundle/build-bundle.sh
+bash engine/vm/checker/build-checker.sh
+bash engine/vm/reader/build-reader.sh
 bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
 bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
@@ -210,6 +223,18 @@ A check that passes proves little if it would have passed anyway. These four ans
 
 The repository has six **security checks** to start from ([checks/baseline](checks/baseline/README.md)): packet filter after a power cut, declared TCP ports, SSH by key only, privileged programs, failed services after a reboot, and the audit log when the disk is full. Each comes with the defect that it has to notice. `assert probe` adds a look from outside, from the machine that does the checking, and `sbom` records what is installed in the judged machine.
 
+### Looking at a system's disk from outside
+
+`sysemble audit <disk>` reads the disk of a system without starting it, so it also works on one that is half finished and has no package manager. A small machine without a network card mounts a copy read-only and goes through 29 rules; no program on the disk is run.
+
+- **The rules go by what the kernel and common file formats define**, not by which distribution it is: accounts without a password, programs that make their caller root, files everybody can change, private keys, programs that cannot start, shells handed out at boot, the settings of SSH, how the kernel was built and what it is told. `sysemble audit --rules` lists them, with the numbers of the published requirements each has to do with.
+- **A pass has to be earned on this very disk.** Defects of the rule's kind are planted in a copy of it first. A rule that does not notice all of them, or was not examined, gives no answer. The report says what was planted and how much was noticed.
+- **What cannot be told is said.** A rule passes, fails, does not apply or has no answer, and the report names what was not looked at.
+- **What is meant is for the maker to say.** A declaration (`system.yaml`; `--draft` writes a first one from the disk, for a person to read) names the accounts, ports and privileged programs there should be. What is not in it is a finding; what somebody has looked at is accepted in it, with a reason.
+- An `audit` step in a check makes the look part of a sealed verdict, with the report in its evidence.
+
+It never says that a system is secure or meets a standard. What the method can show and where it ends is argued in [design 0039](docs/design/0039-method.md); what has spoken against it so far, and what was changed for it, is in [the ledger](docs/method/README.md).
+
 ### Evidence that travels
 
 - `sysemble evidence export` writes a report that opens in any browser (English, Spanish or Chinese), the original records, the piece of history that covers the verdict and a list of digests; JUnit and SARIF on request. `sysemble evidence sign` signs it with your own SSH key once you approve it in the app.
@@ -295,6 +320,7 @@ Sysemble is for the work in between: what the agent makes is a system, or runs o
 - **A comparison covers the workspace only.** The disks of targets are not in the workspace's checkpoints, so checks that judge a target have no before and after. `caused` means that this check went from failing to passing between the two states; it does not say who or what did it.
 - **The judged machine answers with its own programs.** The seal keeps the agent out while a verdict runs. It cannot tell whether a disk the agent prepared holds programs that lie.
 - **Tried on little so far.** The checks above ran on one Mac and one Linux laptop, with one Debian image on each; inventories were taken from Debian there, and from Fedora, Arch and Alpine only in containers; no bundle has been replayed on a second computer.
+- **Looking at a disk sees what is on the disk.** It is made to find what was forgotten or set up wrongly, not a back door that somebody hides on purpose. Passwords and tokens in files are not looked for, nor programs with published vulnerabilities, and what the initial memory disk does is not read. A system that makes its root at the first start, like Flatcar, cannot be read, and the report says so.
 - **Installing from a disc was tried with one system.** It was Debian 13 for arm64: with its answers built in and nobody at the window, and step by step in the window with the text installer ([record](docs/acceptance/MV-in-the-app.md)). Other systems and graphical installers have not been tried. A very small system may take no notice of the power button; the app then says so and leaves the machine running.
 - **The window does not change the guest's resolution.** The picture is scaled. It shows at most about 29 pictures a second.
 - **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.

@@ -122,7 +122,9 @@ impl Examiner<'_> {
     pub(super) fn ssh_settings(&self) -> Vec<Vec<u8>> {
         let is_one = |path: &&Vec<u8>| {
             let file = self.tree.stat(path);
-            !self.scope.is_of_another(path) && file.is_some_and(|(_, meta)| meta.starts())
+            let directory = self.ground.directory(split(path).0);
+            let is_ours = directory.is_some_and(|one| !self.scope.is_of_another(one));
+            is_ours && file.is_some_and(|(_, meta)| meta.starts())
         };
         let servers: Vec<&Vec<u8>> = self.ground.servers.iter().filter(is_one).collect();
         let mut started: BTreeMap<Vec<u8>, Option<String>> = BTreeMap::new();

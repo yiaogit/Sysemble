@@ -8,7 +8,8 @@ use std::os::unix::ffi::OsStringExt;
 
 use sha2::{Digest, Sha256};
 
-use crate::tree::{join, name, split, Meta, Tree};
+use super::lists::{OF_ONE_MACHINE, TABLE};
+use crate::tree::{join, name, split, within, Meta, Tree};
 
 /// With more names there is no exam: the machine that looks has little memory,
 /// and every look at a copy needs a list of its own.
@@ -17,11 +18,34 @@ const NAMES_MAX: usize = 1_000_000;
 #[derive(Clone)]
 pub(super) struct Directory {
     pub path: Vec<u8>,
+    /// What the lists of the exam call it, where that is not its path: `/srv/a`
+    /// is `/var/srv/a` where `/srv` is a link.
+    other_name: Option<Vec<u8>>,
     pub meta: Meta,
     /// How many names are in it.
     pub holds: usize,
     /// Everybody can get into it.
     pub open: bool,
+}
+
+impl Directory {
+    pub fn called(&self) -> &[u8] {
+        self.other_name.as_deref().unwrap_or(&self.path)
+    }
+}
+
+/// Where the places of the lists really are, for those that are links, with the
+/// names they have there.
+fn led_to(tree: &Tree) -> Vec<(Vec<u8>, &'static str)> {
+    let lists = TABLE.iter().flat_map(|list| list.places).copied();
+    let places: Vec<&str> = lists.chain([OF_ONE_MACHINE]).collect();
+    let is_a_place = |path: &[u8]| places.iter().any(|place| place.as_bytes() == path);
+    let links = places.iter().filter_map(|place| {
+        let real = tree.directory(place.as_bytes())?;
+        // What is in a list by that name as well is what this one says.
+        (!is_a_place(&real) && real != b"/").then_some((real, *place))
+    });
+    links.collect()
 }
 
 pub(super) struct Ground {
@@ -66,6 +90,7 @@ impl Ground {
             }
             directories.push(Directory {
                 path,
+                other_name: None,
                 meta,
                 holds: paths.len() - before,
                 open: false,
@@ -79,7 +104,12 @@ impl Ground {
         }
         directories.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         let mut open: HashMap<Vec<u8>, bool> = HashMap::new();
+        let led_to = led_to(tree);
         for one in &mut directories {
+            let links = led_to.iter().filter(|(real, _)| within(&one.path, real));
+            let deepest = links.max_by_key(|(real, _)| real.len());
+            one.other_name =
+                deepest.map(|(real, name)| [name.as_bytes(), &one.path[real.len()..]].concat());
             // The one above comes before what is in it.
             let above = one.path == b"/" || open.get(split(&one.path).0) == Some(&true);
             one.open = above && one.meta.mode & 0o001 != 0;

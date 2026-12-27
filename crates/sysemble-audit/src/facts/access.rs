@@ -701,10 +701,12 @@ impl Facts<'_> {
 
     /// Which of these directories a path is in, unless what is mounted there is
     /// said to be closed.
-    fn for_everybody_then(&self, path: &[u8]) -> Option<&'static [u8]> {
-        let mut places = FOR_EVERYBODY.iter().copied();
+    fn for_everybody_then(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let real = |place: &[u8]| real_place(self.tree, place);
+        let mut places = FOR_EVERYBODY.iter().map(|place| real(place));
         let place = places.find(|place| within(path, place))?;
-        let mount = self.mounts.over(place).filter(|mount| mount.at == place);
+        let mount = self.mounts.over(&place);
+        let mount = mount.filter(|mount| real(&mount.at) == place);
         let is_open = mount.is_none_or(|mount| self.mounts.is_for_everybody(mount));
         is_open.then_some(place)
     }

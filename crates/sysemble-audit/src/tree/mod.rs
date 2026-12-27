@@ -12,6 +12,7 @@ mod beside;
 mod reading;
 #[cfg(test)]
 mod tests;
+mod usual;
 mod walk;
 
 use std::collections::{BTreeMap, HashMap};
@@ -282,6 +283,8 @@ pub(crate) struct Tree {
     steps: Mutex<HashMap<Vec<u8>, Step>>,
     /// What is something else once the system has started.
     other_later: Mutex<BTreeMap<Vec<u8>, Later>>,
+    /// Which of the usual directories are links, and where these lead.
+    links: Mutex<Option<usual::Links>>,
     /// While somebody wants to know: what is asked of it, for a part of what
     /// he does last.
     asked: Mutex<Vec<Asked>>,
@@ -303,6 +306,7 @@ impl Tree {
             directories: Mutex::default(),
             steps: Mutex::default(),
             other_later: Mutex::default(),
+            links: Mutex::default(),
             asked: Mutex::default(),
             noting: AtomicBool::new(false),
             faults: Mutex::default(),
@@ -498,6 +502,9 @@ impl Tree {
         }
         if let Ok(mut map) = self.steps.lock() {
             map.clear();
+        }
+        if let Ok(mut links) = self.links.lock() {
+            *links = None;
         }
     }
 

@@ -753,9 +753,8 @@ impl<'f> Search<'f> {
         }
         for entry in &facts.walk.entries {
             let (path, meta) = (&entry.path, &entry.meta);
-            let place = path.starts_with(b"/etc/")
-                || path.starts_with(b"/usr/local/etc/")
-                || (path.starts_with(b"/opt/") && !meta.starts());
+            let place = facts.tree.is_in(path, &["/etc", "/usr/local/etc"])
+                || (facts.tree.is_in(path, &["/opt"]) && !meta.starts());
             let read = facts.startup.scripts.contains(path)
                 || facts.startup.other_scripts.contains_key(path);
             if !place || !meta.is_file() || read || hooks::is_known(path) {

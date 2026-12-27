@@ -78,7 +78,8 @@ fn named_after(called: &[u8]) -> Option<Processor> {
 fn by_the_most(facts: &Facts) -> Result<Option<(Processor, String)>, String> {
     let mut count: BTreeMap<Processor, usize> = BTreeMap::new();
     for (path, meta, elf) in facts.elves() {
-        let own = foreign_place(path, Some(elf)).is_none() && !facts.is_of_another_system(path);
+        let own = foreign_place(facts.tree, path, Some(elf)).is_none()
+            && !facts.is_of_another_system(path);
         if meta.starts() && own && is_loaded(elf) {
             *count.entry((elf.machine, elf.wide)).or_default() += 1;
         }

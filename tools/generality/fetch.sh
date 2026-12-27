@@ -25,8 +25,9 @@ TRIED="amazon gentoo"
 # Two more for after that: whether what was mended by those holds on systems it
 # was not mended by.
 AFTER="yocto openeuler"
-# One more, looked at for the first time when all was mended that those showed.
-LAST="photon"
+# Two more, each looked at for the first time when all was mended that those
+# before it had shown.
+LAST="photon ipfire"
 HELD="arch opensuse void haos nixos"
 # In no result of the test: the last Ubuntu that ready-made rules are written
 # for (ready-made.sh).
@@ -94,7 +95,7 @@ whole() { # url file
 last() { page "$1" | grep -oE "$2" | sort -uV | tail -1; }
 need() { command -v "$1" >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$2" >/dev/null; }; }
 
-url="" version="" expected="" long="" kernel=""
+url="" version="" expected="" long="" blake="" kernel=""
 case "$system" in
   debian)
     base=https://cloud.debian.org/images/cloud/trixie/latest
@@ -171,6 +172,14 @@ case "$system" in
       aarch64) long=038d0932ac231f1c729e9fb3d900a0894b0c7f3cd132a9b22519784dd79a4c1148cb7117a398eb59cf82fcfcf22b7cecf4b77e8824acdc8c16ac7a6f28278e42 ;;
       x86_64) long=73f3e96922d6f6d7c279b99f1842893b89bdf9d2a3a13bea0c2fdb682b3290e54078d3f142b07c8b713a2302b8a76d6400dc32a3d0e5fd2da44b94043d9df152 ;;
     esac ;;
+  ipfire)
+    # Built from its sources by a few people, and not out of the packages of a
+    # distribution: its scripts for the start and its list of what is installed
+    # are its own.
+    page https://www.ipfire.org/download >"$work/index"
+    url=$(grep -oE "https://downloads\.ipfire\.org/releases/ipfire-2\.x/[0-9.]+-core[0-9]+/ipfire-[0-9.]+-core[0-9]+-$machine\.img\.xz" "$work/index" | sort -uV | tail -1)
+    version=$(printf '%s' "$url" | grep -oE '[0-9.]+-core[0-9]+' | tail -1)
+    blake=$(page "$url.b2" | grep -oE '^[0-9a-f]{128}') ;;
   openwrt)
     version=$(page https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
     case "$machine" in
@@ -221,6 +230,7 @@ whole "$url" "$file"
 download=$(sha256sum "$file" | cut -c1-64)
 [ -z "$expected" ] || [ "$download" = "$expected" ] || die "the download is not what the index says it is"
 [ -z "$long" ] || [ "$(sha512sum "$file" | cut -c1-128)" = "$long" ] || die "the download is not what its page says it is"
+[ -z "$blake" ] || [ "$(b2sum "$file" | cut -c1-128)" = "$blake" ] || die "the download is not what the file beside it says it is"
 
 case "$file" in
   *.qcow2|*.img) qemu-img convert -O raw "$file" "$work/disk" ;;

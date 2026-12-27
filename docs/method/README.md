@@ -28,15 +28,15 @@
 | C5 | 有了它，造出来的系统里严重的问题少（有用） | **还没检验** | 用它的那组与不用的那组相比，严重的问题少三分之一，已经在 95% 的范围以外；或者用它的那组更常做不到题目要的事。范围太宽、两头都说不了，不算通过。问题不用我们的规则来数 | — |
 | P1 | 读盘机对任何输入都按规矩办；坏掉、读不出的地方不当作没有 | **被推翻过，正在改** | 一块盘让它停下、答错，或在它里面运行了盘上的东西 | — |
 | P2 | 交上来的盘就是要发布的盘 | **还没检验** | 发布物的 SHA-256 与证据里的不同 | — |
-| P3 | 读出来的树，就是系统起来后看到的：开机时会挂上、盖上、照清单改掉的都算进去；做不到时规则回答“没有答案”（原来写的是“一块盘就是一棵文件树”，因 E14 改） | **被推翻过，正在改** | 一处缺陷在系统起来后看得到，而规则对这块盘说“通过” | — |
+| P3 | 读出来的树，就是系统起来后看到的：开机时会挂上、盖上、照清单改掉的都算进去；做不到时规则回答“没有答案”（原来写的是“一块盘就是一棵文件树”，因 E14 改） | **有证据支持** | 一处缺陷在系统起来后看得到，而规则对这块盘说“通过” | — |
 | P12 | 看的那个系统，就是会启动的那个 | **还没检验** | 盘上的启动菜单写着从别的分区或子卷起，或者盘上的第一个程序自己换到别的分区去，而报告没有照它看，也没有说 | — |
 | P4 | 说明书有人认真读过；写它的和放东西的不是同一双手 | **还没检验** | 说明书与草稿一字不差；后门写在说明书里而没有人问起 | — |
 | P11 | 规则在抽签之前就写定了 | **还没检验** | 照着考核里没认出的地方改过规则，再考的还是原来那几处 | — |
 | P5 | 格子盖全；规则放不放过一处缺陷，只看它在哪一格，不看副本里另外埋了什么（原来写的是“同一格里的缺陷，规则要么都放过，要么都不放过；缺陷之间互不遮挡”，因 E26 改） | **还没检验** | 一处格子里没有的缺陷被放过；单独埋与一起埋结果不同 | — |
 | P10 | 考核自己是灵的：瞎掉的规则考不过 | **有证据支持** | 把规则故意弄坏一环，考核还说全部认出 | — |
-| P6 | 埋的东西在这个系统上真是缺陷 | **被推翻过，正在改** | 规则“认出”了一处，而这个系统根本不读那个文件 | — |
+| P6 | 埋的东西在这个系统上真是缺陷 | **还没检验** | 规则“认出”了一处，而这个系统根本不读那个文件 | — |
 | P7 | 副本读起来和原盘一样 | **还没检验** | 真的写在盘上的缺陷没有报，埋在副本里的同一种却报了 | — |
-| P8 | 出题的人和答题的人共同的盲点，已经用别人放的错误、别人独立写的软件、运行中的系统自己和没有参与写作的 agent去找过（原来写的是“出题的人和答题的人没有共同的盲点”，因 E3 改） | **被推翻过，正在改** | 考核全过，而别人放的错误、别人写的检查软件或运行中的系统自己，说出我们漏掉、也没有写明看不见的缺陷 | — |
+| P8 | 出题的人和答题的人共同的盲点，已经用别人放的错误、别人独立写的软件、运行中的系统自己和没有参与写作的 agent去找过（原来写的是“出题的人和答题的人没有共同的盲点”，因 E3 改） | **有证据支持** | 考核全过，而别人放的错误、别人写的检查软件或运行中的系统自己，说出我们漏掉、也没有写明看不见的缺陷 | — |
 | P9 | 每一行要求都写明它挡的是哪件具体的事 | **还没检验** | 有一行说不出来 | — |
 
 ### 构造给出的证据
@@ -122,6 +122,18 @@
 | E77 | 2026-12-26 | 试验 | 第七遍，先记没做到的。OpenWrt 28 条里只有 22 条看得见（78.6%）：开机脚本里有一支只在升级以后才走，往账户文件里添几行，五条账户规则因此没有答案；内核怎样配置，盘上没有。Fedora 一条没有答案：`/boot` 里有一千六百份板子的说明，找内核找到一半就到了上限。Alpine 的 SSH 规则 19 处只认出 1 处（原因当时写错了，见 E78）；Rocky 的 `/etc/rc.local` 每次都没认出，是考核自己的错：话写进了一个没有标成会启动的脚本。Rocky 改名以后，考核把一个“通过”降了级，对照的程序当成回答变了。Flatcar 照实说读不了。其余：Debian、Ubuntu、Raspberry Pi OS 都是 29 条里 29 条；六个系统里外 1281 样一样，没有对不上的；开机后才造的每个系统 3 到 12 样，还没有人逐条看；另考五遍，47,231 处里除了上面那两条，没有漏掉的 | 推翻 C6、推翻 P6、支持 P3 | D61、D63、D70、D71 |
 | E78 | 2026-12-26 | 实测 | 第八遍，Alpine 的 SSH 规则又是 18 处一处没认出。第七遍时我们把它写成考核自己的错，没有再去查；这回查清，是规则真的瞎了，考核没有错。Alpine 的启动脚本先叫服务把设置印出来（`sshd -f "$cfgfile" -G`），当时读脚本的程序不知道 `$cfgfile` 是什么，规则就去找一个叫这个名字的文件，没找到，当作没有设置文件，照程序自己的默认值判：设置里真写着“允许空口令”，它也说没有 | 推翻 P1、支持 P10 | D72 |
 | E79 | 2026-12-26 | 试验 | 第八遍，先记没做到的。五个系统不到九成：Ubuntu 与 Raspberry Pi OS 29 条里各 23 条，Rocky 19 条，Alpine 25 条，OpenWrt 28 条里 21 条；读开机脚本的程序看不懂一句命令，就当作它可能改了账户，一两句话拖住六条规则。Rocky 上 `fstab-points-at-this-disk` 真的瞎了：两个启动项拿不准哪一个是默认的，其中一个的根是一块不存在的盘，它没有说就跳过了，还说“通过”。做另考的程序不知道盘上有哪些分区，按 UUID、卷标写的盘和启动程序说的根，第六到第八遍的另考里一处也没有埋。请外人放错误的那一步，在 OpenWrt 上没有做成（根是压紧的，在和 Mac 共用的目录里解不开），第七遍也没有，当时没看出来。表里少算了单独埋的那几处，Rocky 漏掉的一处因此看不见。其余：Debian、Fedora 29 条里 29 条；六个系统里外 1247 样一样，没有对不上的；另考五遍，46,675 处里只有 Alpine、OpenWrt 各一条没有全认出 | 推翻 C6、推翻 P1、推翻 C2、支持 P3 | D61、D73、D74、D75、D76 |
+| E80 | 2026-12-26 | 试验 | 第九遍，先记没做到的。五个系统不到九成：Raspberry Pi OS 29 条里 21 条，Fedora、Rocky 各 23 条，Alpine 25 条，OpenWrt 28 条里 19 条，仍是开机脚本里看不懂的一两句拖住账户那几条规则。每个系统漏掉 5 到 10 处埋的。OpenWrt 上有一个开机后起来的进程，报告没有说。Flatcar 读不了 | 推翻 C6、推翻 C2、推翻 P3 | D76、D77 |
+| E81 | 2026-12-26 | 挑错 | 没有写规则的 agent 把七个系统报出来的 121 种话逐条对着盘核对：20 种不成立，1 种说的不是那回事，36 种说得不够准。多半是盘上另有一样东西使那件事不会发生 | 推翻 C1 | D78 |
+| E82 | 2026-12-26 | 试验 | 演练：两个系统在规则差不多改完时才第一次打开。Gentoo 没有做到：57 处里 34 处是故意如此（32 处是给 OpenRC 用的脚本，那块盘不用它），三句“不适用”都说错了（盘上有内核，名字不同，又是压过的），考核把 SSH 的错误设置写到了没有人读的地方。Amazon Linux 49 处里 2 处不成立、17 处故意如此，没有起来 | 推翻 C1、推翻 C6、推翻 C3、推翻 P6 | D79 |
+| E83 | 2026-12-26 | 挑错 | 照演练改完以后，另一个 agent 把那 14 样毛病换名字、换目录、换写法、换系统再做一遍：97 例错 22 例，10 个根由。有三样改动只对当时那块盘成立；三处是漏报，其中两处和 SSH 能不能不用口令进来有关 | 推翻 C3、推翻 C2、支持 P8 | D80 |
+| E84 | 2026-12-26 | 实测 | 改规则的那一晚没有在新树上重跑真机检查，Linux 那一侧先看到 14 项里 5 项不过：考核埋的一处在 BusyBox 上根本不是错误；规则没有读 `run-parts --list` 列给外壳的脚本；考核以为 `apt` 会自己更新 | 推翻 P6、推翻 P3 | D81 |
+| E85 | 2026-12-27 | 试验 | 从来没有打开过的 Yocto 第一次看，没有做到：29 条里只有 7 条答得上来（24.1%）。开机脚本给 `/var/lib` 盖一层可写的，盖上以后看到的还是原来的东西，读法把它当成了另一个系统。SSH 设置每一处后面多了一句错的“只在……时才启动”：把 `mkdir /var/run/sshd` 当成了启动 `sshd`。它也没有起来。同一遍里，Amazon Linux 起来以后多出四个服务，报告没有说；Gentoo 上考核把脚本埋进了 Portage 给自己留底的目录 | 推翻 C6、推翻 C3、推翻 C1、推翻 P3、推翻 P6 | D82、D83、D84 |
+| E86 | 2026-12-27 | 实测 | 合进另一支写好的一段时，把“内核的配置装在模块里”那一条已经改好的弄坏了，没有测试守着；把 97 例换过样子的重跑一遍才看出来。另有一个只在有真盘时才跑的测试在等一句已经改掉的话，云端红了一次 | 推翻 C3 | D85 |
+| E87 | 2026-12-27 | 试验 | 从来没有打开过的 openEuler 第一次看，没有做到：29 条里 17 条答得上来（58.6%），考核埋的 1435 处认出 1293 处。脚本里的 `getopts`、当参数传下去的目录、脚本现拼的解包目录、没有谁调用的函数，各让几条规则收了口；rpm 的另一种数据库读不了；考核不知道账户名单里的 `sss` 没有谁可问 | 推翻 C6、推翻 C2、推翻 P3、推翻 P6 | D86、D87 |
+| E88 | 2026-12-27 | 挑错 | 三个系统报出来的 157 处各由另开的 agent 核对，掺进去的 24 处假话都被挑出来。Gentoo 47 处没有一处错，4 处不该算毛病；Yocto 有 9 处后面多了一句错的“只在……时才启动”；openEuler 有 6 处，它自己第一次开机就照一份清单改掉了，报告没有提。后两个照事先写下的读法没有做到 | 推翻 C1、推翻 P3 | D88、D89 |
+| E89 | 2026-12-27 | 实测 | 改完以后把九个系统的骨架前后各看一遍，又查出三样：Rocky 上三条规则忽然答不出来（找过的文件名超过了上限）；Alpine 的 SSH 设置后面跟着一句会让人误会的话；启动时的话说 `oops=panic`、后面的文件把它关掉，规则只听了前一句，openEuler 的考核里漏了 2 处 | 推翻 C6、推翻 C1、推翻 C2 | D90 |
+| E90 | 2026-12-27 | 试验 | 最后一个从来没有打开过的 Photon OS 第一次看。数都够了：29 条里 27 条看得见（93.1%），报出来的 57 处里 1 处不成立、1 处不该算、5 处故意如此。没做到的有两样：漏的 2 处是同一种，东西经过链接的目录、名字对不上，这一种在 Amazon Linux 上见过，当时只改了钥匙那一种写法；它的启动程序在模拟器的固件里停住，没有里外对照 | 支持 C6、支持 C1、推翻 C2、推翻 P6 | D91、D95 |
+| E91 | 2026-12-27 | 挑错 | 第一次请人核对报告在发现之外说的话：Photon 上 25 句里 4 句不对（把改账户说成造账户、把解释器自己读的文件说成给别的处理器的、内存盘的名字丢了一半、说错了是哪个网络设置）。openEuler 上改过说法的 12 处里 3 处仍不成立：只在后面加一句“会照清单改”不够，报出来的后果照样不会发生 | 推翻 C1、推翻 P3 | D92、D93、D94 |
 
 ### 论证要求的改动
 
@@ -178,7 +190,7 @@
 | D50 | “会怎样”那一句逐条重写，盘上看得出来的先看：`modules.alias` 里有没有自动载入那一行、`System.map` 是不是真的、别的设置有没有挡着 | E57 | 做完了 | `crates/sysemble-audit/src/rules/tests/ssh.rs::what_follows_when_root_may_log_in_goes_by_what_he_logs_in_with`、`crates/sysemble-audit/src/rules/tests/ssh.rs::a_line_without_an_effect_is_no_defect`、`crates/sysemble-audit/src/rules/tests/drivers.rs::a_driver_no_name_leads_to_is_not_loaded_when_a_program_asks`、`crates/sysemble-audit/src/rules/tests/runtime.rs::the_kernels_addresses_are_shown_by_old_kernels_and_to_whoever_may_measure_it` |
 | D51 | SSH 服务在哪个目录都找；说“不适用”之前找遍整块盘 | E58 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::an_ssh_server_that_lies_somewhere_else_is_one` |
 | D52 | “属实”加上“正是这条规则说的那回事”；主张加一条“管得到”（第四次挑错：它挡不住没有用处的程序，见 D59、D60） | E59 | 做完了 | `docs/method/reviews/2026-12-26-third.md` |
-| D53 | 考核的“该在哪里找”由没有看过规则和考核代码的人照规则那句话重写，不一样的地方逐处说明；开机会启动的程序在哪里都看；规则不看的地方写进它那句话或附注 | E60 | 要做 | — |
+| D53 | 考核的“该在哪里找”由没有看过规则和考核代码的人照规则那句话重写，不一样的地方逐处说明；开机会启动的程序在哪里都看；规则不看的地方写进它那句话或附注 | E60 | 做完了 | `docs/method/places.md`、`crates/sysemble-audit/src/exam/scope.rs` |
 | D54 | 五个留着的系统的名字写死，缺一个就是没做到；起来以后不一样、外人的错误放过 3 处、没考过的“通过”，都不印“做到”；外人的错误每处一份副本；放之前就没有答案的不算看见；假问题挨着真的放，样子一样 | E61 | 做完了 | `tools/tests/generality-summary-test.sh`、`tools/tests/generality-outsider-test.sh`、`tools/tests/generality-judging-test.sh` |
 | D55 | 每跑一遍，程序先列出没通过的；先把这几样记进账本，再写做得好的。前五遍补记，说多了的几条更正 | E62 | 做完了 | `tools/tests/generality-summary-test.sh` |
 | D56 | 装着 `/usr` 的分区从来不当成根。根上的 `/usr` 是空的、又没有别处说该挂什么时，把它挂到那里，写明；盘上没有别的根、`/etc` 要到第一次启动才造的系统，不给报告，写明为什么 | E64 | 做完了 | `crates/sysemble-guest/tests/disk_read.rs::what_belongs_at_usr_is_never_taken_for_the_root` |
@@ -186,7 +198,7 @@
 | D58 | 各家内核自己取的值不一样的设置，没有文件设它就没有答案；OpenWrt 的第一个程序后来换成谁、控制台上跑什么，照它的脚本写出来 | E66 | 做完了 | `crates/sysemble-audit/src/rules/tests/runtime.rs::a_value_that_kernels_differ_in_is_known_only_when_something_sets_it`、`crates/sysemble-audit/src/rules/tests/startup.rs::what_known_programs_start_by_their_settings` |
 | D59 | “管得到”改成“别人放的也认得”，写明它不说清单全不全；放过 11 处或更多才算推翻，3 到 10 处两头都不说 | E68 | 做完了 | — |
 | D60 | 清单全不全，另外数一个数，不设及格线：没有看过我们清单的人列出世上真出过的错误，看其中几件有规则管 | E68 | 要做 | — |
-| D61 | 开机的命令里，`cd` 与 `WorkingDirectory=` 以后的相对路径、列出了词的循环、带参数的函数、写到文件里去的输出，照着算；还是读不懂的，用到那里的规则没有答案，写明是哪一句 | E69 | 要做 | — |
+| D61 | 开机的命令里，`cd` 与 `WorkingDirectory=` 以后的相对路径、列出了词的循环、带参数的函数、写到文件里去的输出，照着算；还是读不懂的，用到那里的规则没有答案，写明是哪一句 | E69 | 做完了 | `crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_a_unit_gives_to_its_commands_counts`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::a_line_begins_in_the_directory_of_who_starts_it`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_is_done_again_and_again_is_judged_each_time`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_only_the_running_system_knows_of_accounts_leaves_no_answer` |
 | D62 | 不认得第一个程序时，账户规则没有答案，写进“没有看的部分” | E70 | 做完了 | `crates/sysemble-audit/src/rules/tests/another_root.rs::an_unknown_first_program_leaves_no_answer_about_accounts` |
 | D63 | 开机脚本里不一定走到的一支，不再说“从此就是这样”；路径前面的变量在同一个脚本里赋过值的，照那个值算，不当成空的 | E71 | 做完了 | `crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_is_not_done_to_the_accounts_is_no_finding`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::what_hangs_on_a_branch_leaves_no_answer` |
 | D64 | 几遍的记录照原始结果重写，更正的地方写明原来写了什么；论证里会过时的数拿掉，指到账本 | E72 | 做完了 | — |
@@ -199,8 +211,27 @@
 | D71 | 找内核时最多看的文件从 300 个放宽到 3000 个；路上的目录只问一次，多看的不花多少时间 | E77 | 做完了 | `crates/sysemble-audit/src/facts/kernel.rs::a_kernel_is_known_by_its_head_whatever_it_is_called` |
 | D72 | 启动 SSH 服务的命令，只看设置、问版本、停掉它的，不算启动；设置文件的名字要运行起来才知道的，没有答案，不当作没有这个文件；几条命令各用一份设置的，写明只看了第一份 | E78 | 做完了 | `crates/sysemble-audit/src/facts/ssh.rs::what_starts_the_server_says_which_file_and_what_comes_first` |
 | D73 | 拿不准启动哪一项时，每一项的根都看：都不在这块盘上就报，有的不在就没有答案，写明是哪个文件里的哪一项；启动菜单里 `-a`、`-o` 连起来的条件照着算；考核把写着同一个根的几项一起改 | E79 | 做完了 | `crates/sysemble-audit/src/rules/tests/disks.rs::of_entries_that_may_be_the_one_none_is_left_out_without_a_word`、`crates/sysemble-audit/src/rules/tests/disks.rs::a_root_that_is_gone_is_found_where_starts_are_counted`、`crates/sysemble-audit/src/facts/kernel_line/tests.rs::grub_counts_the_starts_that_went_wrong` |
-| D74 | 做另考的程序也知道盘上有哪些分区、各叫什么，UUID、卷标、启动程序说的根都埋得到 | E79 | 写好了，还没验 | — |
+| D74 | 做另考的程序也知道盘上有哪些分区、各叫什么，UUID、卷标、启动程序说的根都埋得到 | E79 | 做完了 | `docs/experiments/2026-12-26-generality-mend.md` |
 | D75 | 根不能写的系统，在工位自己的盘上解开、改好、再压回去；没做成的，说出最先出错的那一句；表里把单独埋的也算进去 | E79 | 写好了，还没验 | `tools/tests/generality-run-test.sh`、`tools/tests/generality-summary-test.sh` |
-| D76 | 开机脚本照它们的外壳那样走一遍：循环、函数、分支、参数都照着算；每个脚本有自己的上限，一个大的不拖累别的；不属于启动的（叫服务重读设置、停下服务、软件包更新时的钩子），认得出的照样报，看不懂的只写一句，不夺走答案 | E79 | 要做 | — |
+| D76 | 开机脚本照它们的外壳那样走一遍：循环、函数、分支、参数都照着算；每个脚本有自己的上限，一个大的不拖累别的；不属于启动的（叫服务重读设置、停下服务、软件包更新时的钩子），认得出的照样报，看不懂的只写一句，不夺走答案 | E79 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::a_long_script_does_what_the_start_tells_it`、`crates/sysemble-audit/src/rules/tests/startup.rs::a_function_that_returns_in_two_places_says_one_of_both`、`docs/experiments/2026-12-26-generality-mend.md` |
+| D77 | OpenWrt 的 `procd` 替每个关在笼子里的服务另起一个 `ujail`，照它的脚本写出来 | E80 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::an_instance_of_procd_with_a_jail_is_started_by_way_of_ujail` |
+| D78 | 20 种不成立的逐条改：不只看写着什么，还看同一块盘上有没有别的东西使那件事不会发生；说得不够准的 36 种改句子 | E81 | 做完了 | `crates/sysemble-audit/src/rules/tests/drivers.rs::a_disk_on_usb_that_waits_for_leave_is_no_answer`、`crates/sysemble-audit/src/rules/tests/ssh.rs::root_can_be_kept_out_or_held_back_in_other_ways`、`crates/sysemble-audit/src/rules/tests/runtime.rs::something_else_can_look_at_who_sent_a_packet` |
+| D79 | 内核照它开头的几个字认，不看名字，压过的先解开；给另一种开机办法用的脚本，那种办法不在盘上时不算；Portage 的名单会读；钥匙要整段都在才算；考核照脚本里的变量找设置文件 | E82 | 做完了 | `crates/sysemble-audit/src/facts/kernel.rs::a_kernel_is_known_by_its_head_whatever_it_is_called`、`crates/sysemble-audit/src/rules/tests/programs.rs::a_service_for_another_way_to_start_needs_no_interpreter`、`crates/sysemble-audit/src/facts/secrets.rs::the_beginning_of_a_key_is_none`、`crates/sysemble-audit/src/exam/tests.rs::every_way_a_system_starts_things_is_tried` |
+| D80 | 10 个根由都改成一般的说法：用 zstd 压的内核也解得开；只有一个程序会去读的脚本，那个程序不在就不算；变量里的选项不管从哪里来都算；启动时才建的账户连同它的组和家目录一起说 | E83 | 做完了 | `crates/sysemble-audit/src/facts/kernel.rs::a_kernel_that_is_packed_with_zstd_is_read`、`crates/sysemble-audit/src/rules/tests/programs.rs::a_script_that_nobody_here_goes_through_needs_no_interpreter`、`crates/sysemble-audit/src/rules/tests/ssh.rs::options_in_a_variable_count_from_wherever_it_comes`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::the_accounts_that_the_start_makes_are_said_with_their_groups` |
+| D81 | `run-parts --list` 列给外壳的脚本照着读；考核不埋“在这个系统上没有分别”的写法；规则或考核改过，先在真机上重跑这一段，再说改好了 | E84 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::of_what_is_listed_for_a_shell_only_the_names_count`、`crates/sysemble-audit/src/exam/ways.rs::a_way_to_miss_a_disk_is_one_on_every_system` |
+| D82 | 盖在一个目录上、看到的还是原来的东西的那一层，不算另一个系统；和服务同名的目录，建它不算启动那个服务；不会起来的程序，没有人从它那里得到账户 | E85 | 做完了 | `crates/sysemble-audit/src/facts/mounts.rs::what_shows_the_same_in_its_place_is_no_other_mount`、`crates/sysemble-audit/src/facts/ssh.rs::a_directory_that_is_called_like_the_server_does_not_start_it`、`crates/sysemble-audit/src/rules/tests/refuted.rs::nobody_has_an_account_from_a_program_that_does_not_run` |
+| D83 | 脚本去看内核被告诉的话时，照它那样查；查法不会的，报告里写明是哪个脚本。在两处返回的函数，说两处之一 | E85 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::what_a_generator_asks_of_the_kernels_words_has_an_answer`、`crates/sysemble-audit/src/rules/tests/startup.rs::a_function_that_returns_in_two_places_says_one_of_both` |
+| D84 | 别的包管理器给自己留底的目录，考核也不往里埋；所有命令合成一个的程序，换了名字也认得 | E85 | 做完了 | `crates/sysemble-audit/src/exam/tests.rs::what_package_managers_keep_is_not_asked_for_an_origin`、`crates/sysemble-audit/src/exam/tests.rs::the_program_with_all_commands_may_have_another_name` |
+| D85 | 补上测试；定版本之前，97 例都用最后那棵树重跑；真盘测试在推送之前也跑一遍 | E86 | 做完了 | `crates/sysemble-audit/src/facts/kernel.rs::a_configuration_in_a_packed_module_is_read_where_it_is_left_as_it_was`、`crates/sysemble-guest/tests/disk_read.rs::a_disk_with_two_partitions_is_put_together_and_left_as_it_was` |
+| D86 | 外壳自己会做的事，盘上有同名的文件也不当成别的程序；跟下去的脚本，做的就是它自己那几条命令；只有没有谁调用的函数才会起的东西，不算会起；解包的程序照它的选项说解到哪里 | E87 | 做完了 | `crates/sysemble-audit/src/rules/tests/start_accounts.rs::a_script_that_is_followed_does_what_its_commands_do`、`crates/sysemble-audit/src/rules/tests/start_accounts.rs::a_script_that_only_a_function_starts_waits_for_a_call`、`crates/sysemble-audit/src/facts/unpackers.rs::what_is_unpacked_gets_where_the_options_say` |
+| D87 | rpm 分块的数据库会读；账户名单里的来源，盘上没有它的库时，考核也不指望谁来答 | E87 | 做完了 | `crates/sysemble-audit/src/facts/rpmdb.rs::a_database_in_blocks_says_the_same`、`crates/sysemble-audit/src/exam/tests.rs::a_source_of_accounts_that_nobody_answers_for_is_none` |
+| D88 | 起服务的几处条件合起来看：总有一处会起的，不说“只在”；真有条件的，几个条件都说；问设置、试一试的，不算启动 | E88 | 做完了 | `crates/sysemble-audit/src/facts/ssh.rs::what_starts_it_may_all_be_under_conditions`、`crates/sysemble-audit/src/facts/ssh.rs::a_directory_that_is_called_like_the_server_does_not_start_it`、`crates/sysemble-audit/src/rules/tests/startup.rs::a_service_of_openrc_that_is_not_told_the_same_each_time_is_started_each_time` |
+| D89 | 开机时照一份清单改文件的脚本认得出来：清单里点到的文件，报出来的话后面写明它会被改；清单里的内核设置，写明起来以后才知道；整件事写进“没有看的部分” | E88 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::what_a_script_changes_by_a_list_is_not_taken_for_what_is_there` |
+| D90 | 上限放到一百万个文件名；启动时说给内核的话，后面的文件说了同一件事就以后面的为准；定版本之前，九个系统前后各看一遍，多出来、少掉的逐处看过 | E89 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::a_script_may_look_through_a_directory_for_each_of_many_names`、`crates/sysemble-audit/src/rules/tests/runtime.rs::a_word_on_the_line_counts_before_the_build`、`crates/sysemble-audit/src/exam/tests.rs::what_makes_up_for_a_kernel_is_taken_back_first` |
+| D91 | 考核认得同一个文件的两个名字：报告里的每个路径先换成它真正在的地方，再和埋的比。`/home`、`/mnt`、`/opt`、`/srv`、`/usr/local` 都是链接的系统上，每条规则都考一遍 | E90 | 做完了 | `crates/sysemble-audit/src/exam/tests.rs::where_the_usual_directories_are_links_nothing_is_missed`、`crates/sysemble-audit/src/exam/answer.rs::a_place_may_be_named_by_a_link_that_leads_there` |
+| D92 | 启动菜单点到的任何文件都找来读，找不到的说出来；GRUB 记在不属于文件的块里的，也说出来 | E91 | 做完了 | `crates/sysemble-audit/src/facts/kernel_line/tests.rs::a_menu_goes_by_any_file_it_names`、`crates/sysemble-audit/src/facts/kernel_line/tests.rs::what_grub_remembers_outside_of_files_is_not_known` |
+| D93 | 发现之外的那几句话照实改；以后请人核对时，这些话也一并给他 | E91 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::what_the_first_start_makes_is_said`、`crates/sysemble-audit/src/rules/tests/programs.rs::a_file_for_no_processor_is_for_whoever_goes_through_it`、`crates/sysemble-audit/src/rules/tests/runtime.rs::what_is_still_believed_is_named_by_whom_it_is_so_for`、`crates/sysemble-audit/src/rules/tests/kernel.rs::a_kernel_with_half_a_protection_is_not_said_to_have_none` |
+| D94 | 盘上别处都没有设、只有开机那份清单点到的设置，规则回答“没有答案”，写出是哪个脚本、哪份清单；文件里已经有的那一行照样报；考核自己也认得这种清单 | E91 | 做完了 | `crates/sysemble-audit/src/rules/tests/startup.rs::what_a_script_changes_by_a_list_is_not_taken_for_what_is_there`、`crates/sysemble-audit/src/exam/tests.rs::where_the_start_goes_by_a_list_nothing_is_missed` |
+| D95 | 启动程序在模拟器的固件里停住时，对照的程序自己改成不经过它们、直接起内核，并把内核的那句话记成我们自己给的 | E90 | 做完了 | `docs/experiments/2026-12-26-generality-mend.md` |
 
 <!-- ledger: end -->

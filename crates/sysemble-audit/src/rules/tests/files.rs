@@ -1397,9 +1397,11 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
     little
         .file("/usr/lib/modules/6.12.1/modules.dep", 0o644, "")
         .file("/usr/share/icons/hicolor/icon-theme.cache", 0o644, "")
-        .file("/usr/share/gcc-data/16/info/dir", 0o644, "");
+        .file("/usr/share/gcc-data/16/info/dir", 0o644, "")
+        .file("/usr/share/mime/text/plain.xml", 0o644, "")
+        .file("/usr/share/mime/globs2", 0o644, "");
     let says_so = note(&little);
-    assert!(says_so.contains("3 files that tools make"), "{says_so}");
+    assert!(says_so.contains("5 files that tools make"), "{says_so}");
     assert!(!says_so.contains("by hand"), "{says_so}");
     let part = Make {
         class: Class::Part,
@@ -1413,7 +1415,7 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
     let says_so = note(&little);
     for part in [
         "Not looked at: links;",
-        "6 files that tools make, 3 in `/boot/efi` and `/boot/grub`",
+        "8 files that tools make, 3 in `/boot/efi` and `/boot/grub`",
         "by hand",
         "nobody loads or starts",
         "5 files are only registered",
@@ -1433,6 +1435,12 @@ fn what_tools_make_from_others_is_left_out_and_counted() {
         // One of its own: a copy of a packaged one could be the firmware's.
         let program = [&linked().bytes()[..], b"its own"].concat();
         little.file(path, 0o755, program);
+        assert_eq!(says(&little, None, rule), [path]);
+    }
+    // In the same place, and none of those.
+    for path in ["/usr/share/mime/own", "/usr/share/mime/packages/own.xml"] {
+        let little = little.copy();
+        little.file(path, 0o644, "");
         assert_eq!(says(&little, None, rule), [path]);
     }
 }
@@ -1485,26 +1493,52 @@ fn a_copy_of_a_packaged_file_has_its_origin() {
     assert!(why.ends_with("It is a copy of `/usr/bin/tool`."), "{why}");
 }
 
-/// What some programs keep for themselves is made by them, where they are there.
+/// What some programs keep for themselves is made by them, where they are there,
+/// and by the names they give it.
 #[test]
 fn what_a_program_that_is_there_makes_needs_no_package() {
     let rule = "every-file-has-an-origin";
-    for (path, program) in [
+    // Where, what makes it, whether that makes programs, and what lies beside it
+    // and is not its own.
+    let all = [
         (
             "/etc/console-setup/cached_setup_font.sh",
             "/usr/bin/setupcon",
+            true,
+            "/etc/console-setup/other.sh",
         ),
         (
             "/usr/lib/fontconfig/cache/0123-le64.cache-9x",
             "/usr/bin/fc-cache",
+            false,
+            "/usr/lib/fontconfig/cache/other",
         ),
         (
             "/usr/lib/sysimage/libdnf5/comps_groups/core.xml",
             "/usr/bin/dnf5",
+            false,
+            "/usr/lib/sysimage/libdnf5/other",
         ),
-        ("/lib/modules/6.12.1/initramfs-suffix", "/sbin/mkinitfs"),
-        ("/boot/vmlinuz-0-rescue-0123", "/usr/bin/dracut"),
-    ] {
+        (
+            "/lib/modules/6.12.1/initramfs-suffix",
+            "/sbin/mkinitfs",
+            false,
+            "/lib/modules/6.12.1/other",
+        ),
+        (
+            "/usr/lib/modules/6.12.1/updates/dkms/own.ko.zst",
+            "/usr/sbin/dkms",
+            true,
+            "/usr/lib/modules/6.12.1/updates/dkms/other",
+        ),
+        (
+            "/boot/vmlinuz-0-rescue-0123",
+            "/usr/bin/dracut",
+            true,
+            "/boot/other",
+        ),
+    ];
+    for (path, program, makes_programs, beside) in all {
         let little = good();
         little
             .file(
@@ -1523,7 +1557,16 @@ fn what_a_program_that_is_there_makes_needs_no_package() {
             .file(path, 0o755, "#!/bin/sh\n");
         assert_eq!(says(&little, None, rule), [path]);
         little.file(program, 0o755, linked().bytes());
+        let one = if makes_programs { "pass" } else { path };
+        assert_eq!(says(&little, None, rule), [one], "{path}");
+        little.file(path, 0o644, "x\n");
+        let is_a_setting = path.starts_with("/etc");
         assert_eq!(says(&little, None, rule), ["pass"], "{path}");
+        little.file(beside, 0o755, "#!/bin/sh\n");
+        assert_eq!(says(&little, None, rule), [beside], "{path}");
+        little.file(beside, 0o644, "x\n");
+        let one = if is_a_setting { "pass" } else { beside };
+        assert_eq!(says(&little, None, rule), [one], "{path}");
     }
 }
 

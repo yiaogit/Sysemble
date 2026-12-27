@@ -3,6 +3,7 @@
 //! expects there stands in `docs/method/places.json`; this list is made from
 //! that page, and only the names of the rows are the rule's.
 
+use super::accounts::Entry;
 use super::draw::Draw;
 use super::settings::behind;
 use super::soil::Soil;
@@ -174,10 +175,26 @@ impl Examiner<'_> {
             ways.push(Plan {
                 row: Some("homes"),
                 ..way(
-                    self.real("/root"),
+                    self.read_as("/root"),
                     "a home everybody gets into",
                     Box::new(put),
                 )
+            });
+        }
+        if self.is_there(b"/etc/passwd") {
+            let (name, number) = (draw.name(), self.system.free_number(48_620));
+            let entry = Entry::of(format!("{number}:{number}"), "x", Some("!"));
+            let home = self.real(&format!("/home/{name}"));
+            let to = home.clone().into_bytes();
+            let put = move |soil: &Soil| {
+                entry.write(soil, &name)?;
+                soil.whole_directory(&to, 0o755)?;
+                soil.owner(&to, number, number)?;
+                soil.others_get_to(&to)
+            };
+            ways.push(Plan {
+                row: Some("homes"),
+                ..way(home, "a home everybody gets into", Box::new(put))
             });
         }
         if let Some(options) = self.opens_disks() {
