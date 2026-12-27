@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use super::bodies::{Body, Whose};
 use super::conditions::{answer, either, is_one};
+use super::line::{finds, goes_by_the_line, is_told};
 use super::options::sorted;
 use super::sums::{self, names, sum, Sum};
 use super::syntax::{number, Arm, Document, How, Joined, Kind, List, Loop, Node, Of, Over};
@@ -41,6 +42,13 @@ pub(crate) trait Disk {
     fn leaves_out(&self) -> bool {
         false
     }
+    /// What is in a file that goes by the words for the kernel, where it is known
+    /// which these are.
+    fn told(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    /// A script reads one of these in a way that is not followed here.
+    fn line_is_lost(&self) {}
 }
 
 /// Commands in commands, functions in functions, and all of that together. In
@@ -419,6 +427,11 @@ pub(super) struct Runner<'a> {
     vanished: bool,
     /// So many times one of these values is tried now, one in another.
     trying: usize,
+    /// The file that comes out of the pipe, when it goes by the words for the
+    /// kernel.
+    piped: Option<Vec<u8>>,
+    /// So often a script reads these words in a way that is not followed.
+    pub not_followed: usize,
 }
 
 /// A file that is read in.
@@ -463,6 +476,8 @@ impl<'a> Runner<'a> {
             instead: Vec::new(),
             vanished: false,
             trying: 0,
+            piped: None,
+            not_followed: 0,
         }
     }
 
@@ -699,6 +714,18 @@ impl<'a> Runner<'a> {
         self.is_over = true;
     }
 
+    /// `return 1`. Where an earlier one is come to at times the function says
+    /// one of both.
+    pub fn returns(&mut self, status: Option<bool>) {
+        let earlier = self
+            .returned
+            .filter(|_| !self.goes_on.function.is_certain());
+        self.returned = Some(match earlier {
+            Some(earlier) => status.filter(|_| earlier == status),
+            None => status,
+        });
+    }
+
     fn begins_a_loop(&mut self) {
         self.goes_on.loops.push(OfALoop {
             begins: self.here.clone(),
@@ -760,7 +787,19 @@ impl<'a> Runner<'a> {
         } else {
             self.pipes += 1;
             let number = self.pipes;
+            // `cat x |`
+            let says = |part: &Node| match &part.kind {
+                Kind::Simple(sets, words) if sets.is_empty() && part.joined.is_empty() => {
+                    match &words.iter().map(Word::plain).collect::<Vec<_>>()[..] {
+                        [Some(b"cat"), Some(file)] if is_told(file) => Some(file.to_vec()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let first = says(&pipe.parts[0]);
             for (index, part) in pipe.parts.iter().enumerate() {
+                self.piped = first.clone().filter(|_| index == 1);
                 let from = self.found.len();
                 // All that says something into the pipe belongs to it, and at
                 // its end what reads first.
@@ -773,6 +812,7 @@ impl<'a> Runner<'a> {
                 let own = out_here(&mut self.found[from..]).take(most);
                 own.for_each(|command| command.pipe = number);
             }
+            self.piped = None;
         }
         let status = status.filter(|_| !self.is_guessed);
         status.map(|succeeds| succeeds != pipe.is_not)
@@ -1572,6 +1612,13 @@ impl<'a> Runner<'a> {
             });
         }
         let writes = !command.to.is_empty();
+        // Whether it reads a file that goes by the words for the kernel.
+        let given = command.of_file.clone().filter(|file| is_told(file));
+        let named = rest.iter().find(|field| goes_by_the_line(&field.text));
+        let named = named.filter(|_| ![&b"["[..], b"[[", b"test", b"echo"].contains(&first));
+        self.not_followed += usize::from(named.is_some());
+        let named = named.map(|field| field.text.clone());
+        let piped = self.piped.take();
         self.push(command);
         match first {
             b":" | b"true" => Some(true),
@@ -1607,7 +1654,7 @@ impl<'a> Runner<'a> {
                     let is_known = field.is_sure && !field.text.contains(&MARK);
                     is_known.then_some(field.text == b"0")
                 });
-                self.returned = Some(status);
+                self.returns(status);
                 self.ends(Ends::Function);
                 None
             }
@@ -1651,6 +1698,40 @@ impl<'a> Runner<'a> {
                     self.is_now(&field.text, Vec::new(), true);
                 }
                 Some(true)
+            }
+            b"grep" | b"egrep" | b"fgrep"
+                if given.is_some() || named.is_some() || piped.is_some() =>
+            {
+                let is_given = named.is_none();
+                let file = named.or(given).or(piped)?;
+                let text = self.disk?.told(&file)?;
+                let is = finds(first, rest, is_given, (&file, &text));
+                self.not_followed -= usize::from(is.is_some());
+                is
+            }
+            b"read"
+                if given.is_some()
+                    && !rest
+                        .iter()
+                        .any(|field| is_option(&field) && field.text != b"-r") =>
+            {
+                let text = given.and_then(|file| self.disk?.told(&file));
+                self.not_followed -= usize::from(text.is_some());
+                let names: Vec<Vec<u8>> = plain().map(|field| field.text.clone()).collect();
+                let mut words = text
+                    .as_deref()
+                    .map(|text| text.splitn(names.len(), |b| *b == b' '));
+                for name in names {
+                    if assigned(&[&name[..], b"="].concat()).is_none() {
+                        continue;
+                    }
+                    let value = match &mut words {
+                        Some(words) => words.next().unwrap_or_default().to_vec(),
+                        None => self.unknown(&[b"$", &name[..]].concat()).text,
+                    };
+                    self.is_now(&name, value, words.is_some());
+                }
+                text.map(|_| true)
             }
             b"read" | b"mapfile" | b"readarray" | b"getopts" => {
                 let mut names: Vec<Vec<u8>> = plain().map(|field| field.text.clone()).collect();
@@ -1812,7 +1893,11 @@ impl<'a> Runner<'a> {
                     command.into.push(to.text);
                     command.goes.push(*goes);
                 }
-                Joined::From(word) => command.of_file = Some(self.together(&word.0).text),
+                Joined::From(word) => {
+                    let file = self.together(&word.0).text;
+                    self.not_followed += usize::from(is_told(&file));
+                    command.of_file = Some(file);
+                }
                 Joined::Text(word) => {
                     let text = self.together(&word.0).text;
                     command.reads = [&text[..], b"\n"].concat();
@@ -2013,6 +2098,7 @@ impl<'a> Runner<'a> {
         let is_heard = std::mem::replace(&mut self.is_heard, true);
         let unsure = std::mem::take(&mut self.unsure);
         let instead = std::mem::take(&mut self.instead);
+        let not_followed = self.not_followed;
         let status = self.apart(|it| it.list(list));
         self.is_heard = is_heard;
         self.heard = status;
@@ -2024,6 +2110,9 @@ impl<'a> Runner<'a> {
         self.unsure.clear();
         self.instead = instead;
         let said = self.said(list);
+        if said.is_some() {
+            self.not_followed = not_followed;
+        }
         // What it puts out is another text for each value in it.
         let asked = std::mem::replace(&mut self.unsure, unsure);
         for name in asked.into_iter().filter(|_| said.is_some()) {
@@ -2048,6 +2137,19 @@ impl<'a> Runner<'a> {
         let Kind::Simple(_, words) = &node.kind else {
             return None;
         };
+        let of_the_file = |file: &[u8]| {
+            let text = self.disk?.told(file)?;
+            Some(Field {
+                text,
+                is_sure: true,
+                ..Field::default()
+            })
+        };
+        if let ([], [Joined::From(word)]) = (&words[..], &node.joined[..]) {
+            // `$(< x)`
+            let file = word.plain().filter(|_| statement.rest.is_empty())?;
+            return of_the_file(file);
+        }
         let has_a_file = |joined: &Joined| match joined {
             Joined::To(_, goes) => goes.is_out,
             joined => !matches!(joined, Joined::Elsewhere(_)),
@@ -2059,6 +2161,27 @@ impl<'a> Runner<'a> {
             "basename", "dirname", "echo", "pwd", "which", "command", "getopt",
         ];
         let first = words.first()?.plain()?;
+        let mut plain = words.iter().filter_map(Word::plain);
+        if let Some(file) = plain.find(|word| is_told(word)) {
+            if first == b"cat" && words.len() == 2 && !self.is_a_function(first) {
+                return of_the_file(file);
+            }
+            let is_grep = [&b"grep"[..], b"egrep", b"fgrep"].contains(&first);
+            let text = self.disk.filter(|_| is_grep && !self.is_a_function(first));
+            let text = text?.told(file)?;
+            let mut fields = Vec::new();
+            let before = self.found.len();
+            words[1..]
+                .iter()
+                .for_each(|word| self.fields(word, &mut fields));
+            self.found.truncate(before);
+            // Nothing is put out where nothing fits.
+            let is_empty = finds(first, &fields, false, (file, &text)) == Some(false);
+            return is_empty.then(|| Field {
+                is_sure: true,
+                ..Field::default()
+            });
+        }
         if !known.iter().any(|own| own.as_bytes() == first) || self.is_a_function(first) {
             return None;
         }

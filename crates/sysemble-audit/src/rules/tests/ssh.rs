@@ -556,6 +556,39 @@ fn what_nobody_gives_the_server_is_no_open_question() {
     ));
 }
 
+/// A script asks for a variable that a file of settings may have, and goes on
+/// without the file: then nobody gives it.
+#[test]
+fn what_a_script_only_asks_for_is_no_open_question() {
+    let is_open = |head: &str, settings: Option<&str>| {
+        let little = good();
+        let script = format!("#!/bin/sh\n{head}\n/usr/sbin/sshd $SSHD_OPTS\n");
+        little
+            .file("/usr/sbin/sshd", 0o755, server("9.9p1"))
+            .file("/etc/ssh/sshd_config", 0o600, "StrictModes no\n")
+            .file("/etc/init.d/rcS", 0o755, script);
+        little.tools();
+        if let Some(settings) = settings {
+            little.file("/etc/default/ssh", 0o644, settings);
+        }
+        let note = answer(&little).note.unwrap_or_default();
+        note.contains("only the running system knows")
+    };
+    const READS: &str = "if test -f /etc/default/ssh; then\n    . /etc/default/ssh\nfi";
+    assert!(!is_open(READS, None));
+    assert!(!is_open(READS, Some("SYSCONFDIR=/etc/ssh\n")));
+    assert!(!is_open("[ -z \"$SSHD_OPTS\" ] || echo ${SSHD_OPTS}", None));
+    for head in [
+        "read SSHD_OPTS < /run/x",
+        "SSHD_OPTS=$(cat /run/x)",
+        ": ${SSHD_OPTS:=$(cat /run/x)}",
+        ". /run/ssh",
+        ". $D/ssh",
+    ] {
+        assert!(is_open(head, None), "{head}");
+    }
+}
+
 /// Several options for the server can stand in one variable, wherever a unit gets
 /// that from.
 #[test]

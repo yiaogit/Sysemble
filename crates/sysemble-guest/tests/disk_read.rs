@@ -517,7 +517,7 @@ fn a_kernel_on_a_partition_that_the_system_never_mounts_is_found() {
         "{note}"
     );
     let limits = report.limits.join("; ");
-    assert!(limits.contains("partition 1 (ext4) is mounted by nothing the system says about its start; only a kernel and the files of a boot loader were looked for there"), "{limits}");
+    assert!(limits.contains("nothing was found that mounts partition 1 (ext4) when the system starts; only a kernel and the files of a boot loader were looked for there"), "{limits}");
     assert!(limits.contains("is not on the disk"), "{limits}");
 
     // The menu names it, at a place where nobody else would look.
@@ -735,7 +735,7 @@ fn a_partition_for_home_is_found_by_its_purpose_where_the_system_does_so() {
         let at = report.disk.partitions[1].mounted_at.clone();
         disks.push((at, limits.collect::<Vec<_>>()));
     }
-    let left = "partition 2 (ext4) is mounted by nothing the system says about its start; only a kernel and the files of a boot loader were looked for there";
+    let left = "nothing was found that mounts partition 2 (ext4) when the system starts; only a kernel and the files of a boot loader were looked for there";
     assert_eq!(disks[0], (None, vec![left.to_string()]));
     assert_eq!(disks[1], (Some("/home".to_string()), Vec::new()));
 }

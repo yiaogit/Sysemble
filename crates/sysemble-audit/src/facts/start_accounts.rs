@@ -1005,7 +1005,7 @@ impl Work<'_> {
             }
             b"newusers" => unknown.push(Unknown::of(EVERYTHING)),
             b"mount" => {
-                if !mounts::is_followed(self.tree, &one.words) {
+                if !mounts::is_followed(self.tree, one) {
                     unknown.extend(self.names(rest, one.went.as_deref()));
                     // With another fstab that is not here it can be any place.
                     let any = words

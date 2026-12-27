@@ -538,7 +538,7 @@ impl Mounted {
                 Err(why) => format!("it was not looked at: {why}"),
             };
             let said = format!(
-                "partition {number} ({}) is mounted by nothing the system says about its start; {says}",
+                "nothing was found that mounts partition {number} ({}) when the system starts; {says}",
                 part.what()
             );
             read.push((number, said));
@@ -861,7 +861,7 @@ impl Mounted {
                 ));
             } else if partition.mounted_at.is_none() && !self.said.contains(&number) {
                 limits.push(format!(
-                    "partition {number} ({}) is mounted by nothing the system says about its start; it was not looked at",
+                    "nothing was found that mounts partition {number} ({}) when the system starts; it was not looked at",
                     part.what()
                 ));
             }

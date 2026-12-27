@@ -140,7 +140,7 @@ pub(super) fn targets(started: &[Started]) -> Targets {
             continue;
         };
         let (program, rest) = (name(&words[own]), &words[own + 1..]);
-        if let Some(at) = mounts::somewhere_unknown(&one.words) {
+        if let Some(at) = mounts::somewhere_unknown(one) {
             all.mounted.push(at);
             continue;
         }

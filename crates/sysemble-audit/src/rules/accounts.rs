@@ -1153,8 +1153,15 @@ pub(crate) fn login_keys(facts: &Facts) -> Verdict {
         allowed.dedup();
         verdict = verdict.noting(format!("With keys, as declared: {}.", listed(&allowed, 5)));
     }
+    // systemd's own program for that has them out of its records of accounts,
+    // and of all others it knows none (`userdbctl(1)`).
+    let has_none = |line: &&Directive| {
+        let first = line.values.first().map(|word| name(word));
+        first == Some(b"userdbctl") && facts.accounts.of_systemd == 0
+    };
     let command = ssh.and_then(|ssh| ssh.first_of(&["authorizedkeyscommand"]));
-    if let Some(line) = command.filter(|line| !line.is("none")) {
+    let command = command.filter(|line| !line.is("none") && !has_none(line));
+    if let Some(line) = command {
         unread.push(format!(
             "the SSH server also asks `{}` for keys, and which ones it has is not on the disk",
             line.shown()

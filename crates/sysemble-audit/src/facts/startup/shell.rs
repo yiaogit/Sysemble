@@ -7,6 +7,7 @@
 
 mod bodies;
 mod conditions;
+mod line;
 mod options;
 mod run;
 mod sums;
@@ -15,6 +16,7 @@ mod variables;
 
 use std::sync::Arc;
 
+pub(crate) use self::line::{FIPS, LINE};
 use self::run::Runner;
 pub(crate) use self::run::{is_of_the_shell, Disk};
 pub(crate) use self::variables::{Variables, Words, UNKNOWN};
@@ -168,6 +170,9 @@ pub(crate) fn read(
 ) -> (Vec<Command>, bool) {
     let mut runner = Runner::of(known, disk);
     runner.script(script);
+    if let Some(disk) = disk.filter(|_| runner.not_followed > 0) {
+        disk.line_is_lost();
+    }
     (runner.found, runner.is_whole)
 }
 

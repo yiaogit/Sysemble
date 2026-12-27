@@ -148,14 +148,6 @@ pub(crate) fn waits_for_a_word(script: &[u8], lines: &KernelLines) -> bool {
 }
 
 impl Reader<'_> {
-    /// The words the kernel is told, when that is known.
-    pub(super) fn words_for_sure(&self) -> Option<Vec<String>> {
-        let lines = &self.found.kernel_line;
-        let words = lines.words();
-        let known = lines.nothing_is_known().is_none() && words.iter().all(|word| word.sure);
-        known.then(|| words.into_iter().map(|word| word.text).collect())
-    }
-
     /// `init=/bin/sh -- -c 'x'`: what stands behind the two dashes is for the
     /// first program.
     pub(super) fn told_to_a_shell(&mut self, first: &First) {

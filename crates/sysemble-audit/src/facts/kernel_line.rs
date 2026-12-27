@@ -519,6 +519,13 @@ impl KernelLines {
         settings.collect()
     }
 
+    /// The words that the kernel is told, when it is known which these are.
+    pub fn words_for_sure(&self) -> Option<Vec<String>> {
+        let words = self.words();
+        let known = self.nothing_is_known().is_none() && words.iter().all(|word| word.sure);
+        known.then(|| words.into_iter().map(|word| word.text).collect())
+    }
+
     /// Why nobody can say what the kernel is told, when that is so.
     pub fn nothing_is_known(&self) -> Option<&'static str> {
         let known = self.lines.iter().any(|line| line.default);

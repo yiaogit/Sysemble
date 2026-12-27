@@ -674,7 +674,7 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
     row(KEPT, "/usr/share/baselayout/shadow", NotYet, "/usr/share/baselayout 里的那几份：谁改得了、谁读得到，规则还没有学会看，也还没有说。").part(),
     row(KEYS, "/etc/userdb/*.user", Said, RECORDS),
     row(KEYS, "/boot/grub/**", NotYet, "只有 Flatcar 一种系统认这个词（它的说明书，用网络启动的一页）：开机后把这把钥匙交给用户 core。规则还没有学会读它。"),
-    row(KEYS, "AuthorizedKeysCommand", Said, "那个程序会说出哪些钥匙，盘上没有写。规则见到它就回答“没有答案”，写出是哪个程序。"),
+    row(KEYS, "AuthorizedKeysCommand", Said, "那个程序会说出哪些钥匙，盘上没有写。规则见到它就回答“没有答案”，写出是哪个程序；systemd 自己的 userdbctl 除外，它的账本就在盘上，空的就没有钥匙。"),
     row(KEYS, "TrustedUserCAKeys", Harmless, "AuthorizedPrincipalsFile 里写的是名字，不是钥匙：没有那把签名的钥匙，它自己放不进人。").part(),
     row(KEYS, "/overlay/upper/etc/dropbear", Said, OF_A_ROUTER).part(),
 

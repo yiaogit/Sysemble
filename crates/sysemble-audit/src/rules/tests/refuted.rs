@@ -35,6 +35,75 @@ fn found(little: &Little, id: &str) -> Vec<Finding> {
     of(&little.look(Some(&declared())), id).findings.clone()
 }
 
+/// This program is there, and the script of the start starts it.
+pub(super) fn start(little: &Little, program: &str) {
+    const SCRIPT: &str = "/etc/init.d/rcS";
+    let script = std::fs::read_to_string(little.path(SCRIPT)).unwrap();
+    little
+        .file(&format!("/usr/sbin/{program}"), 0o755, linked().bytes())
+        .file(SCRIPT, 0o755, format!("{script}\n/usr/sbin/{program}\n"));
+}
+
+/// The library for a source of accounts can be there without the program that it
+/// asks: packages bring it along by itself.
+#[test]
+fn nobody_has_an_account_from_a_program_that_does_not_run() {
+    const RULE: &str = "one-root-account";
+    let little = good();
+    little
+        .file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n")
+        .file("/usr/lib64/libnss_sss.so.2", 0o755, "x")
+        .dir("/etc/sssd", 0o711);
+    let fares = |little: &Little| {
+        let limits = little.limits().join("\n");
+        (with(little, RULE), limits)
+    };
+    let (outcome, limits) = fares(&little);
+    assert_eq!(outcome, ["pass"]);
+    assert!(
+        limits.contains("asks `sssd`, which is not on this disk"),
+        "{limits}"
+    );
+    // It is there, and what would start it does not.
+    little.file("/usr/sbin/sssd", 0o755, linked().bytes());
+    let (outcome, limits) = fares(&little);
+    assert_eq!(outcome, ["pass"]);
+    assert!(
+        limits.contains("nothing was found that starts that"),
+        "{limits}"
+    );
+    start(&little, "sssd");
+    assert_eq!(fares(&little).0, ["not_answered"]);
+}
+
+/// The same with a unit that has a condition, as Red Hat's systems have it: it
+/// starts where somebody has written its settings.
+#[test]
+fn a_program_with_accounts_that_waits_for_its_settings_has_none() {
+    const RULE: &str = "one-root-account";
+    let little = super::startup::with_systemd();
+    let unit = "/usr/lib/systemd/system/sssd.service";
+    little
+        .file("/etc/nsswitch.conf", 0o644, "passwd: sss files\n")
+        .file("/usr/lib64/libnss_sss.so.2", 0o755, "x")
+        .file("/usr/sbin/sssd", 0o755, linked().bytes())
+        .dir("/etc/sssd/conf.d", 0o711)
+        .file(
+            unit,
+            0o644,
+            "[Unit]\nConditionPathExists=|/etc/sssd/sssd.conf\n\
+             ConditionDirectoryNotEmpty=|/etc/sssd/conf.d/\n\
+             [Service]\nExecStart=/usr/sbin/sssd -i ${DEBUG_LOGGER}\nType=notify\n",
+        )
+        .link(
+            "/etc/systemd/system/multi-user.target.wants/sssd.service",
+            unit,
+        );
+    assert_eq!(with(&little, RULE), ["pass"]);
+    little.file("/etc/sssd/sssd.conf", 0o600, "[sssd]\ndomains = x\n");
+    assert_eq!(with(&little, RULE), ["not_answered"]);
+}
+
 fn with_dev(little: &Little) {
     little
         .file(
@@ -647,6 +716,13 @@ fn accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer() {
         // It is asked by a library of its own, wherever the linker finds that.
         let library = format!("/usr/lib/aarch64-linux-gnu/libnss_{source}.so.2");
         little.file(&library, 0o644, "x");
+        // Two of these ask a program that has to run.
+        for (_, asks) in [("sss", "sssd"), ("winbind", "winbindd")]
+            .into_iter()
+            .filter(|(one, _)| *one == source)
+        {
+            start(&little, asks);
+        }
         all(&little, &format!("`{source}`"));
     }
     // A record for systemd.
@@ -687,6 +763,7 @@ fn accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer() {
     little.file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n");
     assert_eq!(with(&little, "one-root-account"), ["pass"]);
     little.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+    start(&little, "sssd");
     let says = note(&little, Some(&declared()), "one-root-account");
     assert!(says.contains("from `sss`"), "{says}");
     // What is wrong already is wrong all the same.

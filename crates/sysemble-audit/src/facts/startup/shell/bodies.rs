@@ -23,7 +23,7 @@ use super::{Command, MARK};
 /// So much may one body cost with what it is given, and so much all that a
 /// script does: in steps of [`Runner::spend`], and in commands.
 const OF_ONE: usize = 128 * 1024;
-const OF_ALL: usize = 1024 * 1024;
+const OF_ALL: usize = 4 * 1024 * 1024;
 const COMMANDS_MAX: usize = 10_000;
 /// With so many lists of words a function is gone through in general before
 /// they are open. Most are called with few, and of a file that is written to a
@@ -240,7 +240,7 @@ impl Runner<'_> {
     /// `exit` and `return` in it are some out here.
     fn ends_as(&mut self, general: &General) {
         if let Some(returned) = &general.returned {
-            self.returned = Some(*returned);
+            self.returns(*returned);
         }
         for (runs, what) in [
             (&general.script, Ends::Script),

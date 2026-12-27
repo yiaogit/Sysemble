@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::extensions::laid_over;
 use super::kernel_line::KernelLines;
+use super::startup::shell::MARK;
 use super::startup::systemd::{Unit, Units};
-use super::startup::{is_wrapped, waits_for_a_word, Init, Startup, Way};
+use super::startup::{is_wrapped, waits_for_a_word, Init, Started, Startup, Way};
 use super::uci;
 use crate::text::{counted, shown};
-use crate::tree::{join, made_later, name, split, tell, Found, Tree};
+use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mount {
@@ -450,10 +451,21 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
     })
 }
 
+/// The words of a command, and what only the running system knows as it is
+/// written: `$(mktemp -d)/boot` is another place than `/boot`.
+fn as_written(one: &Started) -> Vec<Vec<u8>> {
+    let words = match one.open.is_empty() {
+        true => &one.words,
+        false => &one.open,
+    };
+    let without_marks = |word: &Vec<u8>| word.iter().copied().filter(|b| *b != MARK).collect();
+    words.iter().map(without_marks).collect()
+}
+
 /// Where a command mounts something of which only the running system knows what
 /// it is: `mount /dev/$x /mnt`.
-pub(super) fn somewhere_unknown(words: &[Vec<u8>]) -> Option<Vec<u8>> {
-    match command(words, b"")? {
+pub(super) fn somewhere_unknown(one: &Started) -> Option<Vec<u8>> {
+    match command(&as_written(one), b"")? {
         Command::New(mount) => {
             let is_open = mount.source.iter().any(|b| b"$`".contains(b));
             is_open.then_some(mount.at)
@@ -463,8 +475,8 @@ pub(super) fn somewhere_unknown(words: &[Vec<u8>]) -> Option<Vec<u8>> {
 }
 
 /// Whether what a command mounts is among [`Mounts`], with its place.
-pub(super) fn is_followed(tree: &Tree, words: &[Vec<u8>]) -> bool {
-    match command(words, b"") {
+pub(super) fn is_followed(tree: &Tree, one: &Started) -> bool {
+    match command(&as_written(one), b"") {
         None => false,
         Some(Command::New(_) | Command::All | Command::Again(..) | Command::OfItsLine(..)) => true,
         Some(Command::AllOf(file)) => tree.stat(&file).is_some(),
@@ -665,6 +677,39 @@ impl Mounts {
         self.mounts.get(*index)
     }
 
+    /// Whether everybody finds the same in a place once this is mounted there.
+    /// Systems whose root cannot be written to lay something new and empty over a
+    /// directory, or put a copy of it in memory into its place.
+    fn shows_the_same(&self, tree: &Tree, startup: &Startup, mount: &Mount) -> bool {
+        let place = real_place(tree, &mount.at);
+        // In memory, where nothing is at the start.
+        let is_new = |path: &[u8]| {
+            let path = real_place(tree, path);
+            let kind = self.over(&path).map(|over| &over.kind[..]);
+            let in_memory = matches!(kind, Some(b"tmpfs" | b"ramfs"));
+            tree.stat(&path).is_none() && (in_memory || made_later(&path))
+        };
+        if mount.kind == b"overlay" {
+            let of = |key: &'static [u8]| {
+                let values = mount
+                    .options
+                    .iter()
+                    .filter_map(move |one| one.strip_prefix(key));
+                values.flat_map(|value| value.split(|b| *b == b':'))
+            };
+            let mut layers: Vec<&[u8]> = of(b"upperdir=").chain(of(b"lowerdir=")).collect();
+            layers.retain(|layer| !layer.is_empty() && real_place(tree, layer) != place);
+            let all = of(b"upperdir=").chain(of(b"lowerdir=")).count();
+            return all == layers.len() + 1 && layers.into_iter().all(is_new);
+        }
+        let is_shown = mount.has("bind") || mount.has("rbind");
+        is_shown && is_new(&mount.source) && {
+            let source = simple(&mount.source);
+            let mut started = startup.started.iter();
+            started.any(|one| one.by == mount.by && copies(one, &place, &source))
+        }
+    }
+
     /// What a directory lies in that is only shown in another place here.
     fn lies_in(&self, mount: &Mount) -> Option<&Mount> {
         let is_shown = mount.has("bind") || mount.has("rbind");
@@ -762,12 +807,13 @@ impl Mounts {
             .any(|mount| mount.at == b"/usr");
         found.mounts.splice(0..0, usr.filter(|_| !again));
         let mut commands: Vec<Command> = Vec::new();
+        let words = startup.kernel_line.words_for_sure();
         let started = startup.started.iter();
         let mut waits: BTreeMap<&[u8], bool> = BTreeMap::new();
         // One that comes in several ways through its script is one.
         let mut said: BTreeSet<(&[u8], &[Vec<u8>])> = BTreeSet::new();
         for one in started.filter(|one| one.when.on_the_way_up()) {
-            let Some(command) = command(&one.words, &one.by) else {
+            let Some(command) = command(&as_written(one), &one.by) else {
                 continue;
             };
             if !said.insert((&one.by, &one.words)) {
@@ -780,6 +826,11 @@ impl Mounts {
                     continue;
                 }
                 let held_back = *waits.entry(&one.by).or_insert_with(|| {
+                    // Where it is known what it is told, what it does by that
+                    // was followed.
+                    if words.is_some() && !startup.asks_the_kernel.contains(&one.by) {
+                        return false;
+                    }
                     let script = tree.says(&one.by, 16 * 1024 * 1024, &mut Vec::new());
                     waits_for_a_word(&script.unwrap_or_default(), &startup.kernel_line)
                 });
@@ -913,10 +964,40 @@ impl BootMount {
 /// Everything a system mounts when it starts, in the order in which it does.
 /// A line of an fstab is in it also when nothing was found that mounts it, and
 /// when it says `noauto`; swap space is not.
+/// So are those that show in a place only what is there already.
 pub(crate) fn at_boot(tree: &Tree, startup: &Startup) -> Vec<BootMount> {
-    let mounts = Mounts::read(tree, startup).mounts;
-    let mounts = mounts.iter().filter(|mount| mount.at.starts_with(b"/"));
+    let all = Mounts::read(tree, startup);
+    let mounts = all.mounts.iter();
+    let mounts = mounts.filter(|mount| mount.at.starts_with(b"/"));
+    let mounts = mounts.filter(|mount| !all.shows_the_same(tree, startup, mount));
     mounts.filter_map(BootMount::of).collect()
+}
+
+/// Whether this copies all that is in a directory into another one, or as
+/// another one: `cp -a /var/lib/* /run/lib`.
+fn copies(one: &Started, from: &[u8], to: &[u8]) -> bool {
+    let words: Vec<&[u8]> = one.words.iter().map(Vec::as_slice).collect();
+    let Some(own) = words.iter().position(|word| name(word) == b"cp") else {
+        return false;
+    };
+    let options = words[own + 1..]
+        .iter()
+        .filter(|word| word.starts_with(b"-"));
+    let is_whole = options.clone().any(|word| {
+        let is_long = word.starts_with(b"--");
+        let long = [&b"--archive"[..], b"--recursive"].contains(word);
+        long || !is_long && word.iter().any(|b| b"arR".contains(b))
+    });
+    let paths = words[own + 1..]
+        .iter()
+        .filter(|word| !word.starts_with(b"-"));
+    let paths: Vec<Vec<u8>> = paths.map(|path| simple(path)).collect();
+    let Some((into, sources)) = paths.split_last().filter(|_| is_whole) else {
+        return false;
+    };
+    let is_itself = sources == [from.to_vec()];
+    let is_in_it = !sources.is_empty() && sources.iter().all(|path| within(path, from));
+    into == to && is_in_it || is_itself && join(into, name(from)) == to
 }
 
 #[cfg(test)]
@@ -1262,6 +1343,138 @@ mod tests {
     /// A script that lays other rules for encryption over the usual ones, but
     /// only when the kernel is told `fips=1`; and one that mounts something of
     /// its own where nothing of the disk is.
+    /// Yocto's `read-only-rootfs-hook.sh`, and others that lay something new over
+    /// a directory, or a copy of it: everybody finds the same there.
+    /// `$(mktemp -d)/boot` is somewhere, and not `/boot`; and what is mounted
+    /// there is not nothing.
+    #[test]
+    fn a_place_that_a_command_puts_out_is_known_only_then() {
+        let said = |lines: &str| {
+            let little = crate::rules::tests::good();
+            little.tools();
+            little.file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{lines}\n"));
+            let startup = Startup::read(&little.tree);
+            let all = Mounts::read(&little.tree, &startup);
+            let own = all
+                .mounts
+                .iter()
+                .filter(|mount| mount.by == b"/etc/init.d/rcS");
+            let own = own.map(|mount| format!("{} at {}", text(&mount.source), text(&mount.at)));
+            (own.collect::<Vec<_>>(), all.unseen.join("; "))
+        };
+        let nowhere = "1 mount of the start scripts to a place that is only known once they run";
+        for lines in [
+            "mount --bind /srv \"$(mktemp -d)/boot\"",
+            "at=$(sed -n 1p /run/x)\nmount --bind /srv \"$at/boot\"",
+            "f() { mount --bind /srv \"$1/boot\"; }\nf \"`cat /run/x`\"",
+        ] {
+            let (own, unseen) = said(lines);
+            assert_eq!(own, [""; 0], "{lines}");
+            assert!(unseen.contains(nowhere), "{lines}: {unseen}");
+        }
+        let (own, _) = said("mount --bind \"$(cat /run/x)\" /boot");
+        assert_eq!(own, ["$(cat /run/x) at /boot"]);
+    }
+
+    /// A script can ask for a word and mount something all the same. Where the
+    /// words are known, what it mounts without one is told apart from the rest.
+    #[test]
+    fn what_a_script_mounts_without_its_word_is_mounted() {
+        let said = |lines: &str, words: &str| {
+            let little = crate::rules::tests::good();
+            little.tools();
+            little
+                .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{lines}\n"))
+                .file(
+                    "/boot/extlinux/extlinux.conf",
+                    0o644,
+                    format!(
+                        "default a\nlabel a\n linux /vmlinuz\n append root=/dev/vda1 {words}\n"
+                    ),
+                );
+            let startup = Startup::read(&little.tree);
+            let all = Mounts::read(&little.tree, &startup);
+            let own = all
+                .mounts
+                .iter()
+                .filter(|mount| mount.by == b"/etc/init.d/rcS");
+            let own = own.map(|mount| text(&mount.at)).collect::<Vec<_>>();
+            (own, all.unseen.join("; "))
+        };
+        const MOUNT: &str = "mount /dev/vda2 /data";
+        let none = [""; 0];
+        let asks = format!("grep -q data=no /proc/cmdline || {MOUNT}");
+        assert_eq!(
+            said(&asks, "quiet"),
+            (vec!["/data".to_string()], String::new())
+        );
+        assert_eq!(said(&asks, "data=no").0, none);
+        let waits = format!("grep -q data=yes /proc/cmdline && {MOUNT}");
+        assert_eq!(said(&waits, "quiet"), (Vec::new(), String::new()));
+        assert_eq!(said(&waits, "data=yes").0, ["/data"]);
+        // Nobody follows what `awk` makes of them.
+        let lost = format!("[ \"$(awk '/data=yes/' /proc/cmdline)\" ] && {MOUNT}");
+        let (own, unseen) = said(&lost, "quiet");
+        assert_eq!(own, none);
+        assert!(
+            unseen.contains("only when the kernel is told a word"),
+            "{unseen}"
+        );
+    }
+
+    #[test]
+    fn what_shows_the_same_in_its_place_is_no_other_mount() {
+        const RCS: &str = "/etc/init.d/rcS";
+        let at = |lines: &str| {
+            let little = crate::rules::tests::good();
+            little
+                .file(
+                    "/etc/fstab",
+                    0o644,
+                    "tmpfs /var/volatile tmpfs defaults 0 0\n/dev/sdb1 /data ext4 defaults 0 0\n",
+                )
+                .file("/var/lib/x/y", 0o644, "x")
+                .dir("/var/volatile", 0o755)
+                .dir("/data", 0o755)
+                .file(RCS, 0o755, format!("#!/bin/sh\nmount -a\n{lines}\n"));
+            little.tools();
+            let startup = Startup::read(&little.tree);
+            let all = at_boot(&little.tree, &startup).into_iter();
+            let by_script = all.filter(|mount| mount.by == RCS);
+            by_script.map(|mount| mount.at).collect::<Vec<String>>()
+        };
+        const OVER: &str = "mount -t overlay overlay -olowerdir=/var/lib,upperdir=UP,workdir=/var/volatile/.work /var/lib";
+        let none: [&str; 0] = [];
+        let hook = format!(
+            "if [ `ro /var/lib` = yes ]; then\n mkdir -p /var/volatile/lib /var/volatile/.work\n \
+             if ! {}; then\n  cp -a /var/lib/* /var/volatile/lib\n  \
+             mount --bind /var/volatile/lib /var/lib\n fi\nfi",
+            OVER.replace("UP", "/var/volatile/lib")
+        );
+        assert_eq!(at(&hook), none);
+        assert_eq!(at(&OVER.replace("UP", "/run/upper")), none);
+        for copy in [
+            "cp -a /var/lib/. /run/lib",
+            "cp -dpR /var/lib /run",
+            "cp -a /var/lib /run/lib",
+        ] {
+            let lines = format!("{copy}\nmount --bind /run/lib /var/lib");
+            assert_eq!(at(&lines), none, "{copy}");
+        }
+        // What is new there stands on another disk, or nobody copied anything.
+        assert_eq!(at(&OVER.replace("UP", "/data/upper")), ["/var/lib"]);
+        for lines in [
+            "mkdir -p /run/lib\nmount --bind /run/lib /var/lib",
+            "cp /var/lib/a /run/lib\nmount --bind /run/lib /var/lib",
+            "cp -a /srv/lib/* /run/lib\nmount --bind /run/lib /var/lib",
+        ] {
+            assert_eq!(at(lines), ["/var/lib"], "{lines}");
+        }
+        // Another directory than the one below it.
+        let other = OVER.replace("lowerdir=/var/lib", "lowerdir=/usr/share/lib");
+        assert_eq!(at(&other.replace("UP", "/run/upper")), ["/var/lib"]);
+    }
+
     #[test]
     fn a_mount_that_waits_for_a_word_is_said() {
         let script = "/usr/libexec/overlay";
@@ -1283,14 +1496,15 @@ mod tests {
             (places, mounts.unseen.join("\n"))
         };
         assert_eq!(system("root=/dev/a fips=1").0, ["/etc/policies"]);
-        let (places, unseen) = system("root=/dev/a quiet");
+        // Without the word the file has a zero in it: the script ends there.
+        assert_eq!(system("root=/dev/a quiet"), (Vec::new(), String::new()));
+        let (places, unseen) = system("");
         assert!(places.is_empty(), "{places:?}");
         assert!(
-            unseen.contains(script) && unseen.contains("and it is not"),
+            unseen.contains(script) && unseen.contains("is not known"),
             "{unseen}"
         );
         assert!(!unseen.contains("/run"), "{unseen}");
-        assert!(system("").1.contains("is not known"));
     }
 
     /// `/usr` is there before the first program, and what else the line has

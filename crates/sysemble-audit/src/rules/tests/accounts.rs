@@ -741,6 +741,29 @@ fn a_key_that_dracut_puts_into_the_memory_disk_is_roots() {
     assert_eq!(with(&little, rule), ["pass"]);
 }
 
+/// The server can ask a program for keys, and what one says stands on no disk.
+/// systemd's own has them out of its records, and those are on this one.
+#[test]
+fn a_program_that_has_no_keys_to_give_leaves_an_answer() {
+    let rule = "login-keys-as-declared";
+    let asking = |program: &str| {
+        let little = good();
+        let line = format!("AuthorizedKeysCommand {program}\nAuthorizedKeysCommandUser root\n");
+        little.file("/usr/sbin/sshd", 0o755, server("9.9p1")).file(
+            "/etc/ssh/sshd_config",
+            0o600,
+            line,
+        );
+        little
+    };
+    assert_eq!(with(&asking("none"), rule), ["pass"]);
+    assert_eq!(with(&asking("/usr/bin/keys %u"), rule), ["not_answered"]);
+    let little = asking("/usr/bin/userdbctl ssh-authorized-keys %u");
+    assert_eq!(with(&little, rule), ["pass"]);
+    little.file("/etc/userdb/dev.user", 0o644, "{\"userName\":\"dev\"}");
+    assert_eq!(with(&little, rule), ["not_answered"]);
+}
+
 /// Keys in the settings of what sets a system up at its first start.
 #[test]
 fn a_key_that_somebody_gets_at_the_first_start_has_to_be_declared() {

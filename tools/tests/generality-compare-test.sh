@@ -248,6 +248,10 @@ make; layered; finding /etc/site.key /overlay/upper/etc/site.key; printf '1001\t
 expect "what is shown a second time is said to be" 0 "- twice: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/site.key"
 make; layered; finding /rom/etc/site.key
 expect "what is there under its second name alone is noticed" 1 "- OTHER: what the rules say: no-secrets-on-disk: only inside:  /rom/etc/site.key"
+make; layered; finding /overlay/upper/etc/site.key; printf '1001\t/overlay/upper/etc/site.key\t/overlay/upper/etc/site.key\n' >inside/answers/changed
+expect "what the start made is that under its second name alone, too" 0 "- new: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/site.key"
+make; layered; finding /overlay/upper/etc/site.key; printf '999\t/overlay/upper/etc/site.key\t/overlay/upper/etc/site.key\n' >inside/answers/changed
+expect "and what is older than the start is not" 1 "- OTHER: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/site.key"
 
 make; change inside/answers/settings 'protected_symlinks\t1' 'protected_symlinks\t0'
 expect "a setting that is not what a row held is noticed" 1 "- OTHER: settings of the running kernel: links: good outside, bad inside"

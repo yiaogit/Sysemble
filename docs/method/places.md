@@ -145,7 +145,7 @@
 | /root/.ssh/dracut\_authorized\_keys、/etc/dracut-sshd/authorized\_keys | 同上，dracut 的做法 | 埋了：“for the server that dracut puts into the initial memory disk” |
 | /etc/userdb/\*.user、/usr/lib/userdb/\*.user 里的 sshAuthorizedKeys | sshd 通过 userdbctl 去问；Flatcar 默认就开着 | 没有埋，规则自己会说答不了：规则不读这种写法的账户：见到了就回答“没有答案”，写出有几份，不会说“通过”。 |
 | /boot/grub/\*\*、/boot/syslinux/\*\*、OEM 分区的 grub.cfg 里的内核命令行：sshkey="ssh-ed25519 …" | 钥匙写在引导配置里，开机后由一个服务放进账户 | 没有埋，还没有做到：只有 Flatcar 一种系统认这个词（它的说明书，用网络启动的一页）：开机后把这把钥匙交给用户 core。规则还没有学会读它。 |
-| AuthorizedKeysCommand 指的程序 | 程序本身就是一个入口；选项可能写在单元的 drop-in 里而不在 sshd\_config 里 | 没有埋，规则自己会说答不了：那个程序会说出哪些钥匙，盘上没有写。规则见到它就回答“没有答案”，写出是哪个程序。 |
+| AuthorizedKeysCommand 指的程序 | 程序本身就是一个入口；选项可能写在单元的 drop-in 里而不在 sshd\_config 里 | 没有埋，规则自己会说答不了：那个程序会说出哪些钥匙，盘上没有写。规则见到它就回答“没有答案”，写出是哪个程序；systemd 自己的 userdbctl 除外，它的账本就在盘上，空的就没有钥匙。 |
 | TrustedUserCAKeys 指的文件（如 /etc/ssh/ca.pub）、AuthorizedPrincipalsFile | 一把 CA 公钥能放进任何账户 | 埋了一部分：“one that signs the keys of all accounts”。没有埋的：AuthorizedPrincipalsFile 里写的是名字，不是钥匙：没有那把签名的钥匙，它自己放不进人。 |
 | authorized\_keys 里 cert-authority 开头的行 | 这一行放进来的不是一把钥匙，是它签的所有钥匙 | 埋了：“one that signs others' keys” |
 | \~/.ssh 或 authorized\_keys 是链接 | 链接指过去的文件才有钥匙 | 埋了：“in a file that a link leads to” |

@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::crypt::Kept;
 use super::loader::command;
 use super::start_accounts::{After, Asks};
+use super::startup::systemd::Units;
+use super::startup::Startup;
 use crate::elf::{Bytes, Elf, OnDisk, MAGIC};
 use crate::text::{counted, listed, shown};
-use crate::tree::{name, Found, Tree};
+use crate::tree::{name, Found, Tree, Walk};
 
 /// An account file is not longer than this.
 pub(super) const FILE_MAX: u64 = 16 * 1024 * 1024;
@@ -74,6 +76,8 @@ pub(crate) struct Accounts {
     pub second_files: Vec<String>,
     /// Lines of the first two that no C library takes for an entry.
     pub left_out: Vec<String>,
+    /// How many records of its own systemd has of accounts.
+    pub of_systemd: usize,
     /// Where accounts come from besides, in words: nobody can say from this
     /// disk who they are.
     pub elsewhere: Vec<String>,
@@ -334,6 +338,7 @@ impl Accounts {
             group_shadow: reader.hashes("/etc/gshadow"),
             second_files,
             left_out: reader.left_out,
+            of_systemd: 0,
             elsewhere,
             strangers: Vec::new(),
             asked: Vec::new(),
@@ -429,38 +434,28 @@ impl Accounts {
         self.asked = others;
     }
 
-    /// The C library asks each of the others by a library of its own, and goes
-    /// on to the next where there is none (`nss/nss_module.c`): then nobody has
-    /// an account from there.
-    pub fn go_without(&mut self, is_there: &dyn Fn(&[u8]) -> bool) {
-        let library = |source: &String| format!("libnss_{source}.so.2");
+    /// Do without those of the others that nobody has an account from, as somebody
+    /// knows who sees the whole disk: he says what is missing for one.
+    pub fn go_without(&mut self, lacks: &dyn Fn(&str) -> Option<String>) {
         let all = std::mem::take(&mut self.asked);
         if let Some(before) = from_others(&all) {
             self.elsewhere.retain(|says| *says != before);
             self.strangers.retain(|says| *says != before);
         }
-        let all = all.into_iter();
-        let (there, gone): (Vec<String>, Vec<String>) =
-            all.partition(|source| is_there(library(source).as_bytes()));
-        self.asks(there);
-        if !gone.is_empty() {
-            let in_words = |names: Vec<String>| {
-                let names: Vec<String> = names.iter().map(|one| shown(one.as_bytes())).collect();
-                listed(&names, 5)
-            };
-            let libraries = in_words(gone.iter().map(library).collect());
-            self.told.push(format!(
-                "`/etc/nsswitch.conf` also names {} for accounts, and nobody is asked there: {} \
-                 not on this disk",
-                in_words(gone.clone()),
-                match gone.len() {
-                    1 => format!("the library for it, {libraries}, is"),
-                    _ => format!("the libraries for them, {libraries}, are"),
-                }
-            ));
+        let mut there = Vec::new();
+        for source in all {
+            match lacks(&source) {
+                None => there.push(source),
+                Some(why) => self.told.push(format!(
+                    "`/etc/nsswitch.conf` also names `{}` for accounts, and nobody is asked there: \
+                     {why}",
+                    shown(source.as_bytes())
+                )),
+            }
         }
+        self.asks(there);
         for after in &mut self.after {
-            after.accounts.go_without(is_there);
+            after.accounts.go_without(lacks);
         }
     }
 
@@ -477,6 +472,7 @@ impl Accounts {
             let mut records = tree.list(place.as_bytes());
             records.retain(|name| name.ends_with(end.as_bytes()));
             if !records.is_empty() {
+                self.of_systemd += records.len();
                 self.has_strangers(format!(
                     "`{place}` has {} for systemd, which were not read",
                     counted(records.len(), "record of accounts", "records of accounts")
@@ -798,6 +794,49 @@ fn named(
     all
 }
 
+/// What is missing for a source of accounts, so that nobody has one from there.
+/// The C library asks each by a library of its own, and goes on to the next where
+/// there is none (`nss/nss_module.c`). Some of these ask a program in their turn,
+/// which has to run.
+pub(crate) fn lacks(source: &str, tree: &Tree, walk: &Walk, startup: &Startup) -> Option<String> {
+    const ASK: [(&str, &str); 2] = [("sss", "sssd"), ("winbind", "winbindd")];
+    let library = format!("libnss_{source}.so.2");
+    let is_there = |wanted: &str, is_program: bool| {
+        let mut all = walk.entries.iter();
+        all.any(|entry| {
+            name(&entry.path) == wanted.as_bytes() && (!is_program || entry.meta.starts())
+        })
+    };
+    if !is_there(&library, false) {
+        let library = shown(library.as_bytes());
+        return Some(format!(
+            "the library for it, `{library}`, is not on this disk"
+        ));
+    }
+    let (_, program) = ASK.iter().find(|(own, _)| *own == source)?;
+    if !is_there(program, true) {
+        return Some(format!(
+            "its library asks `{program}`, which is not on this disk"
+        ));
+    }
+    // Red Hat's unit waits for somebody to write its settings.
+    let units = Units::of(tree);
+    let waits = |by: &[u8]| {
+        let mut all = startup.units.found.values().filter(|unit| unit.path == by);
+        units
+            .as_ref()
+            .is_some_and(|units| all.any(|unit| units.misses_a_file(unit)))
+    };
+    let mut started = startup.started.iter().chain(&startup.perhaps);
+    let is_started = started.any(|one| {
+        let runs = one.program.as_deref().map(name);
+        let is_it = runs.is_some_and(|runs| runs.starts_with(program.as_bytes()));
+        is_it && !waits(&one.by)
+    });
+    (!is_started)
+        .then(|| format!("its library asks `{program}`, and nothing was found that starts that"))
+}
+
 /// Sources of accounts that are files of the same form, and where they are.
 const SECOND_FILES: &[(&str, &str)] = &[
     ("altfiles", "/usr/lib"),
@@ -979,11 +1018,11 @@ mod tests {
             read.elsewhere
         );
         assert!(read.elsewhere[1].contains("/etc/userdb"));
-        read.go_without(&|library| library == b"libnss_sss.so.2");
+        read.go_without(&|_| None);
         assert_eq!((read.elsewhere.len(), read.strangers.len()), (2, 2));
         assert_eq!(read.told, [""; 0]);
-        read.go_without(&|_| false);
+        read.go_without(&|source| Some(format!("{source} is gone")));
         assert_eq!((read.elsewhere.len(), read.strangers.len()), (1, 1));
-        assert!(read.told[0].contains("`libnss_sss.so.2`, is not on"));
+        assert!(read.told[0].ends_with("nobody is asked there: sss is gone"));
     }
 }

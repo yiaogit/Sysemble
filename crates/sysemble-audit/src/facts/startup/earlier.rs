@@ -25,6 +25,8 @@ pub(super) struct Given<'g> {
     pub text: &'g [u8],
     pub root: &'g [u8],
     pub known: &'g Variables,
+    /// The words that the kernel is told, where it is known which these are.
+    pub line: Option<&'g [u8]>,
 }
 
 /// What came of one.
@@ -40,6 +42,10 @@ pub(super) struct Done {
     pub absent: BTreeMap<Vec<u8>, bool>,
     /// What could not be read of what it asked for.
     pub unseen: Vec<String>,
+    /// What it was told of the words for the kernel, when it asked for these,
+    /// and whether it reads them in a way that is not followed.
+    pub line: Option<Option<Vec<u8>>>,
+    pub line_is_lost: bool,
     /// How much it took of what a reader has for all of them.
     pub names: usize,
     pub steps: usize,
@@ -105,6 +111,7 @@ impl Earlier {
             kept.text == given.text
                 && kept.root == given.root
                 && kept.known.is_same(given.known)
+                && (kept.done.line.as_ref()).is_none_or(|line| line.as_deref() == given.line)
                 && (disk == Some(kept.disk) || !touched.any(|touched| kept.asked.is_about(touched)))
                 && kept.done.absent.iter().all(is_so_again)
         };

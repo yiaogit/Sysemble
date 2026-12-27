@@ -53,7 +53,7 @@ use crate::look::{Beside, Look};
 use crate::report::System;
 use crate::system::Arch;
 use crate::text::{cut, sentence, shown};
-use crate::tree::{join, name, split, within, Asked, Found, Later, Meta, Tree, Walk};
+use crate::tree::{join, split, within, Asked, Found, Later, Meta, Tree, Walk};
 
 /// Where containers and the like have their systems.
 const KEPT_THERE: &[&str] = &[
@@ -216,11 +216,7 @@ impl<'a> Facts<'a> {
         start_accounts::follow(tree, &startup.started, &mut accounts);
         start_accounts::by_the_first(&startup, &mut accounts);
         if !walk.damaged {
-            let is_there = |library: &[u8]| {
-                let mut all = walk.entries.iter();
-                all.any(|entry| name(&entry.path) == library)
-            };
-            accounts.go_without(&is_there);
+            accounts.go_without(&|source| accounts::lacks(source, tree, &walk, &startup));
         }
         let claims = Claims::read(tree, look.system.map_or(&[], |system| &system.components));
         let declared = look.system.and_then(|system| system.arch);

@@ -2258,3 +2258,154 @@ fn answers(little: &Little, rule: &str) -> Vec<String> {
         .map(|one| format!("{}: {}", one.what, one.why));
     found.chain([rule.outcome.as_str().to_string()]).collect()
 }
+
+/// A script that writes units may ask for a word on the kernel's line that keeps
+/// it from doing so: without the word it does. Another one waits for its word.
+/// Which words the kernel is told stands in the boot loader's files, so what a
+/// script asks about them has an answer.
+#[test]
+fn what_a_generator_asks_of_the_kernels_words_has_an_answer() {
+    let is_started = |body: &str, words: &str| {
+        let little = with_systemd();
+        little.tools();
+        little
+            .file(
+                "/boot/loader/entries/a.conf",
+                0o644,
+                format!("title A\nlinux /vmlinuz\noptions root=LABEL=x {words}\n"),
+            )
+            .file(
+                "/usr/lib/systemd/system-generators/own",
+                0o755,
+                format!("#!/bin/sh\n{body}\n"),
+            )
+            .file("/usr/lib/systemd/system/own.target", 0o644, "[Unit]\n")
+            .file(
+                "/usr/lib/systemd/system/own.service",
+                0o644,
+                "[Service]\nExecStart=/usr/sbin/telnetd -F -l /bin/sh\n",
+            )
+            .link(
+                "/etc/systemd/system/own.target.wants/own.service",
+                "/usr/lib/systemd/system/own.service",
+            )
+            .link("/usr/sbin/telnetd", "/bin/busybox");
+        let startup = crate::facts::startup::Startup::read(&little.tree);
+        startup.units.found.contains_key(&b"own.service"[..])
+    };
+    const LINK: &str =
+        "ln -snf /usr/lib/systemd/system/own.target \"$2/multi-user.target.wants/own.target\"";
+    let ways = |asks: &str| -> Vec<String> {
+        [
+            "grep -q own=yes /proc/cmdline && LINK",
+            "grep -q own=yes < /proc/cmdline && LINK",
+            "cat /proc/cmdline | grep -q own=yes && LINK",
+            "grep -qE '(^| )own=yes( |$)' /proc/cmdline && LINK",
+            "[ -n \"$(grep own=yes /proc/cmdline)\" ] && LINK",
+            "read line < /proc/cmdline\ncase \" $line \" in *\" own=yes \"*) LINK;; esac",
+            "line=$(cat /proc/cmdline)\ncase \" $line \" in *\" own=yes \"*) LINK;; esac",
+            "line=$(< /proc/cmdline)\ncase \" $line \" in *\" own=yes \"*) LINK;; esac",
+            "[ -r /proc/cmdline ] && read line < /proc/cmdline\ncase \"$line\" in *own=yes*) LINK;; esac",
+            "for word in $(cat /proc/cmdline); do case $word in own=yes) LINK;; esac; done",
+            "for word in $(cat /proc/cmdline); do [ \"$word\" = own=yes ] && go=1; done\n\
+             [ -n \"$go\" ] && LINK",
+            "go=no\nread line < /proc/cmdline\nfor word in $line; do case $word in own=yes) go=yes;; \
+             esac; done\nif [ $go = yes ]; then LINK; fi",
+            "read -r line < /proc/cmdline\n[ \"${line#*own=yes}\" != \"$line\" ] && LINK",
+            "grep -q own=yes /proc/cmdline || exit 0\nLINK",
+            "read line < /proc/cmdline\ncase \"$line\" in *own=yes*) ;; *) exit 0;; esac\nLINK",
+            "want() { read line < /proc/cmdline; case \"$line\" in *own=yes*) return 0;; esac; \
+             return 1; }\nif want; then LINK; fi",
+            // Nobody follows these: what waits for a word does nothing without it.
+            "sed 's/ /\\n/g' /proc/cmdline | grep -qx own=yes && LINK",
+            "awk '/own=yes/ { found = 1 } END { exit !found }' /proc/cmdline && LINK",
+            "while read line; do case \"$line\" in *own=yes*) LINK;; esac; done < /proc/cmdline",
+        ]
+        .map(|way| way.replace("LINK", asks))
+        .to_vec()
+    };
+    for way in ways(LINK) {
+        assert!(!is_started(&way, "quiet"), "{way}");
+        assert!(is_started(&way, "own=yes quiet"), "{way}");
+    }
+    for way in [
+        "grep -q own=no /proc/cmdline && exit 0\nLINK",
+        "if ! grep -q own=no /proc/cmdline; then LINK; fi",
+        "if grep -q own=no /proc/cmdline; then :; else LINK; fi",
+        "for word in $(cat /proc/cmdline); do [ \"$word\" = own=no ] && exit 0; done\nLINK",
+        "read line < /proc/cmdline\ncase \" $line \" in *\" own=no \"*) exit 0;; esac\nLINK",
+        "read line < /proc/cmdline\ncase \" $line \" in *\" own=no \"*) ;; *) LINK;; esac",
+        "go=yes\nread line < /proc/cmdline\nfor word in $line; do case $word in own=no) go=no;; esac; \
+         done\nif [ $go = yes ]; then LINK; fi",
+        "stop() { read line < /proc/cmdline; case \"$line\" in *own=no*) return 0;; esac; return 1; \
+         }\nif stop; then exit 0; fi\nLINK",
+        // cloud-init's, as it was up to its release 23: whether it does goes by
+        // more than the word.
+        "result=on\nread line < /proc/cmdline\nword=${line##* own=}\n[ \"$word\" = no ] && \
+         result=off\nif [ $result = on ]; then\n [ -e \"$2/x\" ] || LINK\nfi",
+    ] {
+        let way = way.replace("LINK", LINK);
+        assert!(is_started(&way, "quiet"), "{way}");
+    }
+}
+
+/// A function that says yes in one place and no at its end says one of both, and
+/// not what stands last.
+#[test]
+fn a_function_that_returns_in_two_places_says_one_of_both() {
+    let started = |body: &str| {
+        let little = with_systemd();
+        little.tools();
+        little
+            .file(
+                "/usr/lib/systemd/system/own.service",
+                0o644,
+                "[Service]\nExecStart=/usr/bin/own\n",
+            )
+            .link(
+                "/etc/systemd/system/multi-user.target.wants/own.service",
+                "/usr/lib/systemd/system/own.service",
+            )
+            .file("/usr/bin/own", 0o755, format!("#!/bin/sh\n{body}\n"))
+            .link("/usr/sbin/telnetd", "/bin/busybox");
+        let startup = crate::facts::startup::Startup::read(&little.tree);
+        let is_it = |one: &&crate::facts::startup::Started| {
+            let own = one.words.first();
+            own.is_some_and(|own| own.ends_with(b"telnetd"))
+        };
+        let only = |one: &crate::facts::startup::Started| {
+            one.only.as_deref().unwrap_or("each time").to_string()
+        };
+        let all: Vec<String> = startup.started.iter().filter(is_it).map(only).collect();
+        all.join("; ")
+    };
+    const DO: &str = "telnetd -l /bin/sh";
+    for asks in [
+        "[ -e /run/x ] && return 0\n return 1",
+        "read v < /run/x\n case \"$v\" in yes) return 0;; esac\n return 1",
+        "case \"$(cat /run/x)\" in yes) return 0;; *) return 1;; esac",
+        "if grep -q yes /run/x; then return 0; fi\n return 1",
+        "while read v; do [ \"$v\" = yes ] && return 0; done < /run/x\n return 1",
+        "for v in $(cat /run/x); do [ \"$v\" = yes ] && return 0; done\n return 1",
+        "inner() { [ -e /run/x ] && return 0; return 1; }\n inner",
+    ] {
+        for then in [
+            format!("if want; then {DO}; fi"),
+            format!("want && {DO}"),
+            format!("want || exit 0\n{DO}"),
+        ] {
+            let body = format!("want() {{\n {asks}\n}}\n{then}");
+            assert_eq!(started(&body), "only where `want` succeeds", "{body}");
+        }
+    }
+    // The same in both places.
+    let body = format!("want() {{\n [ -e /run/x ] && return 0\n return 0\n}}\nwant && {DO}");
+    assert_eq!(started(&body), "each time");
+    let body = format!("want() {{\n [ -e /run/x ] && return 1\n return 1\n}}\nwant && {DO}");
+    assert_eq!(started(&body), "");
+    // What was said before the function was called is of no account.
+    let body = format!(
+        "want() {{\n [ -e /run/x ] && return 0\n return 1\n}}\nwont() {{ return 1; }}\nwant\nwont || {DO}"
+    );
+    assert_eq!(started(&body), "each time");
+}

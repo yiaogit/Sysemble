@@ -95,6 +95,8 @@ pub(super) const SCRIPTS_OF_PACKAGES: List = List {
     words: "the same below `/var`, where they also keep the scripts that a package brings for \
             itself, and write down nowhere which ones these are; none of them is compiled",
     places: &[
+        "/var/db/pkg",
+        "/var/db/xbps",
         "/var/lib/dpkg",
         "/var/lib/opkg",
         "/var/lib/pacman",

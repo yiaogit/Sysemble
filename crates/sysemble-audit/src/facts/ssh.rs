@@ -2,9 +2,9 @@
 
 use super::search::Word;
 use super::startup::shell::MARK;
-use super::startup::{Started, Startup};
+use super::startup::{is_wrapped, Started, Startup};
 use crate::text::shown;
-use crate::tree::{join, name, split, tell, Found, Tree};
+use crate::tree::{join, made_later, name, split, tell, Found, Tree};
 
 const CONFIG_MAX: u64 = 16 * 1024 * 1024;
 const PROGRAM_MAX: u64 = 64 * 1024 * 1024;
@@ -123,15 +123,11 @@ impl Ssh {
     /// else than usual is known by its name.
     pub fn read(tree: &Tree, startup: &Startup, programs: &[&[u8]]) -> Ssh {
         let commands = |called: &'static str| {
-            startup.started.iter().filter(move |one| {
-                one.program.is_some()
-                    && one.words.iter().any(|word| name(word) == called.as_bytes())
-            })
+            let starts = move |one: &&Started| is_its_program(one, called);
+            startup.started.iter().filter(starts)
         };
-        let told = |called: &'static str| {
-            let one = move |one| Told::by(one, called).filter(|_| one.program.is_some());
-            startup.started.iter().filter_map(one)
-        };
+        let told =
+            |called: &'static str| commands(called).filter_map(move |one| Told::by(one, called));
         let usual = |called: &str| {
             PROGRAMS.iter().find_map(|directory| {
                 let there = tree.stat(format!("{directory}/{called}").as_bytes());
@@ -239,10 +235,19 @@ fn is_about_a_server(one: &Started) -> bool {
     UNITS.contains(&by) || one.words.iter().any(is_one)
 }
 
+/// Whether what a command starts is called so: `mkdir /run/sshd` only makes a
+/// directory of that name.
+fn is_its_program(one: &Started, called: &str) -> bool {
+    let is_one = |path: &[u8]| name(path) == called.as_bytes();
+    let own = one.words.iter().find(|word| !is_wrapped(word));
+    let program = one.program.as_deref();
+    program.is_some_and(|program| is_one(program) || own.is_some_and(|own| is_one(own)))
+}
+
 /// Why the server is not started each time, where every command that starts it
 /// says so.
 fn only_where(startup: &Startup, called: &str) -> Option<String> {
-    let starts = |one: &&Started| one.program.is_some() && Told::by(one, called).is_some();
+    let starts = |one: &&Started| is_its_program(one, called) && Told::by(one, called).is_some();
     let mut all = startup.started.iter().filter(starts).peekable();
     let first = all.peek()?.only.as_ref()?.to_string();
     all.all(|one| one.only.is_some()).then_some(first)
@@ -318,6 +323,58 @@ impl Told<'_> {
     }
 }
 
+/// Whether nobody gives a script this variable: it only asks for it, and so does
+/// all that it reads in. Scripts ask for one that a file of settings may have,
+/// and go on without that file. `$1` is given by who calls it.
+fn is_set_by_nobody(tree: &Tree, by: &[u8], word: &[u8]) -> bool {
+    const MOST: u64 = 1 << 20;
+    let word: Vec<u8> = word.iter().copied().filter(|b| *b != MARK).collect();
+    let own = word.strip_prefix(b"$").unwrap_or_default();
+    let own = own
+        .strip_prefix(b"{")
+        .and_then(|own| own.strip_suffix(b"}"))
+        .unwrap_or(own);
+    let is_of_a_name = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    if own.first().is_none_or(u8::is_ascii_digit) || !own.iter().all(is_of_a_name) {
+        return false;
+    }
+    let only_asks = |text: &[u8]| {
+        let mut places = text.windows(own.len()).enumerate();
+        places.all(|(at, part)| {
+            let (before, behind) = (&text[..at], &text[at + own.len()..]);
+            let is_whole = !before.last().is_some_and(is_of_a_name)
+                && !behind.first().is_some_and(is_of_a_name);
+            // `${OPTIONS:=-4}` gives it a value.
+            let asks = before.ends_with(b"$")
+                || before.ends_with(b"${")
+                    && !behind.starts_with(b"=")
+                    && !behind.starts_with(b":=");
+            part != own || !is_whole || asks
+        })
+    };
+    let Found::There(script) = tree.read(by, MOST) else {
+        return false;
+    };
+    // A unit says itself what it gives, and is no script.
+    if !script.starts_with(b"#!") || !only_asks(&script) {
+        return false;
+    }
+    let lines = script.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
+    let mut read_in = lines.filter_map(|line| {
+        let words = line
+            .split(|b| b" \t;&|".contains(b))
+            .filter(|word| !word.is_empty());
+        let mut words = words.skip_while(|word| ![&b"."[..], b"source"].contains(word));
+        words.nth(1)
+    });
+    read_in.all(|path| match tree.read(path, MOST) {
+        _ if !path.starts_with(b"/") || path.contains(&b'$') || made_later(path) => false,
+        Found::There(text) => only_asks(&text),
+        Found::Absent => true,
+        Found::Unread(_) => false,
+    })
+}
+
 fn open_ssh(
     tree: &Tree,
     server: &[u8],
@@ -363,7 +420,8 @@ fn open_ssh(
     let mut paths: Vec<(&[u8], Option<&Vec<u8>>)> = Vec::new();
     let mut lines = Vec::new();
     for one in &told {
-        if let Some(word) = &one.open {
+        let open = one.open.as_ref();
+        if let Some(word) = open.filter(|word| !is_set_by_nobody(tree, one.by, word)) {
             let says = "to the SSH server, and what that is only the running system knows";
             let says = format!("`{}` says `{}` {says}", shown(one.by), said(word));
             tell(unseen, says);
@@ -680,6 +738,32 @@ mod tests {
         let (first, unseen) = root("sshd\nsshd -p 23 -f /etc/own").unwrap();
         assert_eq!(first, "yes");
         assert!(unseen.contains("`/etc/own`"), "{unseen}");
+    }
+
+    /// OpenEmbedded's script makes the directory that the server wants first.
+    #[test]
+    fn a_directory_that_is_called_like_the_server_does_not_start_it() {
+        let ssh = |lines: &str| {
+            let little = started_by(lines);
+            for tool in ["mkdir", "chmod", "systemctl", "pidof"] {
+                little.file(format!("/usr/bin/{tool}").as_str(), 0o755, "\x7fELF");
+            }
+            read(&little)
+        };
+        let its = "mkdir /run/sshd\n chmod 0755 /run/sshd";
+        let lines = format!("if [ ! -d /run/sshd ]; then\n {its}\nfi\nsshd -D");
+        assert_eq!(ssh(&lines).open_ssh.unwrap().only, None);
+        let lines =
+            format!("[ -e /run/x ] || exit 0\nif [ ! -d /run/sshd ]; then\n {its}\nfi\nsshd -D");
+        let only = ssh(&lines).open_ssh.unwrap().only.unwrap();
+        assert!(only.contains("`[ -e /run/x ]` succeeds"), "{only}");
+        // Neither is one of these a server, where there is none.
+        let little = Little::new();
+        little
+            .file("/bin/sh", 0o755, "")
+            .file("/sbin/init", 0o755, "#!/bin/sh\nsystemctl restart sshd\n")
+            .file("/usr/bin/systemctl", 0o755, "\x7fELF");
+        assert!(read(&little).open_ssh.is_none());
     }
 
     /// Alpine has it built in three ways, and starts the one that is there.

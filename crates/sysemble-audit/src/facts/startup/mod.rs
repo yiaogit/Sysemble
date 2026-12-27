@@ -193,13 +193,13 @@ const SCRIPT: usize = 64;
 /// ten thousand commands. A text can have itself done again and again:
 /// `a='eval "$a"; eval "$a"'`.
 const TEXT_MAX: usize = 32 * 1024 * 1024;
-const COMMANDS_MAX: usize = 100_000;
+const COMMANDS_MAX: usize = 200_000;
 /// And so many names of files are looked at for all patterns together, where a
 /// large system needs some ten thousand.
 const NAMES_MAX: usize = 100_000;
 /// What going through all scripts may cost, in letters: loops and functions are
 /// gone through again and again. A large system needs some million.
-const STEPS_MAX: usize = 100_000_000;
+const STEPS_MAX: usize = 200_000_000;
 /// One script is read again for so many other words that it is given, and only
 /// as long as that has not cost more than this, in the same letters. After that
 /// it is read once more, for any words. But so many are read at the start
@@ -545,6 +545,9 @@ pub(crate) struct Startup {
     pub first: First,
     /// What the kernel is told, which decides on some of this.
     pub kernel_line: Arc<KernelLines>,
+    /// The scripts that read the words for the kernel in a way that is not
+    /// followed.
+    pub asks_the_kernel: BTreeSet<Vec<u8>>,
     pub started: Vec<Started>,
     /// What files say that nobody was found to read: [`Started::only_if`].
     pub perhaps: Vec<Started>,
@@ -662,6 +665,7 @@ impl Startup {
             commands: 0,
             names: NAMES_MAX,
             handed: 0,
+            line: None,
             accounts: None,
             applets: None,
             only_perhaps: false,
@@ -676,6 +680,8 @@ impl Startup {
             done: BTreeSet::new(),
             perhaps: Vec::new(),
         };
+        let words = reader.found.kernel_line.words_for_sure();
+        reader.line = words.map(|words| words.join(" ").into_bytes());
         reader.told_before();
         reader.told_of_another_root();
         reader.in_front_of_all();
@@ -814,6 +820,8 @@ struct Reader<'a> {
     commands: usize,
     /// How many of [`NAMES_MAX`] are left.
     names: usize,
+    /// The words that the kernel is told, when it is known which these are.
+    line: Option<Vec<u8>>,
     /// How much scripts got from those that start them, in letters.
     handed: usize,
     /// The accounts with what is needed of them here, once they are asked for.
@@ -1068,6 +1076,9 @@ struct OnDisk<'r> {
     names: Cell<usize>,
     steps: Cell<usize>,
     unseen: RefCell<Vec<String>>,
+    line: Option<&'r [u8]>,
+    asks_for_the_line: Cell<bool>,
+    line_is_lost: Cell<bool>,
 }
 
 impl OnDisk<'_> {
@@ -1104,6 +1115,10 @@ impl shell::Disk for OnDisk<'_> {
     }
 
     fn is(&self, sign: u8, path: &[u8]) -> Option<bool> {
+        if path == shell::LINE && self.root.is_empty() && b"efrs".contains(&sign) {
+            // There, and without a size.
+            return Some(sign != b's');
+        }
         let Some((real, meta)) = stat_below(self.tree, self.root, path) else {
             return self.is_never_there(path).then_some(false);
         };
@@ -1148,6 +1163,24 @@ impl shell::Disk for OnDisk<'_> {
     fn is_known(&self, function: &[u8]) -> bool {
         let is = |known: &&str| known.as_bytes() == function;
         WRAPPERS.iter().any(is) || OF_OPENWRT.iter().any(is)
+    }
+
+    fn told(&self, file: &[u8]) -> Option<Vec<u8>> {
+        self.asks_for_the_line.set(true);
+        let line = self.line?;
+        let mut words = line.split(|b| *b == b' ');
+        Some(match file {
+            shell::LINE => line.to_vec(),
+            shell::FIPS => match words.any(|word| word == b"fips=1") {
+                true => b"1".to_vec(),
+                false => b"0".to_vec(),
+            },
+            _ => return None,
+        })
+    }
+
+    fn line_is_lost(&self) {
+        self.line_is_lost.set(true);
     }
 
     fn leaves_out(&self) -> bool {
@@ -1228,6 +1261,9 @@ impl<'a> Reader<'a> {
         if !said.done.is_whole {
             self.not_read(by, "has more commands in it than are read");
         }
+        if said.done.line_is_lost {
+            self.found.asks_the_kernel.insert(by.to_vec());
+        }
         said
     }
 
@@ -1238,11 +1274,12 @@ impl<'a> Reader<'a> {
         if self.text > TEXT_MAX || self.commands > COMMANDS_MAX {
             return Said::default();
         }
-        let root = self.root.clone();
+        let (root, line) = (self.root.clone(), self.line.clone());
         let given = Given {
             text,
             root: &root,
             known,
+            line: line.as_deref().filter(|_| root.is_empty()),
         };
         let has_room = |done: &Arc<Done>| done.steps <= self.steps && done.names <= self.names;
         let done = self.earlier.again(self.of_the_disk, given, self.makes);
@@ -1270,6 +1307,9 @@ impl<'a> Reader<'a> {
             names: Cell::new(self.names),
             steps: Cell::new(self.steps),
             unseen: RefCell::default(),
+            line: given.line,
+            asks_for_the_line: Cell::default(),
+            line_is_lost: Cell::default(),
         };
         let mut known = given.known.clone();
         let look = || shell::read(given.text, &mut known, Some(&disk));
@@ -1280,6 +1320,8 @@ impl<'a> Reader<'a> {
             known,
             absent: disk.absent.take(),
             unseen: disk.unseen.take(),
+            line: (disk.asks_for_the_line.get()).then(|| given.line.map(<[u8]>::to_vec)),
+            line_is_lost: disk.line_is_lost.get(),
             names: self.names - disk.names.get(),
             steps: self.steps - disk.steps.get(),
         });
@@ -2251,7 +2293,7 @@ impl<'a> Reader<'a> {
             return;
         };
         self.found.ways.insert(Way::Units);
-        units.told = self.words_for_sure();
+        units.told = self.found.kernel_line.words_for_sure();
         units.defaults = self.in_front_of_units();
         let run = self.told_to_systemd(&mut units);
         let units = Rc::new(units);
@@ -2392,7 +2434,8 @@ impl<'a> Reader<'a> {
                     "user-generators" => Words::unknown(),
                     _ => Words::none(),
                 };
-                let known = Variables::new().given(words, Some(b"/".to_vec()));
+                let known = Variables::new().of_a_service();
+                let known = known.given(words, Some(b"/".to_vec()));
                 self.script(&path, how, &known, 0);
                 self.called.insert(name(&path).to_vec());
                 if !self.is_a_program(&real) {
@@ -2448,7 +2491,19 @@ impl<'a> Reader<'a> {
             return;
         };
         let waits = waits_for_a_word(&bytes, &self.found.kernel_line);
-        if waits && self.words_for_sure().is_some() {
+        if waits && self.line.is_some() {
+            // None of its words is there. What it links then does not wait for
+            // one: a word can also be there to stop it.
+            let its = self.found.started.iter().filter(|one| one.by == script);
+            let is_a_link =
+                |one: &&Started| one.words.first().is_some_and(|own| name(own) == b"ln");
+            let is_followed = !self.found.asks_the_kernel.contains(script);
+            let links = its.filter(|one| is_a_link(one) && is_followed);
+            let linked = links.flat_map(|one| one.words[1..].iter().map(|word| name(word)));
+            let linked = linked.filter(|unit| units.has(unit)).map(<[u8]>::to_vec);
+            for unit in linked.collect::<BTreeSet<_>>() {
+                self.ask(unit, How::root());
+            }
             return;
         }
         let part = |b: &u8| b.is_ascii_alphanumeric() || b"@:_.\\-".contains(b);
