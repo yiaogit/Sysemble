@@ -29,6 +29,7 @@ const SIZES: usize = 16 + 4 * 7;
 
 pub struct Heap {
     is_shared_out: AtomicBool,
+    for_all: [ForAll; SIZES],
 }
 
 impl Heap {
@@ -37,6 +38,12 @@ impl Heap {
     pub const fn new() -> Heap {
         Heap {
             is_shared_out: AtomicBool::new(false),
+            for_all: [const {
+                ForAll {
+                    is_taken: AtomicBool::new(false),
+                    first: UnsafeCell::new(null_mut()),
+                }
+            }; SIZES],
         }
     }
 
@@ -97,13 +104,6 @@ struct ForAll {
 // `is_taken` on and has not turned it off yet.
 unsafe impl Sync for ForAll {}
 
-static FOR_ALL: [ForAll; SIZES] = [const {
-    ForAll {
-        is_taken: AtomicBool::new(false),
-        first: UnsafeCell::new(null_mut()),
-    }
-}; SIZES];
-
 impl ForAll {
     fn with<T>(&self, what: impl FnOnce(&mut *mut Free) -> T) -> T {
         let take = || {
@@ -159,11 +159,11 @@ fn batch_of(size: usize) -> usize {
 
 impl Thread {
     /// Something of this size, or null when the system has nothing left.
-    fn take(&self, index: usize, size: usize) -> *mut u8 {
+    fn take(&self, for_all: &ForAll, index: usize, size: usize) -> *mut u8 {
         let own = &self.own[index];
         let mut first = own.first.get();
         if first.is_null() {
-            first = FOR_ALL[index].with(|all| {
+            first = for_all.with(|all| {
                 let batch = *all;
                 if !batch.is_null() {
                     // SAFETY: what is in this list is free and was written by
@@ -206,7 +206,7 @@ impl Thread {
 
     /// Keep this, which has room for `size` bytes, lies at a multiple of 16 and
     /// is nobody's any more.
-    fn give(&self, there: *mut u8, index: usize, size: usize) {
+    fn give(&self, for_all: &ForAll, there: *mut u8, index: usize, size: usize) {
         let own = &self.own[index];
         let free: *mut Free = there.cast();
         // SAFETY: it is free and has room for 16 bytes at least, which is what
@@ -228,7 +228,7 @@ impl Thread {
         own.many.set(own.many.get() - batch);
         // SAFETY: nobody else knows of the batch until it is in the list.
         unsafe { (*last).next = null_mut() };
-        FOR_ALL[index].with(|all| {
+        for_all.with(|all| {
             // SAFETY: as before.
             unsafe { (*free).batch = *all };
             *all = free;
@@ -249,7 +249,7 @@ unsafe impl GlobalAlloc for Heap {
         match size_of(&layout) {
             None => System.alloc(layout),
             Some((index, size)) if self.is_shared_out() => {
-                THREAD.with(|thread| thread.take(index, size))
+                THREAD.with(|thread| thread.take(&self.for_all[index], index, size))
             }
             Some((_, size)) => System.alloc(as_large_as_here(size)),
         }
@@ -259,7 +259,7 @@ unsafe impl GlobalAlloc for Heap {
         match size_of(&layout) {
             None => System.dealloc(there, layout),
             Some((index, size)) if self.is_shared_out() => {
-                THREAD.with(|thread| thread.give(there, index, size));
+                THREAD.with(|thread| thread.give(&self.for_all[index], there, index, size));
             }
             Some((_, size)) => System.dealloc(there, as_large_as_here(size)),
         }
@@ -329,16 +329,20 @@ mod tests {
         for (size, align) in [(LARGEST + 1, 8), (1 << 20, 16), (8, 32), (100, 4096)] {
             assert_eq!(size_of(&layout(size, align)), None);
         }
-        let heap = Heap::new();
-        heap.has_many_threads();
-        let kept = || THREAD.with(|one| one.own.iter().map(|own| own.many.get()).sum::<usize>());
-        let before = kept();
-        for (size, align) in [(LARGEST + 1, 8), (1 << 20, 16), (8, 32), (100, 4096)] {
-            mine(&heap, layout(size, align), 1).gone(&heap);
-            assert_eq!(kept(), before);
-        }
-        mine(&heap, layout(LARGEST, 16), 1).gone(&heap);
-        assert_eq!(kept(), before + 1);
+        // In a thread that has nothing yet.
+        let in_a_thread = || {
+            let heap = Heap::new();
+            heap.has_many_threads();
+            let kept =
+                || THREAD.with(|one| one.own.iter().map(|own| own.many.get()).sum::<usize>());
+            for (size, align) in [(LARGEST + 1, 8), (1 << 20, 16), (8, 32), (100, 4096)] {
+                mine(&heap, layout(size, align), 1).gone(&heap);
+                assert_eq!(kept(), 0);
+            }
+            mine(&heap, layout(LARGEST, 16), 1).gone(&heap);
+            assert_eq!(kept(), 1);
+        };
+        std::thread::scope(|scope| scope.spawn(in_a_thread).join()).expect("it went well");
     }
 
     struct Mine {
@@ -466,7 +470,6 @@ mod tests {
     fn what_one_thread_gives_back_another_gets() {
         let heap = &Heap::new();
         heap.has_many_threads();
-        // No other test asks for this size.
         let size = layout(27_000, 8);
         let some = || -> HashSet<usize> {
             let all: Vec<Mine> = (0..64).map(|mark| mine(heap, size, mark)).collect();
