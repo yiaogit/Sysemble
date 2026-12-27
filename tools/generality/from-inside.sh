@@ -148,9 +148,9 @@ if [ -n "${DIRECT:-}" ] || ! has_loader; then
   number=$(jq -r '.root // ""' "$about")
   set -- "$@" -kernel "$work/kernel" -append "root=/dev/vda${number#0} rw console=tty0 console=ttyS0 console=ttyAMA0"
   [ ! -s "$work/first-files" ] || set -- "$@" -initrd "$work/first-files"
-  # The firmware for this processor only starts what is a program for it (MZ).
-  # Another kernel is one that the emulator starts by itself.
-  if [ "$machine" = aarch64 ] && [ "$(head -c 2 "$work/kernel" | tr -d '\0')" != MZ ]; then code=""; fi
+  # The emulator can start one for this processor by itself. With the firmware
+  # in between that of the reference of OpenEmbedded says nothing at all.
+  [ "$machine" != aarch64 ] || code=""
 fi
 if [ -n "$code" ]; then
   set -- "$@" -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" -drive "if=pflash,format=raw,unit=1,file=$work/vars.fd"

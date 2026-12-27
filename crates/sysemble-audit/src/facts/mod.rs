@@ -31,6 +31,7 @@ pub(crate) mod startup;
 pub(crate) mod sysctl;
 pub(crate) mod tmpfiles;
 pub(crate) mod uci;
+mod unpackers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

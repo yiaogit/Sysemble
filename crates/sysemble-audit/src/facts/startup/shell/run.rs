@@ -20,6 +20,7 @@ use super::syntax::{number, Arm, Document, How, Joined, Kind, List, Loop, Node, 
 use super::syntax::{Parser, Part, Pipe, Seen, Set, Statement, Word};
 use super::variables::{Changed, Function, Value, Variables, Words};
 use super::{assigned, unmarked, whole, Command, Joint, COMMANDS_MAX, MARK};
+use crate::facts::start_names::is_new;
 use crate::text::{has_pattern, shown};
 use crate::tree::{name, split};
 
@@ -1869,8 +1870,16 @@ impl<'a> Runner<'a> {
     }
 
     fn goes_to(&mut self, how: &[u8], to: Option<&Field>) -> Option<bool> {
-        let to = to.filter(|to| how != b"popd" && to.text != b"-" && !to.text.contains(&MARK));
-        let to = to.and_then(|to| whole(&to.text, self.known.went.as_deref()));
+        let to = to.filter(|to| how != b"popd" && to.text != b"-");
+        let to = to.and_then(|to| match to.text.contains(&MARK) {
+            // A directory that was only made for this is no other one, and
+            // where it is not said it lies with what is kept for a while.
+            true => {
+                let is_new = to.text.starts_with(&[MARK]) && is_new(&to.text);
+                is_new.then(|| [b"/tmp/", &to.text[..]].concat())
+            }
+            false => whole(&to.text, self.known.went.as_deref()),
+        });
         let is_there = to.as_ref().and_then(|to| self.disk?.is(b'd', to));
         self.known.went = to;
         is_there.filter(|is_there| *is_there)

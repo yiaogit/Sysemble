@@ -10,6 +10,7 @@ use super::start_names::{can_be_here, is_harmless, path_of};
 use super::startup::made::{What, Written};
 use super::startup::shell::{unmarked, At, MARK};
 use super::startup::Started;
+use super::unpackers::{fills, Fills};
 use crate::text::has_pattern;
 use crate::tree::{join, made_later, name, split, within, Tree};
 
@@ -149,7 +150,7 @@ pub(super) fn targets(started: &[Started]) -> Targets {
         }
         let plain: Vec<&Vec<u8>> = rest.iter().filter(|word| !word.starts_with(b"-")).collect();
         match program {
-            b"cp" | b"mv" | b"ln" | b"install" | b"rsync" => {
+            b"cp" | b"mv" | b"ln" | b"install" | b"rsync" | b"scp" => {
                 let Some((into, sources)) = plain.split_last() else {
                     continue;
                 };
@@ -179,20 +180,20 @@ pub(super) fn targets(started: &[Started]) -> Targets {
                 }
             }
             _ => {
-                let unpacks = OTHERS.iter().any(|(own, _)| own.as_bytes() == program)
-                    || [&b"tar"[..], b"cpio"].contains(&program);
+                let own: Vec<&[u8]> = rest.iter().map(Vec::as_slice).collect();
+                let fills = fills(program, &own);
                 let values = rest.iter().filter_map(|word| {
                     let sign = word.iter().position(|b| *b == b'=')?;
                     Some(&word[sign + 1..])
                 });
                 let paths = plain.iter().map(|word| &word[..]).chain(values);
                 for path in paths.filter_map(place) {
-                    if path == b"/" && !unpacks {
+                    if path == b"/" && fills == Fills::None {
                         continue;
                     }
                     all.made.push(Target::Below(path));
                 }
-                if unpacks {
+                if fills == Fills::Here {
                     all.made
                         .extend(went.map(|went| Target::Below(went.to_vec())));
                 }

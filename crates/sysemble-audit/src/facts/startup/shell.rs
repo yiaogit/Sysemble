@@ -12,6 +12,7 @@ mod options;
 mod run;
 mod sums;
 mod syntax;
+mod twice;
 mod variables;
 
 use std::sync::Arc;
@@ -19,12 +20,13 @@ use std::sync::Arc;
 pub(crate) use self::line::{FIPS, LINE};
 use self::run::Runner;
 pub(crate) use self::run::{is_of_the_shell, Disk};
+pub(crate) use self::twice::first_and_last;
 pub(crate) use self::variables::{Variables, Words, UNKNOWN};
 use crate::facts::start_names::plain;
 
 /// What stands around a command, for whoever asks where the text goes that it
 /// puts out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Joint {
     /// `|`: what comes next reads what came out last.
     Pipe,
@@ -38,7 +40,7 @@ pub(crate) enum Joint {
 }
 
 /// How a command writes to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Goes {
     pub at: At,
     /// What it puts out goes there, and not only what it has to say about how
@@ -47,7 +49,7 @@ pub(crate) struct Goes {
 }
 
 /// Where in a file it writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum At {
     /// `>`: the file is made empty first.
     New,
@@ -69,7 +71,7 @@ impl At {
 }
 
 /// One command: its words, and the files it writes to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Command {
     pub words: Vec<Vec<u8>>,
     /// The same with what only the running system knows between zero bytes:
@@ -969,7 +971,8 @@ mod tests {
             let mut known = Variables::new().given(Words::none(), Some(b"/".to_vec()));
             let found = super::read(script.as_bytes(), &mut known, None).0;
             let last = found.last().unwrap().went.clone();
-            last.map_or("?".to_string(), |went| crate::text::shown(&went))
+            let went = last.map(|went| String::from_utf8(went).unwrap());
+            went.map_or("?".to_string(), |went| went.replace('\0', ""))
         };
         for (script, wanted) in [
             ("a", "/"),
@@ -977,6 +980,10 @@ mod tests {
             ("cd /etc/../srv/; cd x; a", "/srv/x"),
             ("(cd /etc); a", "/"),
             ("cd $X; a", "?"),
+            ("cd $(mktemp -d); a", "/tmp/$(mktemp -d)"),
+            ("d=$(mktemp -d)/x; cd $d/y; a", "/tmp/$(mktemp -d)/x/y"),
+            ("d=$(mktemp -d); cd $d; cd /etc; a", "/etc"),
+            ("cd /srv/$X; a", "?"),
             ("cd /etc; cd -; a", "?"),
             ("b && cd /etc; a", "?"),
         ] {

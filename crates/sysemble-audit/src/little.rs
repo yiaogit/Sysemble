@@ -362,7 +362,7 @@ impl Little {
     /// The programs that scripts use, where they are not there: a command that is
     /// nowhere on the disk does nothing.
     pub fn tools(&self) -> &Little {
-        const NAMES: &str = "awk basename cat chmod chown cmp cp crontab curl cut date dd deluser \
+        const NAMES: &str = "awk basename cat chmod chown cmp cp cpio crontab curl cut date dd deluser \
             dirname ex find gawk gpasswd grep groupadd head id install ln ls mkdir mktemp mount \
             mv newusers own-tool patch perl printf python3 readlink rm rsync sed sort systemctl \
             tail tar tee touch tr umount uname unsquashfs unzip useradd userdel usermod wget \

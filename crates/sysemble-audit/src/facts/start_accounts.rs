@@ -34,6 +34,7 @@ use super::start_names::{self, Named};
 pub(super) use super::startup::shell::MARK;
 use super::startup::shell::{unmarked, At, Joint};
 use super::startup::{is_wrapped, Holds, Started, Startup};
+use super::unpackers::{fills, Fills};
 use crate::sed;
 use crate::text::{cut_name, has_pattern, shown};
 use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
@@ -352,6 +353,12 @@ pub(crate) const COMMANDS: &[(&str, &[Asks])] = &[
     ("(cd /srv; own-tool passwd)", NOTHING),
     ("own-tool /etc/passwdqc.conf /etc/default/$1", NOTHING),
     ("tar xzf $1 -C /", EVERYTHING),
+    // ---- What is unpacked goes where the options say, or nowhere.
+    ("cpio --extract --make-directories < $1", EVERYTHING),
+    ("cd $(mktemp -d); cpio -idm < $1", NOTHING),
+    ("cpio -i --to-stdout < $1", NOTHING),
+    ("tar -xOzf $1", NOTHING),
+    ("tar -tzf $1 -C /", NOTHING),
     // ---- The functions of OpenWrt's scripts.
     ("user_add $1 1005", SOMEBODY),
     ("user_add late $1", ANY_NUMBER),
@@ -1906,32 +1913,17 @@ impl Work<'_> {
     /// Where something is unpacked over the system: what is in an archive that
     /// lies there is not looked at.
     pub fn unpacks(&self, program: &[u8], words: &[&[u8]], one: &Started) -> Option<Vec<u8>> {
-        let first = words.first().copied().unwrap_or_default();
-        let letters = first.strip_prefix(b"-").unwrap_or(first);
-        let unpacks = match program {
-            b"tar" => {
-                (!first.starts_with(b"--") && letters.contains(&b'x'))
-                    || words
-                        .iter()
-                        .any(|word| [&b"--extract"[..], b"--get", b"-x"].contains(word))
-            }
-            _ => words.iter().any(|word| {
-                word.starts_with(b"-") && !word.starts_with(b"--") && word.contains(&b'i')
-            }),
+        let into = match fills(program, words) {
+            Fills::None => return None,
+            Fills::Here => one.went.as_deref().unwrap_or(b"/"),
+            Fills::Told(into) => into,
         };
         let archive = words.iter().find(|word| {
             word.starts_with(b"/") && !word.ends_with(b"/") && self.tree.directory(word).is_none()
         });
         let there = archive.map(|path| self.tree.stat(path).is_some());
-        let mut pairs = words.windows(2);
-        let told = pairs.find(|two| two[0] == b"-C").map(|two| two[1]);
-        let long = words
-            .iter()
-            .find_map(|word| word.strip_prefix(b"--directory="));
-        let went = one.went.as_deref();
-        let into = told.or(long).or(went).unwrap_or(b"/");
         let over = [&b"/"[..], b"/etc", b"/etc/", b"/."].contains(&into);
-        (unpacks && over && there != Some(false)).then(|| into.to_vec())
+        (over && there != Some(false)).then(|| into.to_vec())
     }
 }
 
@@ -2094,12 +2086,14 @@ mod tests {
         let (after, said) = followed(&pipe(200), WORK_MAX);
         assert!(after == 0 && said.len() == 1, "{said:?}");
         // A file that is twice as long each time.
-        let lines = "cat /tmp/a /tmp/a > /tmp/b\ncat /tmp/b /tmp/b > /tmp/a\n".repeat(20);
-        let grows = format!("echo x::0:0 > /tmp/a\n{lines}cat /tmp/a > /etc/passwd");
+        let line = |at: usize| format!("cat /tmp/{at} /tmp/{at} > /tmp/{}\n", at + 1);
+        let lines: String = (0..40).map(line).collect();
+        let grows = format!("echo x::0:0 > /tmp/0\n{lines}cat /tmp/40 > /etc/passwd");
         let (after, said) = followed(&grows, WORK_MAX);
         assert!(after == 0 && said.len() == 1, "{said:?}");
         // What is left over when all may cost no more.
-        let many = "passwd -d root\npasswd -l root\n".repeat(20);
+        let twice = |at: usize| format!("passwd -d root > /tmp/{at}\npasswd -l root > /tmp/{at}\n");
+        let many: String = (0..20).map(twice).collect();
         assert_eq!(followed(&many, WORK_MAX).1, Vec::<String>::new());
         let (_, said) = followed(&many, 3000);
         assert!(said[0].contains("than were followed"), "{said:?}");

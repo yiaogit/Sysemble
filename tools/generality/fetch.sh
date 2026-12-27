@@ -55,6 +55,39 @@ clean() {
 trap clean EXIT
 
 page() { curl -fsSL --retry 3 --retry-delay 2 -m 60 "$1"; }
+# Some servers are far away and give each connection little: a large file comes
+# in eight parts at once, and each goes on where it was cut off.
+whole() { # url file
+  local url=$1 file=$2 size part each begin end want have running="" all=()
+  size=$(curl -fsSIL --retry 3 -m 60 "$url" | tr -d '\r' | awk '
+    tolower($1) == "content-length:" {size = $2}
+    tolower($1) == "accept-ranges:" {ranges = $2}
+    END {if (ranges == "bytes") print size}') || true
+  if [ "${size:-0}" -lt 100000000 ]; then
+    curl -fSL --retry 3 --retry-delay 2 -sS -m 3000 -o "$file" "$url"
+    return
+  fi
+  each=$((size / 8 + 1))
+  for part in 0 1 2 3 4 5 6 7; do
+    begin=$((part * each)) end=$(((part + 1) * each - 1))
+    [ "$end" -lt "$size" ] || end=$((size - 1))
+    want=$((end - begin + 1))
+    all+=("$file.$part")
+    (
+      : >"$file.$part"
+      for _ in 1 2 3 4 5 6; do
+        have=$(stat -c %s "$file.$part")
+        [ "$have" -lt "$want" ] || break
+        curl -fsSL -m 1500 -r "$((begin + have))-$end" "$url" >>"$file.$part" || sleep 2
+      done
+      [ "$(stat -c %s "$file.$part")" -eq "$want" ]
+    ) &
+    running="$running $!"
+  done
+  for part in $running; do wait "$part" || die "a part of $url did not come"; done
+  cat "${all[@]}" >"$file"
+  rm "${all[@]}"
+}
 # The last of the names in a directory's page that match.
 last() { page "$1" | grep -oE "$2" | sort -uV | tail -1; }
 need() { command -v "$1" >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$2" >/dev/null; }; }
@@ -174,7 +207,7 @@ esac
 
 file=$work/${url##*/}
 printf 'fetch: %s %s: %s\n' "$system" "$version" "$url"
-curl -fSL --retry 3 --retry-delay 2 -sS -m 3000 -o "$file" "$url"
+whole "$url" "$file"
 download=$(sha256sum "$file" | cut -c1-64)
 [ -z "$expected" ] || [ "$download" = "$expected" ] || die "the download is not what the index says it is"
 

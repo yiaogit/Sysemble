@@ -239,9 +239,11 @@ fn is_about_a_server(one: &Started) -> bool {
 /// directory of that name.
 fn is_its_program(one: &Started, called: &str) -> bool {
     let is_one = |path: &[u8]| name(path) == called.as_bytes();
-    let own = one.words.iter().find(|word| !is_wrapped(word));
+    let is_said = || one.words.iter().any(|word| is_one(word));
+    let own = || one.words.iter().find(|word| !is_wrapped(word));
     let program = one.program.as_deref();
-    program.is_some_and(|program| is_one(program) || own.is_some_and(|own| is_one(own)))
+    program
+        .is_some_and(|program| is_one(program) || is_said() && own().is_some_and(|own| is_one(own)))
 }
 
 /// Why the server is not started each time, where every command that starts it

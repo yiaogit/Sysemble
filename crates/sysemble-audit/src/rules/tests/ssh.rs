@@ -513,6 +513,7 @@ fn a_line_about_what_nobody_uses_is_no_defect() {
 fn what_nobody_gives_the_server_is_no_open_question() {
     let unseen = |unit: &str, settings: Option<&str>| {
         let little = ways::systemd();
+        little.tools();
         ways::enabled(&little, unit);
         little.file("/usr/sbin/sshd", 0o755, server("9.9p1")).file(
             "/etc/ssh/sshd_config",
@@ -548,6 +549,22 @@ fn what_nobody_gives_the_server_is_no_open_question() {
         "EnvironmentFile=-/run/sshd\n",
     ] {
         assert!(unseen(&format!("{makes}{FILE}"), None), "{makes}");
+    }
+    // What only looks into an archive, or fills a directory of its own, puts
+    // nothing there.
+    let unpacks = |line: &str| format!("ExecStartPre=/bin/sh -c '{line}'\n{FILE}");
+    for (line, wanted) in [
+        ("cpio -id < /srv/x", true),
+        ("cpio -i --to-stdout < /srv/x", false),
+        ("cpio -it < /srv/x", false),
+        ("d=$$(mktemp -d); cd $$d; cpio -id < /srv/x", false),
+        ("unsquashfs -d /srv/y /srv/x", false),
+        ("unsquashfs -f -d /etc /srv/x", true),
+        ("tar -xf /srv/x", true),
+        ("tar -xf /srv/x -C /srv", false),
+        ("tar -xOf /srv/x", false),
+    ] {
+        assert_eq!(unseen(&unpacks(line), None), wanted, "{line}");
     }
     assert!(unseen("ExecStart=/usr/sbin/sshd -D $INVOCATION_ID\n", None));
     assert!(unseen(

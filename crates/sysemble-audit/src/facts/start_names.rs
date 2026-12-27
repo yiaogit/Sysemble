@@ -130,7 +130,11 @@ pub(super) fn can_be_here(path: &[u8]) -> Option<&[u8]> {
     (!is_new(mark)).then_some(rest)
 }
 
-fn is_new(mark: &[u8]) -> bool {
+/// Whether what is not known in this is a directory that was only made then.
+/// `$(mktemp -d)/x`
+pub(super) fn is_new(path: &[u8]) -> bool {
+    let mark = path.strip_prefix(&[MARK]).unwrap_or(path);
+    let mark = mark.split(|b| *b == MARK).next().unwrap_or_default();
     mark.windows(6).any(|part| part == b"mktemp")
 }
 

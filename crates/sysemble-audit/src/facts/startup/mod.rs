@@ -1315,7 +1315,10 @@ impl<'a> Reader<'a> {
         let look = || shell::read(given.text, &mut known, Some(&disk));
         let ((commands, is_whole), asked) = self.tree.noting(look);
         let done = Arc::new(Done {
-            commands: commands.into_iter().map(Arc::new).collect(),
+            commands: shell::first_and_last(commands)
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
             is_whole,
             known,
             absent: disk.absent.take(),

@@ -1255,11 +1255,21 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
     }
     // By what they are packed with, where that is not read here.
     let mut without: BTreeMap<Option<&str>, Vec<String>> = BTreeMap::new();
+    let mut in_a_module = Vec::new();
     for kernel in kernels.without_config() {
+        if let Some((module, how)) = &kernel.config_in {
+            in_a_module.push(format!(
+                "How `{}` was configured stands in `{}`, and what is packed with {how} is not \
+                 read here; keep that as `/boot/config-<version>`.",
+                shown(&kernel.path),
+                shown(module)
+            ));
+            continue;
+        }
         let its = without.entry(kernel.packed_with).or_default();
         its.push(shown(&kernel.path));
     }
-    let unknown = !without.is_empty();
+    let unknown = !without.is_empty() || !in_a_module.is_empty();
     let words = facts.kernel_line.words();
     let verdict = verdict(
         TABLE
@@ -1295,6 +1305,12 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
              of one that it does not name nobody knows whether it has another name by now.",
             HELD_AGAINST.0, HELD_AGAINST.1
         ));
+    }
+    if let Some(says) = in_a_module.first() {
+        verdict = verdict.noting(match in_a_module.len() {
+            1 => says.clone(),
+            more => format!("{says} And {} more like this.", more - 1),
+        });
     }
     for (packed_with, its) in without {
         let why = match packed_with {

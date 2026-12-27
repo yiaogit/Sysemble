@@ -86,6 +86,9 @@ pub(crate) struct Kernel {
     /// What it is packed with, where that is not read here: it may well have its
     /// version and its configuration inside.
     pub packed_with: Option<&'static str>,
+    /// The module that has its configuration, where that is not read here
+    /// either, and what it is packed with.
+    pub config_in: Option<(Vec<u8>, &'static str)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +287,7 @@ impl Kernels {
                         Some((.., Packing::Other(how))) => Some(how),
                         _ => None,
                     },
+                    config_in: None,
                 });
             }
         }
@@ -338,6 +342,7 @@ impl Kernels {
         // Where nobody wrote it down the kernel may have it inside, or a module
         // of its own.
         let mut inside = Vec::new();
+        let mut shut = Vec::new();
         for kernel in found.without_config() {
             let its = |one: &&Modules| Some(&one.version) == kernel.version.as_ref();
             let modules = found.modules.iter().find(its);
@@ -347,9 +352,18 @@ impl Kernels {
                 let mut config = Config::read(&kernel.path, &bytes);
                 config.version = kernel.version.clone();
                 inside.push(config);
+            } else if let Some(module) = module {
+                let how = head(tree, module).and_then(|head| Packing::of(&head));
+                if let Some(Packing::Other(how)) = how {
+                    shut.push((kernel.path.clone(), (module.clone(), how)));
+                }
             }
         }
         found.configs.extend(inside);
+        for (path, config_in) in shut {
+            let its = found.kernels.iter_mut().find(|kernel| kernel.path == path);
+            its.unwrap().config_in = Some(config_in);
+        }
         found
     }
 
@@ -963,14 +977,61 @@ fn config_inside(tree: &Tree, real: &[u8]) -> Option<Vec<u8>> {
         };
         found.as_ref().is_some_and(is_whole)
     };
-    through(&file, (at, length.min(UNPACKED), packing), &mut see)?;
+    let length = length.min(UNPACKED);
+    match packing {
+        // It is packed itself, and what is packed once more does not get
+        // shorter: many leave such a part as it is.
+        Packing::Other("xz") => _ = see(&left_by_xz(&file, at, length)?, 0),
+        Packing::Other(_) => as_it_is(&file, at, length, &mut see)?,
+        _ => through(&file, (at, length, packing), &mut see)?,
+    }
     let packed = found?;
-    out_of(&packed[..CONFIG_ENDS.find(&packed, 0)?])
+    let is_whole = !matches!(packing, Packing::Other(_));
+    out_of(&packed[..CONFIG_ENDS.find(&packed, 0)?], is_whole)
+}
+
+/// The parts of something packed with xz that are in it as they were, with a
+/// zero for each of the others: `lzma2` puts a head in front of every one.
+fn left_by_xz(file: &Reading, at: u64, length: u64) -> Option<Vec<u8>> {
+    const MOST: u64 = 64 * 1024 * 1024;
+    let mut bytes = vec![0; length.min(MOST) as usize];
+    let read = file.read_at(&mut bytes, at).ok()?;
+    bytes.truncate(read);
+    let from_behind =
+        |at: usize| Some(usize::from(*bytes.get(at)?) << 8 | usize::from(*bytes.get(at + 1)?));
+    // The head of all of it, and the one of the first block.
+    let mut at = 12 + (usize::from(*bytes.get(12)?) + 1) * 4;
+    let mut left = Vec::new();
+    loop {
+        match *bytes.get(at)? {
+            0 => return Some(left),
+            1 | 2 => {
+                let length = from_behind(at + 1)? + 1;
+                left.extend_from_slice(bytes.get(at + 3..at + 3 + length)?);
+                at += 3 + length;
+            }
+            kind @ 0x80.. => {
+                left.push(0);
+                at += 5 + usize::from(kind >= 0xc0) + from_behind(at + 3)? + 1;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The sum that gzip writes behind what it has packed.
+fn crc32(bytes: &[u8]) -> u32 {
+    let one = |sum: u32, byte: &u8| {
+        let next = |sum: u32, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg());
+        (0..8).fold(sum ^ u32::from(*byte), next)
+    };
+    !bytes.iter().fold(!0, one)
 }
 
 /// All that comes out of something packed with gzip, unless it was cut off or
-/// is longer than any configuration.
-fn out_of(packed: &[u8]) -> Option<Vec<u8>> {
+/// is longer than any configuration. Where nobody knows that all of it is there
+/// (`is_whole`), its sum has to be right.
+fn out_of(packed: &[u8], is_whole: bool) -> Option<Vec<u8>> {
     let mut input = &packed[behind_the_head(packed)?..];
     let mut state = Box::new(InflateState::new(DataFormat::Raw));
     let (mut all, mut piece) = (Vec::new(), vec![0; 64 * 1024]);
@@ -980,7 +1041,10 @@ fn out_of(packed: &[u8]) -> Option<Vec<u8>> {
         all.extend_from_slice(&piece[..step.bytes_written]);
         let goes_on = step.bytes_consumed + step.bytes_written > 0;
         match step.status {
-            Ok(MZStatus::StreamEnd) => return Some(all),
+            Ok(MZStatus::StreamEnd) => {
+                let sum = || Some(input.get(..4)? == crc32(&all).to_le_bytes());
+                return (is_whole || sum()?).then_some(all);
+            }
             Ok(MZStatus::Ok) if goes_on && all.len() as u64 <= CONFIG_MAX => {}
             _ => return None,
         }
@@ -1280,6 +1344,83 @@ mod tests {
             let configs: Vec<bool> = configs.map(|one| one.is("CONFIG_A", "y")).collect();
             assert_eq!(configs, [true], "{path} {version}");
             assert!(found.without_config().is_empty());
+        }
+    }
+
+    /// Something packed with xz: each part either as it is or, as one can only
+    /// see here, made shorter.
+    fn with_xz(parts: &[(bool, &[u8])]) -> Vec<u8> {
+        let mut bytes = b"\xfd7zXZ\0\0\x01....\x02...........".to_vec();
+        for (index, (is_left, part)) in parts.iter().enumerate() {
+            let length = (part.len() as u16 - 1).to_be_bytes();
+            match is_left {
+                true => bytes.push(if index == 0 { 1 } else { 2 }),
+                false => bytes.extend([0xe0, 0, 99]),
+            }
+            bytes.extend(length);
+            bytes.extend((!is_left).then_some(0x5d));
+            bytes.extend(*part);
+        }
+        bytes.extend([0; 5000]);
+        bytes
+    }
+
+    /// `rpi-update` brings what the kernel was configured with in a module of its
+    /// own, packed with xz. That is packed already, so xz leaves it as it is.
+    #[test]
+    fn a_configuration_in_a_packed_module_is_read_where_it_is_left_as_it_was() {
+        let text = b"# Linux/arm64 6.9.4 Kernel Configuration\nCONFIG_A=y\n";
+        let own = [
+            &b"IKCFG_ST\x1f\x8b\x08\0\0\0\0\0\0\x03"[..],
+            &miniz_oxide::deflate::compress_to_vec(text, 1),
+            &crc32(text).to_le_bytes(),
+            &(text.len() as u32).to_le_bytes(),
+            b"IKCFG_ED",
+        ]
+        .concat();
+        let (begin, end) = own.split_at(40);
+        let mut damaged = own.clone();
+        damaged[30] ^= 1;
+        const MODULE: &str = "/lib/modules/6.9.4/kernel/kernel/configs.ko.xz";
+        for (is_there, parts) in [
+            (true, vec![(true, &own[..])]),
+            // A new part begins every 64 KiB, wherever that is.
+            (
+                true,
+                vec![(false, b"x"), (true, begin), (true, end), (false, b"x")],
+            ),
+            (false, vec![(true, begin), (false, end)]),
+            (false, vec![(true, begin), (false, b"x"), (true, end)]),
+            (false, vec![(true, &damaged[..])]),
+        ] {
+            let little = Little::new();
+            little
+                .file("/boot/vmlinuz-6.9.4", 0o644, make("6.9.4"))
+                .file(MODULE, 0o644, with_xz(&parts));
+            let found = Kernels::read(&little.tree);
+            let configs = found.configs.iter();
+            let configs: Vec<bool> = configs.map(|one| one.is("CONFIG_A", "y")).collect();
+            let [kernel] = &found.kernels[..] else {
+                panic!("{:?}", found.kernels);
+            };
+            match is_there {
+                true => assert_eq!((configs, &kernel.config_in), (vec![true], &None)),
+                false => {
+                    assert!(configs.is_empty(), "{parts:?}");
+                    let own = kernel.config_in.as_ref().unwrap();
+                    assert_eq!((shown(&own.0).as_str(), own.1), (MODULE, "xz"));
+                }
+            }
+        }
+        // The same of a kernel that is packed so, or in another way.
+        for packed in [
+            behind_a_head("xzkern", &with_xz(&[(false, b"x"), (true, &own)])),
+            behind_a_head("lz4", &[&[7; 5000], &own[..], &[7; 5000]].concat()),
+        ] {
+            let little = Little::new();
+            little.file("/boot/vmlinuz-6.9.4", 0o644, packed);
+            let found = Kernels::read(&little.tree);
+            assert_eq!(found.configs.len(), 1);
         }
     }
 
