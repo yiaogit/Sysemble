@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::answer::{noticed, Of, Written};
+use super::answer::{noticed, Of, RealPaths, Written};
 use super::ground::Ground;
 use super::soil::Soil;
 use super::tests::named;
@@ -425,7 +425,7 @@ pub(super) fn not_noticed(
         }
         let all: Vec<&Plan> = plans.iter().map(|plan| &**plan).collect();
         let (after, says) = its(&copy);
-        let noticed = noticed(&all, Some(&before), &after);
+        let noticed = noticed(&all, Some(&before), &after, &RealPaths::on(&copy.tree));
         let missed = plans.into_iter().zip(noticed).filter(|(_, is)| !is);
         let missed = missed.map(|(plan, _)| plan).collect();
         (missed, says)

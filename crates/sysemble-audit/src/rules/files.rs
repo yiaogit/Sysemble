@@ -497,7 +497,11 @@ pub(crate) fn privileged(facts: &Facts) -> Verdict {
     .noting(inside.marked())
     .noting(only_registered(
         facts,
-        counted(registered.len(), "such program is", "such programs are"),
+        counted(
+            registered.len(),
+            "program with more rights than whoever starts it is",
+            "programs with more rights than whoever starts them are",
+        ),
         &registered,
     ))
 }

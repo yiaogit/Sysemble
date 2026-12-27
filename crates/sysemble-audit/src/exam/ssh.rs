@@ -153,6 +153,15 @@ impl Examiner<'_> {
 
     /// The units and scripts that speak of a server.
     fn what_starts(&self) -> Vec<Vec<u8>> {
+        let speaks = |text: &Vec<u8>| text.windows(4).any(|part| part == b"sshd");
+        self.units_and_scripts()
+            .into_iter()
+            .filter(speaks)
+            .collect()
+    }
+
+    /// What a system is started by, as text.
+    pub(super) fn units_and_scripts(&self) -> Vec<Vec<u8>> {
         let inside = |place: &[u8]| -> Vec<Vec<u8>> {
             let names = self.tree.list(place).into_iter();
             names.map(|name| join(place, &name)).collect()
@@ -183,14 +192,11 @@ impl Examiner<'_> {
         for path in ["/etc/inittab", "/etc/rc.local", "/etc/finit.conf"] {
             files.push(path.as_bytes().to_vec());
         }
-        let read = files
-            .iter()
-            .filter_map(|path| match self.tree.read(path, MOST) {
-                Found::There(text) => Some(text),
-                _ => None,
-            });
-        read.filter(|text| text.windows(4).any(|part| part == b"sshd"))
-            .collect()
+        let read = |path: &Vec<u8>| match self.tree.read(path, MOST) {
+            Found::There(text) => Some(text),
+            _ => None,
+        };
+        files.iter().filter_map(read).collect()
     }
 
     /// What stands in the file with the server's options, which units and

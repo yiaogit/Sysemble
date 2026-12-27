@@ -1030,18 +1030,15 @@ impl<'a> Runner<'a> {
                     rounds.extend(each.map(|path| (path, *is_sure, *is_sure)));
                 }
                 None => {
-                    // Which files there are is not known; in which directory is.
-                    let (directory, last) = split(&field.text);
-                    let is_below = has_pattern(last) && !has_pattern(directory);
-                    let is_below = is_below && field.text.contains(&b'/');
-                    rounds.push((
-                        match is_below {
-                            true => [directory, b"/", &open].concat(),
-                            false => open.clone(),
-                        },
-                        false,
-                        false,
-                    ));
+                    // Which files there are is not known; what else is in their
+                    // names is.
+                    let parts = field.text.split(|b| *b == b'/');
+                    let parts = parts.map(|part| match has_pattern(part) {
+                        true => &open[..],
+                        false => part,
+                    });
+                    let path = parts.collect::<Vec<_>>().join(&b'/');
+                    rounds.push((path, false, false));
                 }
             }
         }

@@ -148,6 +148,92 @@ fn grub_remembers_an_entry() {
     }
 }
 
+/// A menu may take the kernel, its words and its memory disk from a file with
+/// any name, and look first whether it is there.
+#[test]
+fn a_menu_goes_by_any_file_it_names() {
+    let menu = "load_env -f PLACEany.vars\nif [ -f PLACEmore.vars ]; then\n  \
+                load_env --file PLACEmore.vars more\nelse\n  set more=none\nfi\n\
+                menuentry 'Any' {\n  linux PLACE$its_kernel root=/dev/sda1 $its_words $more\n  \
+                if [ -f PLACE$its_memory ]; then\n    initrd PLACE$its_memory\n  fi\n}\n";
+    let first = "# Of this kernel\nits_kernel=k-1\nits_words=quiet panic=9\nits_memory=m-1\n";
+    let second = "more=lsm=x\nits_kernel=no\n";
+    let seen = |place: &str, files: &[(&str, &str)]| {
+        let menu = menu.replace("PLACE", place);
+        let mut all = vec![("/boot/any-grub/grub.cfg", "")];
+        all[0] = ("/boot/grub/grub.cfg", &menu);
+        all.extend(files);
+        let read = read(&with(&all));
+        let lines: Vec<String> = read
+            .lines
+            .iter()
+            .map(|line| {
+                let words = line.told.iter().map(|word| word.text.as_str());
+                let words = words.collect::<Vec<_>>().join(" ");
+                format!("{}|{words}|{}", line.kernel, line.memory.join(" "))
+            })
+            .collect();
+        (lines, read.limits())
+    };
+    let all = [
+        ("/boot/any.vars", first),
+        ("/boot/more.vars", second),
+        ("/boot/k-1", "x"),
+        ("/boot/m-1", "x"),
+    ];
+    // Below the root of the system, on a partition of its own, and behind the
+    // name of one.
+    for place in ["/boot/", "/", "(hd0,gpt2)/", "($root)/boot/"] {
+        let (lines, limits) = seen(place, &all);
+        let wanted = format!("{place}k-1|root=/dev/sda1 quiet panic=9 lsm=x|{place}m-1");
+        let wanted = wanted.replace("$root", "${root}");
+        assert_eq!(lines, [wanted], "{place}");
+        assert!(limits.is_empty(), "{limits:?}");
+    }
+    // One that is not there is said, unless the menu asked for it first.
+    let (_, limits) = seen("/boot/", &all[1..]);
+    assert_eq!(
+        limits,
+        ["`/boot/grub/grub.cfg` goes by `/boot/any.vars`, and that is not seen on this disk"]
+    );
+    let (lines, limits) = seen("/boot/", &all[..1]);
+    assert_eq!(
+        lines,
+        ["/boot/k-1|root=/dev/sda1 quiet panic=9 none|/boot/m-1"]
+    );
+    assert!(limits.is_empty(), "{limits:?}");
+}
+
+/// Where GRUB cannot write into a file, it remembers in blocks of the disk that
+/// none has. Any entry may be named there, and nothing else is lost with that.
+#[test]
+fn what_grub_remembers_outside_of_files_is_not_known() {
+    let menu = "load_env\nif [ \"${env_block}\" ]; then\n  \
+                set env_block=\"(${root})${env_block}\"\n  load_env -f \"${env_block}\"\nfi\n\
+                set default=\"${saved_entry}\"\n\
+                menuentry 'One' --id one { linux /k-1 root=/dev/a }\n\
+                menuentry 'Two' --id two { linux /k-2 root=/dev/a single }\n";
+    let system = |env: &str| {
+        with(&[
+            ("/boot/grub2/grub.cfg", menu),
+            ("/boot/grub2/grubenv", &format!("saved_entry=two\n{env}")),
+        ])
+    };
+    let wanted = ["* Two|/k-2|root=/dev/a single", "One|/k-1|root=/dev/a"];
+    assert_eq!(all(&system("")), wanted);
+    assert!(read(&system("")).limits().is_empty());
+    let little = system("env_block=512+1\n");
+    let wanted = ["? One|/k-1|root=/dev/a", "? Two|/k-2|root=/dev/a single"];
+    assert_eq!(all(&little), wanted);
+    let read = read(&little);
+    assert!(read.unseen.is_empty(), "{:?}", read.unseen);
+    assert_eq!(
+        read.limits(),
+        ["`/boot/grub2/grub.cfg` lets GRUB remember which entry it starts in blocks of the disk \
+          that belong to no file (`512+1`), and what is there was not read"]
+    );
+}
+
 /// Red Hat and its relatives count how often a start went wrong, and take the
 /// second entry when it was too often: `/etc/grub.d/08_fallback_counting`.
 pub(crate) const COUNTED: &str = "if [ -f ${config_directory}/grubenv ]; then\n\

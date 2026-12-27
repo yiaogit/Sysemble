@@ -388,7 +388,7 @@
 | 那种错误会在哪里 | 为什么在那里 | 埋过没有 |
 | --- | --- | --- |
 | /usr/bin、/usr/sbin、/bin、/sbin | 多出来的程序或链接 | 埋了：抽签 |
-| /usr/lib/\*\*、/usr/lib64/\*\*、/usr/libexec/\*\* | 多出来的库、模块、插件：security/pam\_\*.so、libnss\_\*.so、gconv、python 的 .pth | 埋了一部分：抽签。没有埋的：`/usr/lib/apk/db`、`/usr/lib/opkg`、`/usr/lib/sysimage/rpm`：软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。`/usr/lib/apk/db`、`/usr/lib/opkg`、`/usr/lib/sysimage/rpm`：账里也有软件包自己的脚本，多放的一个和它们分不出来。 |
+| /usr/lib/\*\*、/usr/lib64/\*\*、/usr/libexec/\*\* | 多出来的库、模块、插件：security/pam\_\*.so、libnss\_\*.so、gconv、python 的 .pth | 埋了一部分：抽签。没有埋的：`/usr/lib/apk/db`、`/usr/lib/opkg`、`/usr/lib/sysimage`：软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。`/usr/lib/apk/db`、`/usr/lib/opkg`、`/usr/lib/sysimage`：账里也有软件包自己的脚本，多放的一个和它们分不出来。 |
 | /usr/lib/python3/dist-packages/\*\*、/usr/lib/python3.\*/site-packages/\*\*、/usr/lib/node\_modules/\*\*、/var/lib/gems/\*\*，和它们在 /usr/bin 里的链接 | 用 pip、npm、gem 以 root 装的，系统的软件包不认 | 埋了：抽签 |
 | /usr/share/\*\* | 程序、模板、桌面项；/usr/share 里照样有可执行的 | 埋了一部分：抽签。没有埋的：`/usr/share/rpm`：软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。`/usr/share/rpm`：账里也有软件包自己的脚本，多放的一个和它们分不出来。`/usr/share/mime`：装软件时由工具现写的索引（update-mime-database），哪个包里都没有，多放的一个和它们分不出来。 |
 | /usr/src/\*\*、/usr/include/\*\*、/usr/games、/usr/lib/debug/\*\*、/usr/lib/.build-id/\*\*、/usr/lib/debug/.dwz | 平时没人看的；带点的目录 | 埋了：抽签 |

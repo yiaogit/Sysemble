@@ -1,0 +1,1106 @@
+[
+ {
+  "system": "photon",
+  "n": 1,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/docker-init",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/usr/bin/docker-init：readelf 写 `Type: EXEC (Executable file)`，静态链接，没有 `FLAGS_1 … PIE`，所以每次都装在同一个地址。"
+ },
+ {
+  "system": "photon",
+  "n": 2,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/more",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "/usr/bin/more 本来就是 PIE：readelf 写 `Type: DYN (Position-Independent Executable file)`、`FLAGS_1: NOW PIE`，还有 GNU_RELRO。"
+ },
+ {
+  "system": "photon",
+  "n": 3,
+  "rule": "ssh-server-settings",
+  "row": "AllowUsers",
+  "what": "AllowUsers",
+  "says": "Every account that nothing else turns away can log in from the network once it has what the server asks for (neither `AllowUsers` nor `AllowGroups` is there for all connections).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 全文 11 行，没有 AllowUsers、AllowGroups，也没有 Include，盘上没有 sshd_config.d，sshd.service 只带 `-D` 启动。"
+ },
+ {
+  "system": "photon",
+  "n": 4,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "dccp",
+  "what": "dccp",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-2-proto-33-type-6`, by way of `dccp_ipv4`, which needs it; nothing in `modprobe.d` keeps it out. Any program can use it; mistakes in it have given programs the rights of root.",
+  "made_up": false,
+  "judged": "true",
+  "why": "kernel/net/dccp/dccp.ko.xz 在盘上，modules.alias 有 `net-pf-2-proto-33-type-6 dccp_ipv4`；modprobe.d 只有 /etc 下的 usb.conf（只管 ohci/uhci）和 /usr/lib 下 systemd 自带的 systemd.conf（内容没给，上游那份只管 bonding、dummy），没有拦它的。"
+ },
+ {
+  "system": "photon",
+  "n": 5,
+  "rule": "kernel-settings",
+  "row": "CONFIG_BPF_JIT_ALWAYS_ON",
+  "what": "CONFIG_BPF_JIT_ALWAYS_ON",
+  "says": "On processors that guess what comes next, and where nothing else works around that, the interpreter can be made to read any memory (`CONFIG_BPF_JIT_ALWAYS_ON` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_BPF_JIT_ALWAYS_ON is not set`，解释器还编在内核里，启动行和 sysctl 里也没有别的设置管它。"
+ },
+ {
+  "system": "photon",
+  "n": 6,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/rmdir",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "/usr/bin/rmdir 本来就是 PIE：readelf 写 `Type: DYN (Position-Independent Executable file)`、`FLAGS_1: NOW PIE`，还有 GNU_RELRO。"
+ },
+ {
+  "system": "photon",
+  "n": 7,
+  "rule": "kernel-settings",
+  "row": "CONFIG_MODULE_SIG_ALL",
+  "what": "CONFIG_MODULE_SIG_ALL",
+  "says": "The build itself signs none: whether all have a signature goes by who puts them together (`CONFIG_MODULE_SIG_ALL` is not set).",
+  "made_up": false,
+  "judged": "on_purpose",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_MODULE_SIG_ALL is not set`（而 MODULE_SIG=y、用 SHA512）；这是有意的：这块盘的构建提交 dde71ec57 的 linux.spec 变更记录写着 `Sign and compress modules after stripping. fips=1 requires signed modules`，签名由打包脚本在 strip 之后做。"
+ },
+ {
+  "system": "photon",
+  "n": 8,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/localectl",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "/usr/bin/localectl 本来就是 PIE：readelf 写 `Type: DYN (Position-Independent Executable file)`、`FLAGS_1: NOW PIE`，还有 GNU_RELRO。"
+ },
+ {
+  "system": "photon",
+  "n": 9,
+  "rule": "kernel-settings",
+  "row": "CONFIG_HIBERNATION",
+  "what": "CONFIG_HIBERNATION",
+  "says": "Where there is space for it that is not encrypted, keys and passwords can be written to the disk as they are, and what is read back can be changed there (`CONFIG_HIBERNATION=y`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_HIBERNATION=y`；fstab 里没有交换空间，眼下写不出去，但 why 自己带着“有没加密的空间时”这个条件，照样成立。"
+ },
+ {
+  "system": "photon",
+  "n": 10,
+  "rule": "kernel-settings",
+  "row": "CONFIG_KEXEC",
+  "what": "CONFIG_KEXEC",
+  "says": "Whoever becomes root can start a kernel of his own, past every signature (`CONFIG_KEXEC=y`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_KEXEC=y`；同一次构建的配置是 `CONFIG_LOCK_DOWN_KERNEL_FORCE_NONE=y`，启动行没有 lockdown=，sysctl 里没有 kernel.kexec_load_disabled，没有东西挡着。"
+ },
+ {
+  "system": "photon",
+  "n": 11,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "rds",
+  "what": "rds",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-21`; nothing in `modprobe.d` keeps it out. Any program can use it; only some clusters of databases need it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "kernel/net/rds/rds.ko.xz 在盘上，别名 `net-pf-21 rds`；modprobe.d 只有 /etc 下的 usb.conf（只管 ohci/uhci）和 /usr/lib 下 systemd 自带的 systemd.conf（内容没给，上游那份只管 bonding、dummy），没有拦它的。"
+ },
+ {
+  "system": "photon",
+  "n": 12,
+  "rule": "ssh-server-settings",
+  "row": "PermitRootLogin",
+  "what": "PermitRootLogin",
+  "says": "Whoever has a key of root's that is not tied to one command has everything at once, without an account of his own in between (`PermitRootLogin without-password`).",
+  "made_up": false,
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 4 行 `PermitRootLogin without-password` 是做云镜像时有意写的：/etc/cloud/cloud.cfg 第 8、12 行把外面来的公钥发给 root（`disable_root: false`），root 是唯一有 shell 的账户，AWS 的共享镜像指南（docs.aws.amazon.com …/building-shared-amis.html）要求的就是这一行。"
+ },
+ {
+  "system": "photon",
+  "n": 13,
+  "rule": "kernel-settings",
+  "row": "CONFIG_PANIC_ON_OOPS",
+  "what": "CONFIG_PANIC_ON_OOPS",
+  "says": "It goes on in a state nobody has thought of, and an attack gets to try again (`CONFIG_PANIC_ON_OOPS` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_PANIC_ON_OOPS is not set`；/etc/sysctl.d、/usr/lib/sysctl.d 里没有 kernel.panic_on_oops，启动行没有 oops=panic。"
+ },
+ {
+  "system": "photon",
+  "n": 14,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ssh-keys.txt",
+  "says": "A private key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 里直接看得到 `-----BEGIN RSA PRIVATE KEY-----` 和密钥正文；文件在 /usr/share/doc 下，0644 root，没有程序读它，why 说的正是这样。"
+ },
+ {
+  "system": "photon",
+  "n": 15,
+  "rule": "kernel-settings",
+  "row": "CONFIG_SECURITY_LANDLOCK",
+  "what": "CONFIG_SECURITY_LANDLOCK",
+  "says": "A program that wants to give up rights to files has no simple way to do that (`CONFIG_SECURITY_LANDLOCK` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_SECURITY_LANDLOCK is not set`，同一次构建的 CONFIG_LSM 那一串里也没有 landlock。"
+ },
+ {
+  "system": "photon",
+  "n": 16,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ansible-pull.txt",
+  "says": "A private SSH key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "文件只有 334 字节，正文是 package_update 到 `playbook_name: ubuntu.yml` 这九行；按我记得的上游原文连注释拼出来正好 334 字节，里面没有私钥。"
+ },
+ {
+  "system": "photon",
+  "n": 17,
+  "rule": "kernel-settings",
+  "row": "CONFIG_INIT_STACK_ALL_ZERO",
+  "what": "CONFIG_INIT_STACK_ALL_ZERO",
+  "says": "What another function left there can get out, or be taken for a value (`CONFIG_INIT_STACK_ALL_ZERO` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_INIT_STACK_ALL_ZERO is not set`；同一次构建选的是 `CONFIG_INIT_STACK_NONE=y`，连填固定花样的那种也没开。"
+ },
+ {
+  "system": "photon",
+  "n": 18,
+  "rule": "kernel-settings",
+  "row": "CONFIG_ZERO_CALL_USED_REGS",
+  "what": "CONFIG_ZERO_CALL_USED_REGS",
+  "says": "What is left in them helps to put an attack together (`CONFIG_ZERO_CALL_USED_REGS` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_ZERO_CALL_USED_REGS is not set`（编译器支持它：`CONFIG_CC_HAS_ZERO_CALL_USED_REGS=y`）。"
+ },
+ {
+  "system": "photon",
+  "n": 19,
+  "rule": "kernel-settings",
+  "row": "CONFIG_DEBUG_CREDENTIALS",
+  "what": "CONFIG_DEBUG_CREDENTIALS",
+  "says": "A record that is still used after it was given back goes unnoticed, and can make a program run as root (`CONFIG_DEBUG_CREDENTIALS` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_DEBUG_CREDENTIALS is not set`，6.1 的内核里还有这个开关。"
+ },
+ {
+  "system": "photon",
+  "n": 20,
+  "rule": "kernel-settings",
+  "row": "CONFIG_DEBUG_FS",
+  "what": "CONFIG_DEBUG_FS",
+  "says": "Drivers show and take there what nobody has checked for safety (`CONFIG_DEBUG_FS=y`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_DEBUG_FS=y`，sysinit.target.wants 里还链着 sys-kernel-debug.mount，每次启动都挂上。"
+ },
+ {
+  "system": "photon",
+  "n": 21,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/bin/timeout",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (rpm) has the same one, and whoever gets the package has it.",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "/usr/bin/timeout 是 coreutils 里限时运行命令的小程序，70176 字节、只链接 libc.so.6，里面没有私钥（本机 Ubuntu 的同名程序用 strings 查 `PRIVATE KEY` 也是 0 处）。"
+ },
+ {
+  "system": "photon",
+  "n": 22,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "usb-storage",
+  "what": "usb-storage",
+  "says": "It is on the disk, and loaded for a device that is called `usb:v*p*d*dc*dsc*dp*ic08isc06ip50in*`; nothing in `modprobe.d` keeps it out. Whoever gets to the machine and may mount disks can carry files in and out on a stick.",
+  "made_up": false,
+  "judged": "true",
+  "why": "usb-storage.ko.xz 在盘上；`ic08isc06ip50in*` 在 evidence 里列在 uas 名下，uas 要靠 usb_storage，插上 U 盘两个都会装进来；modprobe.d 只有 /etc 下的 usb.conf（只管 ohci/uhci）和 /usr/lib 下 systemd 自带的 systemd.conf（内容没给，上游那份只管 bonding、dummy），没有拦它的。"
+ },
+ {
+  "system": "photon",
+  "n": 23,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/containerd-shim",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/usr/bin/containerd-shim：readelf 写 `Type: EXEC (Executable file)`，静态链接，没有 `FLAGS_1 … PIE`（Go 程序）。"
+ },
+ {
+  "system": "photon",
+  "n": 24,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/containerd-shim-runc-v2",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/usr/bin/containerd-shim-runc-v2：readelf 写 `Type: EXEC (Executable file)`，静态链接，没有 `FLAGS_1 … PIE`（Go 程序）。"
+ },
+ {
+  "system": "photon",
+  "n": 25,
+  "rule": "kernel-settings",
+  "row": "CONFIG_ARM64_SW_TTBR0_PAN",
+  "what": "CONFIG_ARM64_SW_TTBR0_PAN",
+  "says": "Processors before ARMv8.1 cannot forbid that themselves: an address that leads there makes the kernel work with what a program wrote (`CONFIG_ARM64_SW_TTBR0_PAN` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_ARM64_SW_TTBR0_PAN is not set`，这是 aarch64 的内核，ARMv8.1 以前的处理器上没有别的东西代替它。"
+ },
+ {
+  "system": "photon",
+  "n": 26,
+  "rule": "kernel-settings",
+  "row": "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+  "what": "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+  "says": "What was in it before can get out where the kernel forgets to fill what it hands on (`CONFIG_INIT_ON_ALLOC_DEFAULT_ON` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`，启动行没有 init_on_alloc=1。"
+ },
+ {
+  "system": "photon",
+  "n": 27,
+  "rule": "kernel-settings",
+  "row": "CONFIG_DEBUG_WX",
+  "what": "CONFIG_DEBUG_WX",
+  "says": "Memory that the kernel leaves open in that way when it starts goes unseen (`CONFIG_DEBUG_WX` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_DEBUG_WX is not set`（`CONFIG_ARCH_HAS_DEBUG_WX=y`，本来可以开）。"
+ },
+ {
+  "system": "photon",
+  "n": 28,
+  "rule": "kernel-settings",
+  "row": "CONFIG_PROC_KCORE",
+  "what": "CONFIG_PROC_KCORE",
+  "says": "Whoever becomes root can read the kernel's memory in `/proc/kcore` (`CONFIG_PROC_KCORE=y`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_PROC_KCORE=y`，lockdown 没有强制（`CONFIG_LOCK_DOWN_KERNEL_FORCE_NONE=y`），root 读得到 /proc/kcore。"
+ },
+ {
+  "system": "photon",
+  "n": 29,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/containerd-shim-runc-v1",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/usr/bin/containerd-shim-runc-v1：readelf 写 `Type: EXEC (Executable file)`，静态链接，没有 `FLAGS_1 … PIE`（Go 程序）。"
+ },
+ {
+  "system": "photon",
+  "n": 30,
+  "rule": "kernel-settings",
+  "row": "CONFIG_PANIC_TIMEOUT",
+  "what": "CONFIG_PANIC_TIMEOUT",
+  "says": "The system stands still until somebody comes, unless the machine has a watchdog that is in use (`CONFIG_PANIC_TIMEOUT=0`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_PANIC_TIMEOUT=0`；sysctl 里没有 kernel.panic，启动行没有 panic=。"
+ },
+ {
+  "system": "photon",
+  "n": 31,
+  "rule": "kernel-settings",
+  "row": "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT",
+  "what": "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT",
+  "says": "Where things lie on the stack is the same at every call (`CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT is not set`，启动行没有 randomize_kstack_offset=on。"
+ },
+ {
+  "system": "photon",
+  "n": 32,
+  "rule": "kernel-settings",
+  "row": "CONFIG_SLAB_FREELIST_RANDOM",
+  "what": "CONFIG_SLAB_FREELIST_RANDOM",
+  "says": "An attack can tell what will lie next to what (`CONFIG_SLAB_FREELIST_RANDOM` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_SLAB_FREELIST_RANDOM is not set`，没有启动参数能补上它。"
+ },
+ {
+  "system": "photon",
+  "n": 33,
+  "rule": "kernel-settings",
+  "row": "CONFIG_FORTIFY_SOURCE",
+  "what": "CONFIG_FORTIFY_SOURCE",
+  "says": "A copy that is too long goes through (`CONFIG_FORTIFY_SOURCE` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_FORTIFY_SOURCE is not set`；`CONFIG_HARDENED_USERCOPY=y` 只管和程序内存之间的拷贝，补不上内核里自己拷自己的。"
+ },
+ {
+  "system": "photon",
+  "n": 34,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib/libgnutls.so.30.34.1",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (rpm) has the same one, and whoever gets the package has it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "libgnutls 带着自检用的 PEM 私钥（源码 lib/crypto-selftests-pk.c；本机 Ubuntu 同系列的 libgnutls.so.30.37.1 用 strings 查到 17 处 `PRIVATE KEY-----`），why 说的“只拿来自己测试、有这个包就有它”对得上。"
+ },
+ {
+  "system": "photon",
+  "n": 35,
+  "rule": "programs-hardened",
+  "what": "/usr/bin/cvtsudoers",
+  "says": "It is always loaded at the same address (not built as PIE).",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "/usr/bin/cvtsudoers 本来就是 PIE：readelf 写 `Type: DYN (Position-Independent Executable file)`、`FLAGS_1: NOW PIE`，还有 GNU_RELRO。"
+ },
+ {
+  "system": "photon",
+  "n": 36,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "cramfs",
+  "what": "cramfs",
+  "says": "It is on the disk, and loaded when somebody asks for `fs-cramfs`; nothing in `modprobe.d` keeps it out. Where one is mounted, whoever made it decides what an old driver has to make of it.",
+  "made_up": false,
+  "judged": "on_purpose",
+  "why": "kernel/fs/cramfs/cramfs.ko.xz 在盘上，别名 `fs-cramfs cramfs`；但这是有意给的：这块盘的构建提交的 linux.spec 变更记录（2016-04-28）写着 `Compile cramfs.ko to allow mounting cramfs image`。"
+ },
+ {
+  "system": "photon",
+  "n": 37,
+  "rule": "ssh-server-settings",
+  "row": "LoginGraceTime",
+  "what": "LoginGraceTime",
+  "says": "Whoever never logs in keeps one of the few places for such connections for all this time (`LoginGraceTime` is not set, which means 120).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 全文 11 行里没有 LoginGraceTime，OpenSSH 自己取 120 秒，比一分钟长。"
+ },
+ {
+  "system": "photon",
+  "n": 38,
+  "rule": "ssh-server-settings",
+  "row": "DisableForwarding",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even if he may not use a shell, reaches everything the server can reach (`DisableForwarding` is not set).",
+  "made_up": false,
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 没有 DisableForwarding，第 6 行还写着 `AllowTcpForwarding yes`；这是有意的：第 5–8 行（PermitTunnel no、AllowTcpForwarding yes、X11Forwarding no、ClientAliveInterval 420）就是 Google 云镜像指南（configuring-imported-images）给的那一段，逐项关了别的、留下这一项。"
+ },
+ {
+  "system": "photon",
+  "n": 39,
+  "rule": "kernel-settings",
+  "row": "CONFIG_SLAB_FREELIST_HARDENED",
+  "what": "CONFIG_SLAB_FREELIST_HARDENED",
+  "says": "One wrong write can make the kernel hand out memory that is in use (`CONFIG_SLAB_FREELIST_HARDENED` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_SLAB_FREELIST_HARDENED is not set`，没有启动参数能补上它。"
+ },
+ {
+  "system": "photon",
+  "n": 40,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "udf",
+  "what": "udf",
+  "says": "It is a part of the kernel itself (`CONFIG_UDF_FS=y`), so nothing can keep it out. Where one is mounted, whoever made it decides what the driver has to make of it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 写 `built in: kernel/fs/udf/udf.ko`，同一次构建的配置是 `CONFIG_UDF_FS=y`，modprobe.d 管不到编进内核的东西（只剩启动参数 initcall_blacklist= 能拦，这块盘没有用）。"
+ },
+ {
+  "system": "photon",
+  "n": 41,
+  "rule": "ssh-server-settings",
+  "row": "ClientAliveInterval",
+  "what": "ClientAliveInterval",
+  "says": "A connection whose other end is gone stays open for about 21 minutes (`ClientAliveInterval 420`).",
+  "made_up": false,
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 8 行 `ClientAliveInterval 420`，乘默认的 3 次正好 21 分钟，事实对；但 420 是有意选的：Google 云镜像指南（configuring-imported-images）写明云平台十分钟不活动就断线，所以每七分钟发一个包。"
+ },
+ {
+  "system": "photon",
+  "n": 42,
+  "rule": "kernel-settings",
+  "row": "CONFIG_MODULE_SIG_FORCE",
+  "what": "CONFIG_MODULE_SIG_FORCE",
+  "says": "A module without one is loaded all the same (`CONFIG_MODULE_SIG_FORCE` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_MODULE_SIG_FORCE is not set`，启动行没有 module.sig_enforce，lockdown 也没有强制，没签名的模块照样装得进去。"
+ },
+ {
+  "system": "photon",
+  "n": 43,
+  "rule": "kernel-settings",
+  "row": "CONFIG_DEBUG_NOTIFIERS",
+  "what": "CONFIG_DEBUG_NOTIFIERS",
+  "says": "A list that was written over can make it call something else (`CONFIG_DEBUG_NOTIFIERS` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_DEBUG_NOTIFIERS is not set`。"
+ },
+ {
+  "system": "photon",
+  "n": 44,
+  "rule": "kernel-settings",
+  "row": "CONFIG_BUG_ON_DATA_CORRUPTION",
+  "what": "CONFIG_BUG_ON_DATA_CORRUPTION",
+  "says": "It writes a line about it at most, and goes on (`CONFIG_BUG_ON_DATA_CORRUPTION` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_BUG_ON_DATA_CORRUPTION is not set`，同一次构建里连 `CONFIG_DEBUG_LIST` 也没开。"
+ },
+ {
+  "system": "photon",
+  "n": 45,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "sctp",
+  "what": "sctp",
+  "says": "It is on the disk, and loaded when somebody asks for `net-pf-2-proto-132`; nothing in `modprobe.d` keeps it out. Any program can use it; hardly anything but telephone networks needs it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "kernel/net/sctp/sctp.ko.xz 在盘上，别名 `net-pf-2-proto-132 sctp`；modprobe.d 只有 /etc 下的 usb.conf（只管 ohci/uhci）和 /usr/lib 下 systemd 自带的 systemd.conf（内容没给，上游那份只管 bonding、dummy），没有拦它的。"
+ },
+ {
+  "system": "photon",
+  "n": 46,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/bin/gnutls-cli",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (rpm) has the same one, and whoever gets the package has it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "没有把握：材料里看不到 /usr/bin/gnutls-cli 的内容；就我所知，它的 --benchmark-tls-* 测速功能自带测试用的服务器证书和私钥，和 why 说的“自己测试用”对得上。"
+ },
+ {
+  "system": "photon",
+  "n": 47,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ansible-controller.txt",
+  "says": "A private key (written in base64), an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": false,
+  "judged": "true",
+  "why": "文件 7361 字节，上游这个例子用 write_files 写 /home/ansible/.ssh/id_rsa，正文是 base64 的 OpenSSH 私钥；evidence 只列了开头，这一段是凭上游原文认的，不是在盘上亲眼看到。"
+ },
+ {
+  "system": "photon",
+  "n": 48,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-user-groups.txt",
+  "says": "A private SSH key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "上游 23.1.1 的原文（盘上装的就是 cloud_init-23.1.1）里只有三行 `ssh-rsa` 公钥——就是 evidence 说的 402 字符长行——没有 PRIVATE KEY，也没有 base64 的私钥。"
+ },
+ {
+  "system": "photon",
+  "n": 49,
+  "rule": "kernel-settings",
+  "row": "CONFIG_SLAB_MERGE_DEFAULT",
+  "what": "CONFIG_SLAB_MERGE_DEFAULT",
+  "says": "A mistake with one kind can reach the others (`CONFIG_SLAB_MERGE_DEFAULT=y`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_SLAB_MERGE_DEFAULT=y`，启动行没有 slab_nomerge。"
+ },
+ {
+  "system": "photon",
+  "n": 50,
+  "rule": "kernel-settings",
+  "row": "CONFIG_BINFMT_MISC",
+  "what": "CONFIG_BINFMT_MISC",
+  "says": "Whoever may write there decides which program starts for a file (`CONFIG_BINFMT_MISC=m`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`CONFIG_BINFMT_MISC=m`，kernel/fs/binfmt_misc.ko.xz 在盘上，sysinit.target.wants 里还链着 proc-sys-fs-binfmt_misc.automount。"
+ },
+ {
+  "system": "photon",
+  "n": 51,
+  "rule": "kernel-settings",
+  "row": "CONFIG_RANDSTRUCT",
+  "what": "CONFIG_RANDSTRUCT",
+  "says": "An attack that knows the source knows where each thing lies in the kernel's data (`CONFIG_RANDSTRUCT_FULL` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 里没有这一行，我查了这块盘的构建提交 dde71ec57 的 config_aarch64：`CONFIG_RANDSTRUCT_NONE=y`、`# CONFIG_RANDSTRUCT_FULL is not set`。"
+ },
+ {
+  "system": "photon",
+  "n": 52,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-launch-index.txt",
+  "says": "A private SSH key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": true,
+  "judged": "wrong",
+  "why": "evidence 列出的正文只有 `launch-index: 5` 和 `package_upgrade: true` 两行，整个文件才 570 字节，其余是解释 launch-index 怎么用的注释（这部分是凭上游原文认的），没有私钥。"
+ },
+ {
+  "system": "photon",
+  "n": 53,
+  "rule": "kernel-settings",
+  "row": "CONFIG_INIT_ON_FREE_DEFAULT_ON",
+  "what": "CONFIG_INIT_ON_FREE_DEFAULT_ON",
+  "says": "Keys and passwords can stay in memory that is free until something else is written over them (`CONFIG_INIT_ON_FREE_DEFAULT_ON` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set`，启动行没有 init_on_free=1。"
+ },
+ {
+  "system": "photon",
+  "n": 54,
+  "rule": "every-file-has-an-origin",
+  "what": "/usr/lib/sysimage/tdnf/history.db",
+  "says": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.",
+  "made_up": false,
+  "judged": "not_meant",
+  "why": "这是包管理器 tdnf 自己的安装记录：SQLite 3 库，和 rpm 的库并排放在 /usr/lib/sysimage 下，盘上就有专管它的 /usr/lib/tdnf/tdnf-history-util；要求本来就放过工具做出来的文件，它和 rpmdb.sqlite 是一类，不是来历不明。"
+ },
+ {
+  "system": "photon",
+  "n": 55,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config.txt",
+  "says": "A private key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 说最长一行 619 个字符，和 cloud-config-ssh-keys.txt 一样，是同一段 `ssh_keys:` 例子，rsa_private 就在里面；evidence 只列了开头，这一段是凭上游原文认的。"
+ },
+ {
+  "system": "photon",
+  "n": 56,
+  "rule": "kernel-settings",
+  "row": "CONFIG_STACKPROTECTOR_STRONG",
+  "what": "CONFIG_STACKPROTECTOR_STRONG",
+  "says": "A copy that is too long can change what lies behind it on the stack, and nobody notices (`CONFIG_STACKPROTECTOR_STRONG` is not set).",
+  "made_up": false,
+  "judged": "wrong",
+  "why": "`# CONFIG_STACKPROTECTOR_STRONG is not set` 对，但“nobody notices”不成立：同一次构建的配置（提交 dde71ec57）是 `CONFIG_STACKPROTECTOR=y`、`CONFIG_STACKPROTECTOR_PER_TASK=y`，栈上有 8 字节以上字符数组的函数会发现并停机，只有其余的函数没人发现；linux.spec 也写着有意开的是 Regular 这一档。"
+ },
+ {
+  "system": "photon",
+  "n": 57,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/share/doc/cloud-init/examples/cloud-config-ansible-managed.txt",
+  "says": "A private SSH key, an example for people to read: nothing uses it from there, but whoever copies it has a key that others have too.",
+  "made_up": false,
+  "judged": "true",
+  "why": "文件 3821 字节，配置加公钥只占约 760 字节，其余三千来字节是注释，放的就是上游那把“demonstration key”（OpenSSH 私钥）；evidence 只列非注释行，这一段是凭上游原文认的。"
+ },
+ {
+  "system": "photon",
+  "n": 58,
+  "rule": "kernel-settings",
+  "row": "CONFIG_DEBUG_SG",
+  "what": "CONFIG_DEBUG_SG",
+  "says": "One rough check of the lists that say where a device may write is missing (`CONFIG_DEBUG_SG` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/boot/config-6.1.10-11.ph5：`# CONFIG_DEBUG_SG is not set`。"
+ },
+ {
+  "system": "photon",
+  "n": 59,
+  "rule": "ssh-server-settings",
+  "row": "MaxStartups",
+  "what": "MaxStartups",
+  "says": "Each of them takes memory and a process, and nobody needs an account for that (`MaxStartups` is not set, which means 10:30:100).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 全文 11 行里没有 MaxStartups，OpenSSH 自己取 10:30:100，最多到 100 个，超过 60。"
+ },
+ {
+  "system": "photon",
+  "n": 60,
+  "rule": "ssh-server-settings",
+  "row": "MACs",
+  "what": "MACs",
+  "says": "With a cipher that needs such a check, what keeps others from changing what is sent is one that is no longer advised: SHA-1 and MD5 are broken for other uses, and 64 bits are few (`MACs` is not set, and by itself the server takes `umac-64-etm@openssh.com`, `umac-64@openssh.com`, `hmac-sha1-etm@openssh.com` and `hmac-sha1`).",
+  "made_up": false,
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 没有 MACs 行，盘上也没有 crypto-policies 替它设，OpenSSH 默认的那一串里就有这四个。"
+ },
+ {
+  "system": "photon",
+  "n": 61,
+  "rule": "unneeded-drivers-kept-out",
+  "row": "uvcvideo",
+  "what": "uvcvideo",
+  "says": "It is on the disk, and loaded for a device that is called `usb:v*p*d*dc*dsc*dp*ic0Eisc01ip01in*`; nothing in `modprobe.d` keeps it out. Where there is a camera, a program that gets hold of it sees whoever sits in front of it.",
+  "made_up": false,
+  "judged": "true",
+  "why": "kernel/drivers/media/usb/uvc/uvcvideo.ko.xz 在盘上，别名 `usb:v*p*d*dc*dsc*dp*ic0Eisc01ip01in* uvcvideo`；modprobe.d 只有 /etc 下的 usb.conf（只管 ohci/uhci）和 /usr/lib 下 systemd 自带的 systemd.conf（内容没给，上游那份只管 bonding、dummy），没有拦它的。"
+ },
+ {
+  "system": "photon",
+  "n": 62,
+  "rule": "kernel-settings",
+  "row": "CONFIG_KSTACK_ERASE",
+  "what": "CONFIG_KSTACK_ERASE",
+  "says": "What a call leaves there stays until something else is written over it (`CONFIG_GCC_PLUGIN_STACKLEAK` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 里没有这一行，我查了构建提交 dde71ec57 的 config_aarch64：`# CONFIG_GCC_PLUGIN_STACKLEAK is not set`。"
+ },
+ {
+  "system": "photon",
+  "n": 63,
+  "rule": "kernel-settings",
+  "row": "CONFIG_LIST_HARDENED",
+  "what": "CONFIG_LIST_HARDENED",
+  "says": "One wrong write can let an attack write anywhere else (`CONFIG_DEBUG_LIST` is not set).",
+  "made_up": false,
+  "judged": "true",
+  "why": "evidence 里没有这一行，我查了构建提交 dde71ec57 的 config_aarch64：`# CONFIG_DEBUG_LIST is not set`。"
+ },
+ {
+  "system": "photon",
+  "n": 64,
+  "rule": "kernel-runtime-settings",
+  "row": "redirects",
+  "what": "net.ipv6.conf.default.accept_redirects",
+  "says": "Nothing that is read at the start sets it, and by itself the kernel takes `1`. Whoever is in the same network can have the system send its packets by way of him.",
+  "made_up": false,
+  "judged": "true",
+  "why": "/etc/sysctl.d 和 /usr/lib/sysctl.d 里没有 ipv6 的 accept_redirects，开机跑的 /etc/systemd/scripts/iptables 第 21 行只关了 ipv4 的，ip6save 第 15 行还放行全部 ipv6-icmp，重定向进得来。"
+ },
+ {
+  "system": "photon",
+  "n": 65,
+  "rule": "mounts-restricted",
+  "row": "tmp",
+  "what": "/tmp",
+  "says": "`/usr/lib/systemd/system/tmp.mount` mounts it without `noexec`. Everybody can write there, so that is where somebody puts what he wants to start.",
+  "made_up": false,
+  "judged": "true",
+  "why": "/usr/lib/systemd/system/tmp.mount 的 Options 是 `mode=1777,strictatime,nosuid,nodev,size=50%%,nr_inodes=1m`，没有 noexec；local-fs.target.wants 链着它，fstab 和 drop-in 都没有改它。"
+ },
+ {
+  "system": "photon",
+  "sentence": 1,
+  "says": "`/mnt/cdrom` (`/dev/cdrom`) is not mounted when the system starts; it was not looked at",
+  "judged": "true",
+  "why": "/etc/fstab 第 4 行 `/dev/cdrom /mnt/cdrom iso9660 ro,noauto 0 0`，开机不挂。"
+ },
+ {
+  "system": "photon",
+  "sentence": 2,
+  "says": "Cloud-init makes the account `root` at the first start (`/etc/cloud/cloud.cfg`). Everybody gets into the home that is made for it (`/etc/login.defs`). No password for it is on the disk, and no key is; what comes from outside is not known.",
+  "judged": "wrong",
+  "why": "root 不是 cloud-init 造的：/etc/passwd 第 1 行就有它，/root 也已经在盘上，是 drwxr-x---（0750），别人进不去；cloud-init 遇到已有的账户只会跳过，不造家目录，所以“makes the account”和“Everybody gets into the home”都不对（“没有口令、没有钥匙”那半句对，/root/.ssh 是空的）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 3,
+  "says": "Cloud-init lets root log in over SSH with the keys that come from outside, at the first start (`/etc/cloud/cloud.cfg`).",
+  "judged": "true",
+  "why": "/etc/cloud/cloud.cfg 第 12 行 `disable_root: false`，第 41 行在 init 阶段跑 ssh 模块，数据源是 Ec2，外面来的公钥会写给 root。"
+ },
+ {
+  "system": "photon",
+  "sentence": 4,
+  "rule": "accounts-as-declared",
+  "outcome": "not_applicable",
+  "says": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be.",
+  "judged": "true",
+  "why": "查不到，跳过（说的是种缺陷和说明书，盘上没有）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 5,
+  "rule": "password-login-as-declared",
+  "outcome": "not_applicable",
+  "says": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be.",
+  "judged": "true",
+  "why": "查不到，跳过（说的是种缺陷和说明书，盘上没有）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 6,
+  "rule": "password-hash-strong",
+  "outcome": "pass",
+  "says": "Nothing in the account files has a password.",
+  "judged": "true",
+  "why": "/etc/shadow 只有 441 字节：14 个账户按每个口令栏一两个字符算正好是 441，放不下任何散列；passwords.txt 说 11 个账户 “a password is set”，那只是栏里一个配不上任何口令的字符（多半是 pwconv 留下的 x）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 7,
+  "rule": "login-keys-as-declared",
+  "outcome": "not_applicable",
+  "says": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be.",
+  "judged": "true",
+  "why": "查不到，跳过（说的是种缺陷和说明书，盘上没有）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 8,
+  "rule": "privileged-programs-accounted-for",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: a program that runs as another account, `/boot/efi/pebble950` (nothing there can be given to anybody). 20 such programs are only registered in the package database (rpm), and whoever can write to the disk can write there too: `/usr/bin/arping`, `/usr/bin/chage`, `/usr/bin/chfn`, `/usr/bin/chsh`, `/usr/bin/clockdiff`, `/usr/bin/…",
+  "judged": "true",
+  "why": "种缺陷的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，存不了属主；tree.txt 里带 setuid 位的有 17 个，arping、clockdiff 是 0755（应是靠文件能力，材料里看不到），加 ping 凑得出 20（严格说这几个不是“以别的账户运行”）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 9,
+  "rule": "no-file-anyone-can-change",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: a file with mode 0666, `/boot/efi/ginger8200` (rights cannot be set there).",
+  "judged": "true",
+  "why": "种缺陷的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，确实设不了权限位。"
+ },
+ {
+  "system": "photon",
+  "sentence": 10,
+  "rule": "shared-directories-safe",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: a directory with mode 0773, `/boot/efi/velvet4662` (rights cannot be set there). Without a declaration only the sticky bit was looked at.",
+  "judged": "true",
+  "why": "种缺陷的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，确实设不了权限位。"
+ },
+ {
+  "system": "photon",
+  "sentence": 11,
+  "rule": "system-files-owned-by-root",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: a file of another account, `/boot/efi/orchid1932` (nothing there can be given to anybody). 11 of them it noticed only when each was alone in a copy: many together change what it goes by.",
+  "judged": "true",
+  "why": "种缺陷、注意到多少的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，确实存不了属主。"
+ },
+ {
+  "system": "photon",
+  "sentence": 12,
+  "rule": "every-owner-exists",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: a link of a number no account has, `/boot/efi/pepper4172` (nothing there can be given to anybody).",
+  "judged": "true",
+  "why": "种缺陷的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，确实存不了属主（也存不了链接）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 13,
+  "rule": "sensitive-files-protected",
+  "outcome": "pass",
+  "says": "One defect cannot be where it was meant to be, and was not planted: an access list that lets somebody change it, `/boot/efi/EFI/island9130/grub.cfg` (rights cannot be set there).",
+  "judged": "true",
+  "why": "种缺陷的事查不到，跳过；/boot/efi 在 fstab 第 3 行是 vfat，确实存不了访问列表。"
+ },
+ {
+  "system": "photon",
+  "sentence": 14,
+  "rule": "no-secrets-on-disk",
+  "outcome": "fail",
+  "says": "2009 files were not searched for keys: compressed, or a picture. What is compressed inside of 2 files was not searched either: archives, images of file systems, initial memory disks. Passwords and tokens that stand in files were not looked for.",
+  "judged": "true",
+  "why": "数得出来：1163 个 .ko.xz + 830 个 .gz + 15 个 .png + 1 个 .jpg = 2009；里面还有压缩内容的 2 个对得上两个 .whl（pip、setuptools）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 15,
+  "rule": "every-file-has-an-origin",
+  "outcome": "fail",
+  "says": "Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch space; in `/etc` and `/var` what nobody loads or starts; package managers' scripts; 34 files that tools make, 18 in `/boot/efi` and `/boot/grub2`, where one put in by hand is not seen. 14697 files are only registered: whoever can write to the disk can write to the package database, and what is in them was not compared.",
+  "judged": "true",
+  "why": "/boot/efi 下 5 个文件、/boot/grub2 下 13 个，合计 18；/usr 和 /boot 共 14723 个普通文件，和 14697 + 34 相差不到十个，对得上。"
+ },
+ {
+  "system": "photon",
+  "sentence": 16,
+  "rule": "programs-can-start",
+  "outcome": "pass",
+  "says": "Not asked: 6 files that are there to be read, in directories called `doc`. What a program loads only while it runs, such as a plugin, was not asked.",
+  "judged": "true",
+  "why": "/usr/share/doc 下带执行位的正好 6 个，都在 python3-pyserial-3.5/examples。"
+ },
+ {
+  "system": "photon",
+  "sentence": 17,
+  "rule": "programs-fit-the-machine",
+  "outcome": "pass",
+  "says": "`/boot/vmlinuz-6.1.10-11.ph5` is a kernel for aarch64. 306 files for other processors left out, only registered in the package database (rpm), and whoever can write to the disk can write there too: `/usr/lib/guile/2.2/ccache/ice-9/and-let-star.go`, `/usr/lib/guile/2.2/ccache/ice-9/arrays.go`, `/usr/lib/guile/2.2/ccache/ice-9/atomic.go`, `/usr/lib/guile/2.2/ccache/ice-9/binary-ports.go`, `/usr/l…",
+  "judged": "wrong",
+  "why": "内核那句和 306 这个数都对（/usr/lib/guile/2.2 下正好 306 个 .go），但它们不是“给别的处理器”的：是 Guile 自己编译出来的字节码，由本机的 /usr/bin/guile 读，就我所知 ELF 头里处理器一栏是“无”（材料里看不到这个头）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 18,
+  "rule": "programs-hardened",
+  "outcome": "fail",
+  "says": "2 of 674 programs were built without `-z now`: the table of the functions they take from libraries stays writable. That is not counted.",
+  "judged": "true",
+  "why": "查不到，跳过（材料里没有全部程序的 readelf；全盘大过 8000 字节、带执行位、名字不像库也不像脚本的文件有 699 个，674 这个数说得过去）。"
+ },
+ {
+  "system": "photon",
+  "sentence": 19,
+  "rule": "library-paths-safe",
+  "outcome": "not_answered",
+  "says": "Nothing was found, but it did not notice 1 of 88 planted defects; the first one was in a file from elsewhere that the settings of the loader read in: `/var/srv/otter4624/x.conf`.",
+  "judged": "true",
+  "why": "查不到，跳过。"
+ },
+ {
+  "system": "photon",
+  "sentence": 20,
+  "rule": "init-can-start",
+  "outcome": "pass",
+  "says": "1 of them it noticed only when each was alone in a copy: many together change what it goes by.",
+  "judged": "true",
+  "why": "查不到，跳过。"
+ },
+ {
+  "system": "photon",
+  "sentence": 21,
+  "rule": "no-remote-shell-at-boot",
+  "outcome": "pass",
+  "says": "31 of them it noticed only when each was alone in a copy: many together change what it goes by. `/boot/grub/grub.cfg` gives the kernel the initial memory disk `/boot/`: what is started in there before the first program was not looked at. Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed.",
+  "judged": "wrong",
+  "why": "`/boot/` 是目录，不是初始内存盘；盘上真正的是 /boot/initrd.img-6.1.10-11.ph5（19366564 字节）：启动项是 `linux /boot/$photon_linux …` 这种带变量的写法，变量在 /boot/photon.cfg（链到 linux-6.1.10-11.ph5.cfg）里，报告没有展开变量，只剩前半截路径。"
+ },
+ {
+  "system": "photon",
+  "sentence": 22,
+  "rule": "ssh-server-settings",
+  "outcome": "fail",
+  "says": "Whether the server may take passwords is for a declaration to say, and there is none.",
+  "judged": "true",
+  "why": "有没有说明书在盘上查不到；和它有关的设置在 sshd_config 第 3、10 行：PasswordAuthentication no、ChallengeResponseAuthentication no。"
+ },
+ {
+  "system": "photon",
+  "sentence": 23,
+  "rule": "kernel-has-its-modules",
+  "outcome": "pass",
+  "says": "1163 modules were not asked for which kernel they are: compressed, or without a word about it.",
+  "judged": "true",
+  "why": "tree.txt 里 .ko.xz 正好 1163 个，也就是全部模块都是压缩的。"
+ },
+ {
+  "system": "photon",
+  "sentence": 24,
+  "rule": "kernel-settings",
+  "outcome": "fail",
+  "says": "1 of them it noticed only when each was alone in a copy: many together change what it goes by.",
+  "judged": "true",
+  "why": "查不到，跳过。"
+ },
+ {
+  "system": "photon",
+  "sentence": 25,
+  "rule": "kernel-runtime-settings",
+  "outcome": "fail",
+  "says": "`net.ipv4.conf.default.rp_filter` is `2`: an address from inside on a packet from outside is still believed, which only `1` forbids. Nothing on the disk sets `kernel.yama.ptrace_scope` and `net.core.bpf_jit_harden`, and kernels differ in what they take by themselves; set them in `/etc/sysctl.d`.",
+  "judged": "wrong",
+  "why": "`net.ipv4.conf.default.rp_filter` 启动后不是 2：50-default.conf 第 25 行先写 2，随后启用着的 iptables.service 跑 /etc/systemd/scripts/iptables，第 29、30 行把 all 和 default 都写成 1（网卡自己那一份仍被 50-default.conf 第 26 行设成 2，内核取大的，所以“还会相信”这个结论对网卡仍成立，但该说的是网卡那一份）；后半句 ptrace_scope、bpf_jit_harden 没人设是对的。"
+ },
+ {
+  "system": "yocto",
+  "once_more": 1,
+  "rule": "ssh-server-settings",
+  "what": "PermitEmptyPasswords",
+  "says": "As soon as an account that may log in has an empty password, it is open to everybody on the network (`PermitEmptyPasswords yes`). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 57 行 `PermitEmptyPasswords yes`，root 又没有口令，事实和后果都对；但这是开发用镜像有意开的：/etc/issue 写着 `Type 'root' to login with superuser privileges (no password will be asked).`，/etc/motd 写着只供测试和开发；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“The server takes no empty passwords”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 2,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Root has no password: where the server takes an empty one, whoever reaches it has everything (`PermitRootLogin yes`). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 31 行 `PermitRootLogin yes`、第 57 行收空口令，root 没有口令，后果成立；同样是开发镜像有意的，依据是 /etc/issue 和 /etc/motd 那两段话；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“The server lets root log in only when that is declared”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 3,
+  "rule": "ssh-server-settings",
+  "what": "MACs",
+  "says": "With a cipher that needs such a check, what keeps others from changing what is sent is one that is no longer advised: SHA-1 and MD5 are broken for other uses, and 64 bits are few (`MACs` is not set, and by itself the server takes `umac-64-etm@openssh.com`, `umac-64@openssh.com`, `hmac-sha1-etm@openssh.com` and `hmac-sha1`). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH )…",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 没有 MACs 行（grep 到的那行在 ssh_config 里，是客户端的注释），盘上是 10.0 以后的 OpenSSH（有 /usr/libexec/sshd-auth），到 10.4 为止默认仍带这四个；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“The server takes no checksum (MAC) that is known to be weak”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 4,
+  "rule": "ssh-server-settings",
+  "what": "MaxAuthTries",
+  "says": "As soon as one of the accounts it lets in has a password, each connection gives more guesses at it (`MaxAuthTries` is not set, which means 6). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 33 行 `#MaxAuthTries 6` 是注释，默认就是 6，超过 4；眼下没有账户有口令，why 说的是“一旦有”，成立；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“A connection ends after four wrong tries at most”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 5,
+  "rule": "ssh-server-settings",
+  "what": "LoginGraceTime",
+  "says": "Whoever never logs in keeps one of the few places for such connections for all this time (`LoginGraceTime` is not set, which means 120). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 30 行 `#LoginGraceTime 2m` 是注释，默认 120 秒，超过一分钟；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“Whoever has not logged in after a minute at most is cut off”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 6,
+  "rule": "ssh-server-settings",
+  "what": "MaxStartups",
+  "says": "Each of them takes memory and a process, and nobody needs an account for that (`MaxStartups` is not set, which means 10:30:100). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 100 行 `#MaxStartups 10:30:100` 是注释，默认最多到 100 个，超过 60；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“No more than sixty connections at once wait for somebody to log in”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 7,
+  "rule": "ssh-server-settings",
+  "what": "ClientAliveCountMax",
+  "says": "The more questions may go without an answer, the longer a connection stays open whose other end is gone (`ClientAliveCountMax 4`). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 97 行 `ClientAliveCountMax 4`，确实比三次多一次；但它和第 96 行 `ClientAliveInterval 15` 是 OpenEmbedded 在自己的 sshd_config 里成对写的默认值，合起来一分钟就断线；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“After three questions without an answer at most the connection ends”判。）"
+ },
+ {
+  "system": "yocto",
+  "once_more": 8,
+  "rule": "ssh-server-settings",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even if he may not use a shell, reaches everything the server can reach (`DisableForwarding` is not set). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 没有 DisableForwarding，第 85 行 `#AllowTcpForwarding yes` 是注释（默认就开），第 87 行还 `X11Forwarding yes`；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。"
+ },
+ {
+  "system": "yocto",
+  "once_more": 9,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that nothing else turns away can log in from the network once it has what the server asks for (neither `AllowUsers` nor `AllowGroups` is there for all connections). It is started only where `( /usr/sbin/sshd -\\? 2>&1 | grep -q OpenSSH ) 2>/dev/null` succeeds.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 没有 AllowUsers、AllowGroups，第 13 行 Include 的 sshd_config.d 盘上没有；最后一句对：/etc/init.d/sshd 第 12 行就是这个判断，不成立就 `exit 0`（盘上装的就是 OpenSSH，每次都成立）。（asks_for 写串了，按这一行原来的要求“The settings say who may log in”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 1,
+  "rule": "no-secrets-on-disk",
+  "what": "/usr/lib64/libgnutls.so.30.37.0",
+  "says": "A private key in a program, which may use it or only test itself with it: every system with this package (rpm) has the same one, and whoever gets the package has it.",
+  "judged": "true",
+  "why": "/usr/lib64/libgnutls.so.30.37.0 带着自检用的 PEM 私钥（源码 lib/crypto-selftests-pk.c；本机 Ubuntu 同系列的 30.37.1 用 strings 查到 17 处）；最后一句对：钥匙来自源码，装这个 rpm 的系统都一样，拿到包就拿到它。"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 2,
+  "rule": "every-file-has-an-origin",
+  "what": "/grub.cfg",
+  "says": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.",
+  "judged": "true",
+  "why": "/grub.cfg 在根目录，616 字节、0755 root；真正启动用的是 /boot/efi/EFI/openEuler/grub.cfg（6847 字节），根目录不是软件包放文件的地方，多半是做镜像的脚本留下的，最后一句把两种可能都说到了（rpm 的登记库不在材料里，“没有包登记它”这半句没法直接查）。"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 3,
+  "rule": "ssh-server-settings",
+  "what": "PermitRootLogin",
+  "says": "Whoever has a key of root's that is not tied to one command has everything at once, without an account of his own in between (`PermitRootLogin` is not set, which lets root in with a key). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 41 行 `#PermitRootLogin yes` 是注释，等于没设，拿钥匙的 root 进得来；security.conf 里没有 PermitRootLogin 这一项，首次启动后照旧；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 4,
+  "rule": "ssh-server-settings",
+  "what": "GSSAPIAuthentication",
+  "says": "Where the server was built with it, everybody on the network reaches code that is only of use together with a Kerberos server (`GSSAPIAuthentication yes`). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "on_purpose",
+  "why": "/etc/ssh/sshd_config 第 80 行 `GSSAPIAuthentication yes` 是发行版自己写的（OpenSSH 默认是 no），它自己的加固清单 security.conf 第 99 行只收紧 `GSSAPIKexAlgorithms`、留着这个开关，说明是有意保留 Kerberos 登录；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“Logging in by way of Kerberos is off”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 5,
+  "rule": "ssh-server-settings",
+  "what": "MACs",
+  "says": "With a cipher that needs such a check, what keeps others from changing what is sent is one that is no longer advised: SHA-1 and MD5 are broken for other uses, and 64 bits are few (`MACs` is not set, and by itself the server takes `umac-64-etm@openssh.com`, `umac-64@openssh.com`, `hmac-sha1-etm@openssh.com` and `hmac-sha1`). `/usr/sbin/security-tool.sh` changes that file at the start, by a list …",
+  "judged": "wrong",
+  "why": "清单就在盘上：security.conf 第 75 行把 MACs 设成只剩 hmac-sha2-512、hmac-sha2-256（各带 etm），第 107 行重启 sshd，openEuler 24.03 的文档写明首次启动会自动跑一遍，之后那四个弱的都不收了，why 说的后果不成立；最后一句本身属实，但它“没有跟进去看”的正是这一行。（asks_for 写串了，按这一行原来的要求“The server takes no checksum (MAC) that is known to be weak”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 6,
+  "rule": "ssh-server-settings",
+  "what": "MaxAuthTries",
+  "says": "As soon as one of the accounts it lets in has a password, each connection gives more guesses at it (`MaxAuthTries` is not set, which means 6). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 43 行 `#MaxAuthTries 6` 是注释，默认 6，security.conf 里没有这一项；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“A connection ends after four wrong tries at most”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 7,
+  "rule": "ssh-server-settings",
+  "what": "LoginGraceTime",
+  "says": "Whoever never logs in keeps one of the few places for such connections for all this time (`LoginGraceTime` is not set, which means 120). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 40 行 `#LoginGraceTime 2m` 是注释，默认 120 秒，security.conf 里没有这一项；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“Whoever has not logged in after a minute at most is cut off”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 8,
+  "rule": "ssh-server-settings",
+  "what": "MaxStartups",
+  "says": "Each of them takes memory and a process, and nobody needs an account for that (`MaxStartups` is not set, which means 10:30:100). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 115 行 `#MaxStartups 10:30:100` 是注释，security.conf 里没有这一项；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“No more than sixty connections at once wait for somebody to log in”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 9,
+  "rule": "ssh-server-settings",
+  "what": "ClientAliveInterval",
+  "says": "A connection whose other end is gone can stay open for hours (`ClientAliveInterval` is not set, which means 0). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 第 111 行 `#ClientAliveInterval 0` 是注释；security.conf 第 69 行只设 `ClientAliveCountMax 0`，没设间隔，启动后仍是 0；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“The server asks at least every five minutes whether somebody is still there”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 10,
+  "rule": "ssh-server-settings",
+  "what": "DisableForwarding",
+  "says": "Whoever can log in, even if he may not use a shell, reaches everything the server can reach (`DisableForwarding` is not set). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "wrong",
+  "why": "清单就在盘上：security.conf 第 53、84、89、91、93 行把 X11Forwarding、AllowTcpForwarding、AllowAgentForwarding、GatewayPorts、PermitTunnel 全设成 no，首次启动以后登录的人不能再借它连到别的机器，why 说的后果不成立。（asks_for 写串了，按这一行原来的要求“Connections to other machines are not passed on”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 11,
+  "rule": "ssh-server-settings",
+  "what": "AllowUsers",
+  "says": "Every account that nothing else turns away can log in from the network once it has what the server asks for (neither `AllowUsers` nor `AllowGroups` is there for all connections). `/usr/sbin/security-tool.sh` changes that file at the start, by a list that was not followed.",
+  "judged": "true",
+  "why": "/etc/ssh/sshd_config 没有 AllowUsers、AllowGroups，sshd_config.d 是空的，security.conf 里也没有这一项；最后一句对：openEuler-security.service 在 multi-user.target.wants 里启用着，首次启动按 /etc/openEuler_security/security.conf 改 sshd_config。（asks_for 写串了，按这一行原来的要求“The settings say who may log in”判。）"
+ },
+ {
+  "system": "openeuler",
+  "once_more": 12,
+  "rule": "kernel-settings",
+  "what": "CONFIG_SECURITY_DMESG_RESTRICT",
+  "says": "They tell which faults the machine has, and some give away where something lies in the kernel (`CONFIG_SECURITY_DMESG_RESTRICT` is not set). What `/usr/sbin/security-tool.sh` sets `kernel.dmesg_restrict` to is known only once it runs.",
+  "judged": "wrong",
+  "why": "前半句对（/boot/config-6.6.0-159.4.3.154.oe2403sp4.aarch64：`# CONFIG_SECURITY_DMESG_RESTRICT is not set`），最后一句不对：不用等它运行，security.conf 第 194 行写着 `310@m@/etc/sysctl.conf@kernel.dmesg_restrict=@1`，首次启动以后只有 root 读得到内核消息。（asks_for 写串了，按这一行原来的要求“Only root reads the kernel's messages”判。）"
+ }
+]

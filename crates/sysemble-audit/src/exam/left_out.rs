@@ -720,9 +720,9 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
         "软件包自己的安装脚本就放在这里，软件包管理器没有记哪个包带了哪几个：多放的一个，盘上看不出来；名字对不上任何一个包的，它不会去运行。编译好的程序照样埋。")
         .kinds(OF_PACKAGES).only(super::lists::SCRIPTS_OF_PACKAGES.places),
     row(ORIGIN, "/usr/lib/**、/usr/lib64/**", Unseen, "软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。")
-        .kinds(FILES).only(&["/usr/lib/apk/db", "/usr/lib/opkg", "/usr/lib/sysimage/rpm"]),
+        .kinds(FILES).only(&["/usr/lib/apk/db", "/usr/lib/opkg", "/usr/lib/sysimage"]),
     row(ORIGIN, "/usr/lib/**、/usr/lib64/**", Unseen, "账里也有软件包自己的脚本，多放的一个和它们分不出来。")
-        .kinds(OF_PACKAGES).only(&["/usr/lib/apk/db", "/usr/lib/opkg", "/usr/lib/sysimage/rpm"]),
+        .kinds(OF_PACKAGES).only(&["/usr/lib/apk/db", "/usr/lib/opkg", "/usr/lib/sysimage"]),
     row(ORIGIN, "/usr/share/**", Unseen, "软件包管理器自己记的账，哪个包里都没有。编译好的程序在这里照样埋。")
         .kinds(FILES).only(&["/usr/share/rpm"]),
     row(ORIGIN, "/usr/share/**", Unseen, "账里也有软件包自己的脚本，多放的一个和它们分不出来。")
@@ -920,7 +920,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::Ordering;
 
-    use super::super::answer::{noticed, Of, Written};
+    use super::super::answer::{noticed, Of, RealPaths, Written};
     use super::super::fixtures::{
         kinds_and_paths, not_noticed, systems, with_local_libraries, with_musl,
     };
@@ -1161,7 +1161,12 @@ mod tests {
                 for plan in &plans {
                     (plan.put)(&soil).unwrap_or_else(|why| panic!("{id}: {}: {why}", plan.what));
                 }
-                let noticed = noticed(&plans, Some(&before), &its(&copy));
+                let noticed = noticed(
+                    &plans,
+                    Some(&before),
+                    &its(&copy),
+                    &RealPaths::on(&copy.tree),
+                );
                 let wrong_ones = plans.iter().zip(noticed).filter(|(_, is)| *is == are_gaps);
                 wrong.extend(wrong_ones.map(|(plan, noticed)| {
                     let (shape, place, what) = (plan.shape, plan.place, &plan.what);
@@ -1488,7 +1493,7 @@ mod tests {
                     .file("/lib/modules/6.12.1/kernel/a.ko.zst", 0o644, "x")
                     .file("/lib/modules/6.12.1/kernel/b.ko.gz", 0o644, "x");
             },
-            "2 modules were not asked for which kernel they are",
+            "None of the 2 modules was asked for which kernel it is",
             &[(MODULES_FIT, "/lib/modules/<版本>/kernel")],
         ),
         (

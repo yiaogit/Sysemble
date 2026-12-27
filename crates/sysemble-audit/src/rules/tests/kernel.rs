@@ -380,6 +380,20 @@ fn a_stack_with_a_gap_behind_it_is_noticed_to_grow_over_its_end() {
     assert_eq!(with(&neither, SETTINGS), [gap, check]);
 }
 
+/// The smaller of two protections of the stack is one, too.
+#[test]
+fn a_kernel_with_half_a_protection_is_not_said_to_have_none() {
+    const ROW: &str = "CONFIG_STACKPROTECTOR_STRONG";
+    let off = format!("# {ROW} is not set");
+    let whose = |more: &str| {
+        let little = built_with(&[&off, more]);
+        assert_eq!(with(&little, SETTINGS), [ROW]);
+        why(&little, SETTINGS)
+    };
+    assert!(whose("CONFIG_STACKPROTECTOR=y").starts_with("Only functions that keep"));
+    assert!(whose("# CONFIG_STACKPROTECTOR is not set").contains("nobody notices"));
+}
+
 /// A kernel that has stopped for good can have somebody else to start the
 /// machine again: a watchdog that is kept, or a second kernel.
 #[test]

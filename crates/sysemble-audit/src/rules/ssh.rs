@@ -17,6 +17,7 @@ use crate::facts::accounts::Account;
 use crate::facts::crypt::Kept;
 use crate::facts::loader::command;
 use crate::facts::ssh::{Directive, Dropbear, OpenSsh};
+use crate::facts::startup::by_a_list::ByAList;
 use crate::facts::startup::first_start::Makes;
 use crate::facts::Facts;
 use crate::report::Outcome;
@@ -237,6 +238,15 @@ fn condition(line: &Directive) -> String {
 }
 
 impl Setting {
+    /// The lines that decide about it.
+    fn decided_by(&self) -> impl Iterator<Item = &'static str> {
+        let more: &[&str] = match self.row.id {
+            "DisableForwarding" => &["allowtcpforwarding", "permitopen", "permittunnel"],
+            _ => &[],
+        };
+        self.keys.iter().chain(more).copied()
+    }
+
     fn fails(&self, says: &str) -> Answer {
         let why = self.row.why.trim_end_matches('.');
         Answer::fails(self.row.id, format!("{why} ({says})."))
@@ -1033,11 +1043,30 @@ fn when_it_runs(ssh: &OpenSsh) -> String {
     starts + if only_here { here } else { "" }
 }
 
+/// Whether a file of the server is meant.
+fn is_the_servers(file: &[u8]) -> bool {
+    within(file, b"/etc/ssh")
+}
+
+/// Whether nothing on the disk sets this yet, and a list that the start goes by
+/// names it: then it is as that makes it.
+fn is_for_a_list(one: &Setting, ssh: &OpenSsh, list: Option<&ByAList>) -> bool {
+    let is_set = one.decided_by().any(|key| ssh.all(key).next().is_some());
+    let is_named = |list: &ByAList| {
+        let mut keys = one.decided_by();
+        keys.any(|key| list.speaks_of(key, is_the_servers))
+    };
+    !is_set && list.is_some_and(is_named)
+}
+
 /// Without a finding, and why that is no defect:
 /// * a server that is not there; settings without a server open nothing;
 /// * a row about something this server does not have: it is not listed among
 ///   those that hold;
 /// * a setting that is not written down and by itself is as the row wants it.
+///
+/// No answer has one that is not written down either, where the start goes by a
+/// list that names it.
 pub(crate) fn settings(facts: &Facts) -> Verdict {
     let (open_ssh, dropbear) = (&facts.ssh.open_ssh, &facts.ssh.dropbear);
     if open_ssh.is_none() && dropbear.is_none() {
@@ -1053,16 +1082,21 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
         return Verdict::not_answered(why);
     }
     let mut more = open_ssh.as_ref().map(when_it_runs).unwrap_or_default();
-    let of_the_server = |file: &Vec<u8>| within(file, b"/etc/ssh");
     let mut by_lists = facts.startup.by_lists.iter();
-    if let Some(list) = by_lists.find(|one| one.files.iter().any(of_the_server)) {
+    let list = by_lists.find(|one| one.files.iter().any(|file| is_the_servers(file)));
+    if let Some(list) = list {
         more.push_str(&list.says_of_a_file());
     }
+    let mut by_the_list = Vec::new();
     let answers = TABLE.iter().map(|one| {
         let of_open_ssh =
             open_ssh
                 .as_ref()
                 .map_or(Answer::NotHere, |ssh| match one.answer(facts, ssh) {
+                    Answer::Fails(_) if is_for_a_list(one, ssh, list) => {
+                        by_the_list.push(one.row.id);
+                        Answer::CannotTell
+                    }
                     Answer::Fails(mut all) => {
                         all.iter_mut().for_each(|(_, why)| why.push_str(&more));
                         Answer::Fails(all)
@@ -1078,6 +1112,9 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
     let mut verdict = verdict(answers, Severity::High, "")
         .without(&facts.ssh.unseen)
         .without(&facts.startup.unseen);
+    if let Some(list) = list.filter(|_| !by_the_list.is_empty()) {
+        verdict = verdict.noting(list.decides(&by_the_list));
+    }
     // It is there, and somebody could start it with anything.
     if verdict.outcome == Outcome::NotApplicable {
         verdict = Verdict::not_answered("nothing on the disk says how the SSH server is started");

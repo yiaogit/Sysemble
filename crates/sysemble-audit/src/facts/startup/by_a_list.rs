@@ -4,7 +4,7 @@
 //! followed; but what such a list names can be read, and then nobody takes for
 //! sure what a named file has in it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::shell::MARK;
 use super::Started;
@@ -27,6 +27,8 @@ pub(crate) struct ByAList {
     /// Settings of the kernel, where a file with some is among these:
     /// `net/ipv4/ip_forward`.
     pub settings: BTreeSet<String>,
+    /// What else stands in the lines that name each file, in small letters.
+    beside: BTreeMap<Vec<u8>, BTreeSet<String>>,
 }
 
 impl ByAList {
@@ -39,6 +41,24 @@ impl ByAList {
             shown(&self.by),
             shown(&self.list),
             listed(&files, 5)
+        )
+    }
+
+    /// Whether a line that names one of these files has this word in it, which is
+    /// in small letters.
+    pub fn speaks_of(&self, word: &str, of: impl Fn(&[u8]) -> bool) -> bool {
+        let mut files = self.beside.iter().filter(|(file, _)| of(file));
+        files.any(|(_, beside)| beside.contains(word))
+    }
+
+    /// Why there is no answer about some things: only this list decides them.
+    pub fn decides(&self, about: &[&str]) -> String {
+        format!(
+            "Nothing but the list in `{}`, by which `{}` changes files at the start, decides \
+             about {}; it was not followed, so there is no answer about that.",
+            shown(&self.list),
+            shown(&self.by),
+            listed(about, 8)
         )
     }
 
@@ -111,10 +131,21 @@ pub(super) fn read(tree: &Tree, started: &[Started]) -> Vec<ByAList> {
         }
         let lines = text.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
         let lines = lines.filter(|line| !line.starts_with(b"#"));
-        let named: Vec<&[u8]> = lines.flat_map(parts).collect();
-        let files = named.iter().filter(|part| within(part, b"/etc"));
-        let files = files.filter(|part| tree.stat(part).is_some_and(|(_, meta)| meta.is_file()));
-        let files: BTreeSet<Vec<u8>> = files.map(|part| part.to_vec()).collect();
+        let is_one = |part: &&&[u8]| {
+            within(part, b"/etc") && tree.stat(part).is_some_and(|(_, meta)| meta.is_file())
+        };
+        let mut named: BTreeSet<&[u8]> = BTreeSet::new();
+        let mut beside: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
+        for line in lines {
+            let all: Vec<&[u8]> = parts(line).collect();
+            for file in all.iter().filter(is_one) {
+                let small = |part: &&[u8]| String::from_utf8_lossy(part).to_ascii_lowercase();
+                let its = beside.entry(file.to_vec()).or_default();
+                its.extend(all.iter().filter(|part| part != &file).map(small));
+            }
+            named.extend(all);
+        }
+        let files: BTreeSet<Vec<u8>> = beside.keys().cloned().collect();
         let of_the_kernel =
             |file: &Vec<u8>| name(file).starts_with(b"sysctl.") || within(file, b"/etc/sysctl.d");
         let mut settings = BTreeSet::new();
@@ -133,6 +164,7 @@ pub(super) fn read(tree: &Tree, started: &[Started]) -> Vec<ByAList> {
             list,
             files,
             settings,
+            beside,
         })
     };
     let mut found: Vec<ByAList> = told.into_iter().filter_map(one).collect();

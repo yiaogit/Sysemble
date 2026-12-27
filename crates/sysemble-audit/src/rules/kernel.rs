@@ -189,10 +189,15 @@ pub(crate) fn has_its_modules(facts: &Facts) -> Verdict {
         ));
     }
     if silent > 0 {
-        verdict = verdict.noting(format!(
-            "{} not asked for which kernel they are: compressed, or without a word about it.",
-            counted(silent, "module was", "modules were")
-        ));
+        let all: usize = modules.iter().map(|one| one.names.len()).sum();
+        let silent = match all - silent {
+            0 => format!("None of the {all} modules was asked for which kernel it is"),
+            _ => {
+                counted(silent, "module was", "modules were")
+                    + " not asked for which kernel they are"
+            }
+        };
+        verdict = verdict.noting(format!("{silent}: compressed, or without a word about it."));
     }
     if !alone.is_empty() {
         verdict = verdict.noting(format!(

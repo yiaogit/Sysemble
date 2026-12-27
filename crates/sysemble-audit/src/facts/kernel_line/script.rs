@@ -258,6 +258,8 @@ pub(super) struct Start {
 
 /// What a file says that lies beside a script.
 pub(super) type Beside<'r> = &'r dyn Fn(&str) -> Option<String>;
+/// Whether a file of this name is seen, whatever is in it.
+pub(super) type There<'r> = &'r dyn Fn(&str) -> bool;
 
 /// A script while it is gone through.
 #[derive(Default)]
@@ -274,6 +276,11 @@ pub(super) struct Script<'r> {
     pub searches: Vec<String>,
     /// What a file beside the script says: `source`, `load_env`.
     pub beside: Option<Beside<'r>>,
+    pub there: Option<There<'r>>,
+    /// Files it surely reads, and that are not seen.
+    pub missing: BTreeSet<String>,
+    /// Blocks of the disk that it reads instead of a file.
+    pub blocks: BTreeSet<String>,
     /// The file U-Boot has in its memory.
     loaded: String,
     /// Those among them that look like an initial memory disk.
@@ -332,6 +339,8 @@ impl<'r> Script<'r> {
         let mut inner = Script {
             variables: self.variables.clone(),
             functions: self.functions.clone(),
+            beside: self.beside,
+            there: self.there,
             whole: true,
             ..Script::default()
         };
@@ -415,11 +424,27 @@ impl<'r> Script<'r> {
     }
 
     fn is_there(&self, file: &str) -> Option<bool> {
-        // Only what lies beside the script can be looked for.
+        // These lie beside the script, or nowhere.
         let mut names = ["grubenv", "custom.cfg", "Env.txt"].iter();
-        let known = names.any(|end| file.ends_with(end));
-        let beside = self.beside.filter(|_| known)?;
-        Some(beside(file).is_some())
+        if names.any(|end| file.ends_with(end)) {
+            return self.beside.map(|beside| beside(file).is_some());
+        }
+        // Any other may be on a partition that is not seen.
+        self.there.filter(|there| there(file)).map(|_| true)
+    }
+
+    /// What is in a file that it reads at this place.
+    fn asked_for(&mut self, file: &str, certain: bool) -> Option<String> {
+        let text = self.beside.and_then(|beside| beside(file));
+        // GRUB makes that one when it has something to remember.
+        if text.is_none() && certain && !file.ends_with("grubenv") {
+            let of_these = match blocks_in(file) {
+                Some(_) => &mut self.blocks,
+                None => &mut self.missing,
+            };
+            of_these.insert(blocks_in(file).unwrap_or(file).to_string());
+        }
+        text
     }
 
     /// `[ a -o b -a c ]` of GRUB: `a`, or `b` and `c`. One side that is known can
@@ -643,14 +668,17 @@ impl<'r> Script<'r> {
                 }
             }
             "load_env" => {
-                let text = self.beside.and_then(|beside| beside("grubenv"));
+                let (file, only) = of_load_env(rest);
+                let text = self.asked_for(file, certain);
                 for (name, value) in grubenv(&text.unwrap_or_default()) {
-                    self.set(&name, value, certain);
+                    if only.is_empty() || only.contains(&&name) {
+                        self.set(&name, value, certain);
+                    }
                 }
             }
             "source" | "." => {
                 let file = rest.first().map(String::as_str).unwrap_or_default();
-                if let Some(text) = self.beside.and_then(|beside| beside(file)) {
+                if let Some(text) = self.asked_for(file, certain) {
                     let nodes = self.parsed(&text);
                     self.go(&nodes, certain, menu, deep + 1);
                 }
@@ -742,6 +770,32 @@ fn looked_for(words: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+/// `load_env -f /boot/any.cfg a b`: the file, and the only variables that are
+/// taken from it. Without a file it is the one GRUB writes itself.
+fn of_load_env(rest: &[String]) -> (&str, Vec<&String>) {
+    let (mut file, mut only) = ("grubenv", Vec::new());
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "-f" | "--file" => file = rest.next().map_or(file, String::as_str),
+            option if option.starts_with('-') => {
+                file = option.strip_prefix("--file=").unwrap_or(file);
+            }
+            _ => only.push(word),
+        }
+    }
+    (file, only)
+}
+
+/// `(hd0,gpt3)512+1`: a place on the disk that belongs to no file. On a file
+/// system it cannot write to, GRUB remembers there.
+fn blocks_in(file: &str) -> Option<&str> {
+    let blocks = file.rsplit(')').next()?;
+    let mut letters = blocks.bytes();
+    let are_blocks = letters.all(|b| b.is_ascii_digit() || matches!(b, b'+' | b','));
+    (are_blocks && blocks.contains('+')).then_some(blocks)
 }
 
 /// The variables GRUB keeps from one start to the next, and those in a file for

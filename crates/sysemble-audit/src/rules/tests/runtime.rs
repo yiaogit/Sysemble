@@ -235,6 +235,28 @@ fn wrong_senders_are_kept_out_by_what_is_said_for_all_networks() {
     }
 }
 
+/// What the start says last counts, and what it says of new networks is not said
+/// of those that have a line of their own.
+#[test]
+fn what_is_still_believed_is_named_by_whom_it_is_so_for() {
+    let note = |more: &str| {
+        let little = with_kernel(OURS);
+        let start = "/etc/init.d/rcS";
+        let before = std::fs::read_to_string(little.path(start)).unwrap();
+        little.file(start, 0o755, format!("{before}{more}"));
+        answer(&little).note.unwrap_or_default()
+    };
+    let is_two = |key: &str| format!("`net.ipv4.conf.{key}.rp_filter` is `2`");
+    assert!(note("").contains(&is_two("default")), "{}", note(""));
+    let new_ones = "for one in all default; do\n\
+                    echo 1 > /proc/sys/net/ipv4/conf/$one/rp_filter\ndone\n";
+    let says = note(new_ones);
+    assert!(says.contains(&is_two("*")), "{says}");
+    assert!(!says.contains(&is_two("default")), "{says}");
+    let each = "for one in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 1 > $one; done\n";
+    assert!(!note(each).contains("still believed"), "{}", note(each));
+}
+
 /// Some rows hold two settings, and not the same comes of each.
 #[test]
 fn each_of_two_settings_says_what_comes_of_it() {

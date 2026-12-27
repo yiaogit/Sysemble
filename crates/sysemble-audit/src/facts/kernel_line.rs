@@ -170,8 +170,10 @@ pub(crate) struct KernelLines {
     /// The partitions a boot loader looks for whatever it starts, as an fstab
     /// writes them, each with the file that says so.
     searches: Vec<(String, String)>,
-    /// What of all this was not read, and why.
+    /// What of all this was not read, and why: it may start anything.
     pub unseen: Vec<String>,
+    /// What a report says besides, and what starts nothing that is not seen.
+    said: Vec<String>,
 }
 
 /// The words of a line as the kernel takes it apart: at spaces outside of
@@ -276,6 +278,7 @@ struct Reader<'a> {
     lines: Vec<Line>,
     searches: Vec<(String, String)>,
     unseen: Vec<String>,
+    said: Vec<String>,
     /// Files that were read already: a partition can be seen in two places.
     seen: BTreeSet<Vec<u8>>,
 }
@@ -287,6 +290,7 @@ impl KernelLines {
             lines: Vec::new(),
             searches: Vec::new(),
             unseen: Vec::new(),
+            said: Vec::new(),
             seen: BTreeSet::new(),
         };
         let mut specified = reader.specified();
@@ -313,6 +317,7 @@ impl KernelLines {
         reader.built_in();
         KernelLines {
             searches: reader.searches,
+            said: reader.said,
             ..KernelLines::settled(reader.lines, reader.unseen)
         }
     }
@@ -329,7 +334,7 @@ impl KernelLines {
                 told.by.insert_str(0, named);
             }
         }
-        for why in &mut found.unseen {
+        for why in found.unseen.iter_mut().chain(&mut found.said) {
             why.insert_str(0, named);
         }
         for (_, by) in &mut found.searches {
@@ -341,13 +346,16 @@ impl KernelLines {
     /// Of several places as if they were one.
     pub fn together<'a>(all: impl Iterator<Item = &'a KernelLines>) -> KernelLines {
         let (mut lines, mut unseen, mut searches) = (Vec::new(), Vec::new(), Vec::new());
+        let mut said = Vec::new();
         for one in all {
             lines.extend(one.lines.iter().cloned());
             unseen.extend(one.unseen.iter().cloned());
             searches.extend(one.searches.iter().cloned());
+            said.extend(one.said.iter().cloned());
         }
         KernelLines {
             searches,
+            said,
             ..KernelLines::settled(lines, unseen)
         }
     }
@@ -386,6 +394,7 @@ impl KernelLines {
             lines,
             unseen,
             searches: Vec::new(),
+            said: Vec::new(),
         }
     }
 
@@ -540,9 +549,22 @@ impl KernelLines {
         let nothing = self.nothing_is_known().map(str::to_string);
         nothing
             .into_iter()
-            .chain(self.unseen.iter().cloned())
+            .chain(self.unseen.iter().chain(&self.said).cloned())
             .collect()
     }
+}
+
+/// The file a boot loader names: `($root)/vmlinuz`, `boot():/vmlinuz`,
+/// `../vmlinuz`, and always from the root of the partition it reads.
+fn named(tree: &Tree, file: &str) -> Option<Vec<u8>> {
+    let path = file.rsplit([')', ':']).next().unwrap_or_default();
+    let path = path.trim_start_matches("..").trim_start_matches('/');
+    let there = |place: &&str| {
+        let path = format!("{place}/{path}").into_bytes();
+        let stat = tree.stat(&path);
+        stat.is_some_and(|(_, meta)| meta.is_file()).then_some(path)
+    };
+    (!path.is_empty()).then(|| PLACES.iter().find_map(there))?
 }
 
 impl Reader<'_> {
@@ -594,17 +616,8 @@ impl Reader<'_> {
         found
     }
 
-    /// The file a boot loader names: `($root)/vmlinuz`, `boot():/vmlinuz`,
-    /// `../vmlinuz`, and always from the root of the partition it reads.
     fn named(&self, file: &str) -> Option<Vec<u8>> {
-        let path = file.rsplit([')', ':']).next().unwrap_or_default();
-        let path = path.trim_start_matches("..").trim_start_matches('/');
-        let there = |place: &&str| {
-            let path = format!("{place}/{path}").into_bytes();
-            let stat = self.tree.stat(&path);
-            stat.is_some_and(|(_, meta)| meta.is_file()).then_some(path)
-        };
-        (!path.is_empty()).then(|| PLACES.iter().find_map(there))?
+        named(self.tree, file)
     }
 
     /// Boot loaders whose files are known and not read here.

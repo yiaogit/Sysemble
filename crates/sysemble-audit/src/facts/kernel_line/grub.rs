@@ -7,7 +7,7 @@ use super::script::{Entry, Inside, Script, Start};
 use super::{
     image, pair, told_by, versions, words, Line, Reader, Told, ENTRIES_MAX, FILE_MAX, PLACES,
 };
-use crate::text::{fits, shown};
+use crate::text::{cut_name, fits, shown};
 use crate::tree::{join, name, split, tell};
 
 /// An entry of the specification, or a program for the firmware that is a whole
@@ -192,9 +192,18 @@ impl Reader<'_> {
             let tree = self.tree;
             // Another entry may be named in what is there and cannot be read.
             let unread = RefCell::new(Vec::new());
-            // Files it reads lie beside it, whatever variable stands in front.
+            // What it reads lies beside it, whatever variable stands in front,
+            // or where it says.
+            let named = |file: &str| -> Vec<Vec<u8>> {
+                let beside = Some(join(split(&path).0, name(file.as_bytes())));
+                let is_there = |path: &Vec<u8>| tree.stat(path).is_some();
+                let mut all: Vec<Vec<u8>> = beside.filter(is_there).into_iter().collect();
+                all.extend(super::named(tree, file));
+                all
+            };
+            let there = |file: &str| !named(file).is_empty();
             let beside = |file: &str| -> Option<String> {
-                let mut places = vec![join(split(&path).0, name(file.as_bytes()))];
+                let mut places = named(file);
                 if file.ends_with("grubenv") {
                     places.push(b"/boot/grub/grubenv".to_vec());
                     places.push(b"/boot/grub2/grubenv".to_vec());
@@ -207,6 +216,7 @@ impl Reader<'_> {
                 Some(String::from_utf8_lossy(&bytes).into_owned())
             };
             let mut script = Script::new(Some(&beside));
+            script.there = Some(&there);
             script.run(&text);
             let by = shown(&path);
             let searches = script.searches.iter();
@@ -217,6 +227,11 @@ impl Reader<'_> {
                     &mut self.unseen,
                     format!("`{by}` has more in it than is read"),
                 );
+            }
+            for file in &script.missing {
+                let file = cut_name(file.clone());
+                let says = format!("`{by}` goes by `{file}`, and that is not seen on this disk");
+                tell(&mut self.unseen, says);
             }
             let mut menu = Menu {
                 script: &script,
@@ -245,7 +260,14 @@ impl Reader<'_> {
             for why in unread.iter() {
                 tell(&mut self.unseen, why.clone());
             }
-            if !unread.is_empty() {
+            for blocks in &script.blocks {
+                let says = format!(
+                    "`{by}` lets GRUB remember which entry it starts in blocks of the disk that \
+                     belong to no file (`{blocks}`), and what is there was not read"
+                );
+                tell(&mut self.said, says);
+            }
+            if !unread.is_empty() || !script.blocks.is_empty() {
                 defaults = numbers(&items);
             }
             for wanted in &chosen {

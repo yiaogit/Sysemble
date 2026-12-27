@@ -377,9 +377,13 @@ fn no_programs() -> Verdict {
     Verdict::not_answered("not one program that could be read is on the disk")
 }
 
+/// The number that stands for no processor in a program's header.
+const NO_PROCESSOR: u16 = 0;
+
 /// Without a finding, and why that is no defect:
 /// * a program for a processor this one runs too, as 32-bit programs of the
 ///   same kind;
+/// * a file for no processor that nobody may start;
 /// * one in a place named after its processor: tools for building for others,
 ///   or a part for every processor;
 /// * one that a package brought: a distribution chose it, and the note names
@@ -397,10 +401,16 @@ pub(crate) fn fit_the_machine(facts: &Facts) -> Verdict {
     let emulators = emulators(facts);
     let mut left_out = LeftOut::of(facts);
     let mut findings = Vec::new();
-    let (mut registered, mut meant) = (Vec::new(), 0);
+    let (mut registered, mut meant, mut of_none) = (Vec::new(), 0, 0);
     let mut any = false;
     for (path, meta, elf) in facts.elves() {
         if !is_loaded(elf) || facts.is_of_another_system(path) || left_out.has(path, Some(elf)) {
+            continue;
+        }
+        // What a program goes through by itself, as Guile does with what it
+        // made of its scripts: these files name no processor.
+        if elf.machine == NO_PROCESSOR && !meta.starts() {
+            of_none += 1;
             continue;
         }
         any = true;
@@ -454,6 +464,12 @@ pub(crate) fn fit_the_machine(facts: &Facts) -> Verdict {
     let by = facts.machine_by.clone().unwrap_or_default();
     let mut verdict = read_whole(facts, Verdict::of(findings)).noting(other_systems(facts));
     verdict = verdict.noting(by).noting(left_out.note());
+    if of_none > 0 {
+        verdict = verdict.noting(format!(
+            "{} for no processor left out: some program goes through them by itself.",
+            counted(of_none, "file", "files"),
+        ));
+    }
     if meant > 0 {
         verdict = verdict.noting(format!(
             "{} for other processors left out: a directory on the way is named after theirs.",

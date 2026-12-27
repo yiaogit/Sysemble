@@ -22,6 +22,7 @@ use crate::catalogue::Severity;
 use crate::facts::kernel::{Config, Modules, NO_KERNEL};
 use crate::facts::kernel_line::Word;
 use crate::facts::modprobe::{asked, Asked, Driver};
+use crate::facts::startup::by_a_list::ByAList;
 use crate::facts::{restarts, Facts};
 use crate::text::{listed, shown};
 
@@ -1070,10 +1071,25 @@ impl Build {
 
     fn answer(&self, facts: &Facts, configs: &[&Config], words: &[Word], unknown: bool) -> Answer {
         let mut answer = self.by_what_is_known(facts, configs, words, unknown);
+        if matches!(answer, Answer::Fails(_)) && self.is_for_a_list(facts).is_some() {
+            return Answer::CannotTell;
+        }
         if let (Answer::Fails(wrong), Some(more)) = (&mut answer, self.is_open_later(facts)) {
             wrong.iter_mut().for_each(|(_, why)| why.push_str(&more));
         }
         answer
+    }
+
+    /// The list that the start goes by, where nothing else on the disk sets the
+    /// same once the system runs.
+    fn is_for_a_list<'f>(&self, facts: &'f Facts) -> Option<&'f ByAList> {
+        let instead = super::runtime::INSTEAD.iter();
+        let mut keys = instead.filter(|(option, ..)| *option == self.row.id);
+        keys.find_map(|(_, key, _)| {
+            let mut lists = facts.startup.by_lists.iter();
+            let list = lists.find(|list| list.settings.contains(*key));
+            list.filter(|_| facts.sysctl.value(key).is_none())
+        })
     }
 
     /// Where something sets the same once the system runs, and to what is not on
@@ -1197,6 +1213,19 @@ impl Build {
         value.parse::<i64>().is_ok_and(|value| value > most)
     }
 
+    /// What follows where every one of these kernels does a part of it.
+    fn by_half(&self, configs: &[&Config]) -> Option<&'static str> {
+        const PARTS: [(&str, &[&str], &str); 1] = [(
+            "CONFIG_STACKPROTECTOR_STRONG",
+            &["CONFIG_STACKPROTECTOR", "CONFIG_CC_STACKPROTECTOR_REGULAR"],
+            "Only functions that keep a longer text on their stack notice it: in all others a copy \
+             that is too long can change what lies behind it.",
+        )];
+        let (_, parts, half) = PARTS.iter().find(|(row, ..)| *row == self.row.id)?;
+        let has_a_part = |config: &&Config| parts.iter().any(|option| config.is(option, "y"));
+        configs.iter().all(has_a_part).then_some(*half)
+    }
+
     fn as_built(&self, configs: &[&Config], words: &[Word], unknown: bool) -> Answer {
         let mut held = false;
         let mut late = true;
@@ -1238,7 +1267,11 @@ impl Build {
                 true => " A machine with Secure Boot makes this kernel forbid it.",
                 false => "",
             };
-            let why = if late { LATE } else { self.row.why };
+            let why = match self.by_half(configs) {
+                Some(half) => half,
+                None if late => LATE,
+                None => self.row.why,
+            };
             let why = format!("{} ({}).{but}", why.trim_end_matches('.'), wrong.join(", "));
             return Answer::fails(self.row.id, why);
         }
@@ -1337,6 +1370,15 @@ pub(crate) fn settings(facts: &Facts) -> Verdict {
             "What the kernel is told when it starts is not on the disk: a word there can switch \
              some of this off.",
         );
+    }
+    for list in &facts.startup.by_lists {
+        let is_open = |one: &&Build| {
+            verdict.unanswered.contains(&one.row.id) && one.is_for_a_list(facts) == Some(list)
+        };
+        let open: Vec<&str> = TABLE.iter().filter(is_open).map(|one| one.row.id).collect();
+        if !open.is_empty() {
+            verdict = verdict.noting(list.decides(&open));
+        }
     }
     // Which row has no answer because nobody can tell whether a word is heard.
     let doubtful = TABLE.iter().find_map(|one| {

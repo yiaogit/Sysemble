@@ -84,7 +84,7 @@ pub(super) const DATABASES: List = List {
         "/lib/apk/db",
         "/usr/lib/apk/db",
         "/usr/lib/opkg",
-        "/usr/lib/sysimage/rpm",
+        "/usr/lib/sysimage",
         "/usr/share/rpm",
     ],
 };

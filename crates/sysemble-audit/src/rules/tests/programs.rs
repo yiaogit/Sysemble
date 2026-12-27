@@ -521,6 +521,32 @@ fn not_every_program_for_the_processor_runs_here() {
     assert_eq!(says(&router, None, rule), ["/bin/c"]);
 }
 
+/// Some programs go through files by themselves that look like libraries and are
+/// for no processor. A program that names none runs nowhere.
+#[test]
+fn a_file_for_no_processor_is_for_whoever_goes_through_it() {
+    let rule = "programs-fit-the-machine";
+    let little = good();
+    let own = Make {
+        plugin: true,
+        ..Make::program(0)
+    };
+    let code = own.bytes();
+    little.file("/usr/lib/any/ccache/a.go", 0o644, &code).file(
+        "/usr/lib/any/ccache/b.go",
+        0o644,
+        &code,
+    );
+    let rules = little.look(None);
+    let rule_of = of(&rules, rule);
+    assert_eq!(rule_of.outcome, Outcome::Pass, "{rule_of:?}");
+    let note = rule_of.note.as_deref().unwrap_or_default();
+    assert!(note.contains("2 files for no processor left out"), "{note}");
+    assert!(!note.contains("other processors"), "{note}");
+    little.file("/usr/bin/x", 0o755, &code);
+    assert_eq!(with(&little, rule), ["/usr/bin/x"]);
+}
+
 /// What an emulator is told to run does run, though slowly.
 #[test]
 fn an_emulator_runs_programs_for_another_processor() {

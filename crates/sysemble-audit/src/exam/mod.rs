@@ -68,7 +68,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use self::again::Again;
-use self::answer::{noticed, Of, Written};
+use self::answer::{noticed, Of, RealPaths, Written};
 use self::draw::Draw;
 use self::ground::Ground;
 use self::scope::Scope;
@@ -239,6 +239,8 @@ struct Examiner<'a> {
     covered: Vec<Vec<u8>>,
     /// Where scripts of the start mount something.
     mounted_by_scripts: BTreeSet<String>,
+    /// Lists that a script of the start may go through, once somebody asked.
+    lists: OnceLock<Vec<Vec<u8>>>,
 }
 
 /// The rules about what happens once the system runs. The others are about what
@@ -270,6 +272,7 @@ impl<'a> Examiner<'a> {
             before,
             covered: system::covered(tree, &loader),
             mounted_by_scripts: system::by_scripts(tree),
+            lists: OnceLock::new(),
             loader,
         }
     }
@@ -328,7 +331,12 @@ impl<'a> Examiner<'a> {
             });
         }
         let all = questions.together().count() + questions.alone.len();
-        questions.keep(|plan| !self.before.names(rule, &plan.what, plan.row));
+        let paths = RealPaths::on(self.tree);
+        let known = self.before.named_by(rule, &paths);
+        questions.keep(|plan| {
+            known.is_empty()
+                || !known.contains(&(paths.text(&plan.what), plan.row.map(str::to_string)))
+        });
         #[cfg(test)]
         if !self.tree.given.is_everywhere() {
             questions.keep(|plan| !gaps::is_one(rule, plan));
@@ -648,7 +656,8 @@ fn ask_about<C: Fresh>(
         }
     };
     let plans: Vec<&Plan> = there.iter().map(|plan| &***plan).collect();
-    let noticed = noticed(&plans, before.rule(rule.id), &written);
+    let paths = RealPaths::on(copy.tree());
+    let noticed = noticed(&plans, before.rule(rule.id), &written, &paths);
     let says = noticed.into_iter().map(|noticed| match noticed {
         true => Says::Noticed,
         false if written.outcome == Outcome::NotAnswered => Says::Nothing,

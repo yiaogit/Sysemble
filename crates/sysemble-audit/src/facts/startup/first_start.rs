@@ -9,6 +9,7 @@ use super::hooks::is_a_way;
 use super::systemd::written;
 use super::yaml::Node;
 use super::{How, Reader};
+use crate::facts::accounts::Accounts;
 use crate::facts::new_accounts::{homes_are_open, in_groups};
 use crate::text::{cut_name, listed, shown};
 use crate::tree::{name, Found};
@@ -66,6 +67,9 @@ pub(crate) enum Password {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NewAccount {
     pub name: String,
+    /// It is on the disk already, and only gets what the settings say of it.
+    pub is_there: bool,
+    /// Those it is put into.
     pub groups: Vec<String>,
     pub as_root: AsRoot,
     pub password: Password,
@@ -94,6 +98,13 @@ impl NewAccount {
         self.keys.push((file.to_vec(), keys.items().len()));
         self.is_in(file, by);
     }
+
+    /// Where all of this stands; `by` is the file that names it.
+    fn files(&self, by: String) -> String {
+        let others = self.others.iter().map(|file| shown(file));
+        let files: Vec<String> = [by].into_iter().chain(others).collect();
+        listed(&files, 3)
+    }
 }
 
 impl FirstStart {
@@ -105,6 +116,38 @@ impl FirstStart {
             false => "at the first start",
         };
         match &self.makes {
+            Makes::Account(account) if account.is_there => {
+                let root = match account.as_root {
+                    AsRoot::Nothing => "",
+                    AsRoot::Some => ", which may then do some things as root",
+                    AsRoot::Asked => ", which may then do everything as root with its password",
+                    AsRoot::NotAsked => {
+                        ", which may then do everything as root without being asked for a password"
+                    }
+                };
+                let password = match account.password {
+                    Password::None => "no password",
+                    Password::Hash => "the hash of a password",
+                    Password::Plain => "a password as it is typed",
+                };
+                let keys = match account.keys.iter().map(|(_, keys)| keys).sum() {
+                    0usize => "no key",
+                    1 => "one key",
+                    _ => "several keys",
+                };
+                let groups = match &account.groups[..] {
+                    [] => String::new(),
+                    [one] => format!(" and puts it into the group `{one}`"),
+                    several => format!(" and puts it into the groups {}", listed(several, 6)),
+                };
+                format!(
+                    "{with} changes the account `{}`, which is there already,{groups} {when} \
+                     ({}){root}. Its settings have {password} for it and {keys}; what comes from \
+                     outside is not known",
+                    account.name,
+                    account.files(by)
+                )
+            }
             Makes::Account(account) => {
                 let root = match account.as_root {
                     AsRoot::Nothing => "",
@@ -134,13 +177,11 @@ impl FirstStart {
                     }
                     false => "",
                 };
-                let files = account.others.iter().map(|file| shown(file));
-                let files: Vec<String> = [by].into_iter().chain(files).collect();
                 format!(
                     "{with} makes the account `{}`{groups} {when} ({}){root}{home}. {password}, \
                      and {keys}; what comes from outside is not known",
                     account.name,
-                    listed(&files, 3)
+                    account.files(by)
                 )
             }
             Makes::PasswordOf(whose, password) => {
@@ -355,7 +396,13 @@ impl Settings {
 impl Reader<'_> {
     pub(super) fn at_the_first_start(&mut self, mut one: FirstStart) {
         if let Makes::Account(account) = &mut one.makes {
-            account.open_home = homes_are_open(self.tree);
+            let known = Accounts::read(self.tree);
+            account.is_there = known.all().iter().any(|one| one.name == account.name);
+            account.open_home = !account.is_there && homes_are_open(self.tree);
+            // It does not start `useradd` then, and that has the groups.
+            if account.is_there && one.with == "cloud-init" {
+                account.groups.clear();
+            }
         }
         if !self.only_perhaps && !self.found.first_start.contains(&one) {
             self.found.first_start.push(one);
@@ -440,6 +487,7 @@ impl Reader<'_> {
                 let keys = list(&user["sshAuthorizedKeys"]).len();
                 let account = NewAccount {
                     name: cut_name(text("name")),
+                    is_there: false,
                     groups: groups
                         .iter()
                         .filter_map(|one| Some(one.as_str()?.to_string()))

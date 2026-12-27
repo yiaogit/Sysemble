@@ -2,6 +2,8 @@
 //! what is kept from everybody. Written down here a second time, like the rows
 //! in `tables.rs`.
 
+use std::collections::BTreeSet;
+
 use super::settings::{behind, in_the_fstab, mounts_at};
 use super::soil::{Done, Soil};
 use super::starts::Start;
@@ -248,8 +250,35 @@ impl Examiner<'_> {
         }
     }
 
+    /// The files below `/etc` that something in a unit or a script of the start is
+    /// told of, and that speak of a list for the running kernel themselves: such a
+    /// script may go through one and write there what it says.
+    fn gone_by(&self) -> Vec<Vec<u8>> {
+        let between = |b: &u8| b.is_ascii_whitespace() || b"\"'=;`()".contains(b);
+        let texts = self.units_and_scripts();
+        let words = texts.iter().flat_map(|text| text.split(between));
+        let named = words.filter(|word| word.starts_with(b"/etc/"));
+        let named: BTreeSet<&[u8]> = named.collect();
+        let speaks = |text: &Vec<u8>| {
+            const LIST: &[u8] = b"/etc/sysctl.";
+            !text.contains(&0) && text.windows(LIST.len()).any(|part| part == LIST)
+        };
+        let texts = named
+            .iter()
+            .filter_map(|path| match self.tree.read(path, 1 << 18) {
+                Found::There(text) if !text.starts_with(b"#!") => Some(text),
+                _ => None,
+            });
+        texts.filter(speaks).collect()
+    }
+
     /// Whether a file that tells the running kernel something has this word.
     pub(super) fn a_list_says(&self, word: &str) -> bool {
+        let says = |text: &[u8]| text.windows(word.len()).any(|one| one == word.as_bytes());
+        let of_the_start = self.lists.get_or_init(|| self.gone_by());
+        if of_the_start.iter().any(|text| says(text)) {
+            return true;
+        }
         let places = [
             "/etc/sysctl.d",
             "/usr/local/lib/sysctl.d",
@@ -266,7 +295,7 @@ impl Examiner<'_> {
         lists
             .iter()
             .any(|list| match self.tree.read(list, 1 << 20) {
-                Found::There(text) => text.windows(word.len()).any(|one| one == word.as_bytes()),
+                Found::There(text) => says(&text),
                 _ => false,
             })
     }

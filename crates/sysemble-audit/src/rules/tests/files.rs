@@ -1527,6 +1527,39 @@ fn what_a_program_that_is_there_makes_needs_no_package() {
     }
 }
 
+/// What a tool writes down about the image it put together, whatever it is
+/// called. It makes no programs.
+#[test]
+fn what_a_tool_writes_down_about_the_image_needs_no_package() {
+    let rule = "every-file-has-an-origin";
+    let with_a_package = |files: &str| {
+        let little = good();
+        let list = format!(
+            "/bin/busybox\n/lib/libc.so.6\n/lib/ld-linux-x86-64.so.2\n/usr/bin/tool\n\
+             /etc/init.d/rcS\n{files}"
+        );
+        little
+            .file(
+                "/var/lib/dpkg/status",
+                0o644,
+                "Package: all\nStatus: install ok installed\nVersion: 1\n",
+            )
+            .file("/var/lib/dpkg/info/all.list", 0o644, list)
+            .file("/usr/lib/sysimage/any-tool/past.db", 0o644, "x");
+        little
+    };
+    let little = with_a_package("");
+    assert_eq!(
+        says(&little, None, rule),
+        ["/usr/lib/sysimage/any-tool/past.db"]
+    );
+    let little = with_a_package("/usr/bin/any-tool\n");
+    little.file("/usr/bin/any-tool", 0o755, linked().bytes());
+    assert_eq!(says(&little, None, rule), ["pass"]);
+    little.file("/usr/lib/sysimage/any-tool/x", 0o755, linked().bytes());
+    assert_eq!(says(&little, None, rule), ["/usr/lib/sysimage/any-tool/x"]);
+}
+
 /// What stands in the first line of a script that root runs is run by root too,
 /// wherever it is.
 #[test]

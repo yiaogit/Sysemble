@@ -27,5 +27,6 @@ pack() { # name path...
 pack etc etc
 pack start usr/lib/systemd/system lib/systemd/system usr/lib/tmpfiles.d usr/lib/sysctl.d usr/lib/udev/rules.d lib/rc lib/functions.sh usr/share/openrc
 [ ! -e etc/shadow ] ||
-  awk -F: '{ print $1 ": " ($2 == "" ? "no password is asked for" : ($2 ~ /^[!*]/ ? "locked" : "a password is set")) }' etc/shadow >"$keep/passwords.txt"
+  # A hash has 13 letters or more: with less nobody gets in.
+  awk -F: '{ print $1 ": " ($2 == "" ? "no password is asked for" : ($2 ~ /^[!*]/ || length($2) < 13 ? "locked" : "a password is set")) }' etc/shadow >"$keep/passwords.txt"
 ls -la "$keep"

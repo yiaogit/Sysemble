@@ -1,12 +1,72 @@
 //! What a rule says, read out of what goes into the answer: a finding that is
 //! lost on the way there was not reported, whatever the rule found.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::Plan;
 use crate::report::{list, listed, Finding, Outcome, RuleResult};
 use crate::text::{cut_name, shown};
-use crate::tree::split;
+use crate::tree::{join, split, Tree};
+
+/// Where the paths in an answer really are. A file below a directory that is a
+/// link has two names, and both lead whoever reads the answer to it.
+#[derive(Default)]
+pub(super) struct RealPaths<'a> {
+    /// Without one every path is where it says.
+    tree: Option<&'a Tree>,
+    directories: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
+}
+
+impl<'a> RealPaths<'a> {
+    pub fn on(tree: &'a Tree) -> RealPaths<'a> {
+        RealPaths {
+            tree: Some(tree),
+            ..RealPaths::default()
+        }
+    }
+
+    fn directory(&self, path: &[u8]) -> Vec<u8> {
+        let Some(tree) = self.tree else {
+            return path.to_vec();
+        };
+        let mut known = self.directories.borrow_mut();
+        let real = known.entry(path.to_vec()).or_insert_with(|| {
+            let inside = tree.place_to_be(&join(path, b"x"));
+            inside.map_or_else(|| path.to_vec(), |inside| split(&inside).0.to_vec())
+        });
+        real.clone()
+    }
+
+    /// A link at the end is not followed: it is what a finding can be about.
+    fn path(&self, path: &[u8]) -> Vec<u8> {
+        match path {
+            [b'/'] => path.to_vec(),
+            _ => {
+                let (directory, name) = split(path);
+                join(&self.directory(directory), name)
+            }
+        }
+    }
+
+    /// The same for each path in a text: `/etc/init.d/rcS: /etc/passwd`. With
+    /// `/` at its end it is about what is in a directory.
+    pub fn text(&self, what: &str) -> String {
+        let one = |word: &str| {
+            let path = word.trim_end_matches([':', '/']);
+            if !path.starts_with('/') {
+                return word.to_string();
+            }
+            let rest = &word[path.len()..];
+            let real = match rest.starts_with('/') {
+                true => self.directory(path.as_bytes()),
+                false => self.path(path.as_bytes()),
+            };
+            String::from_utf8_lossy(&real).into_owned() + rest
+        };
+        what.split(' ').map(one).collect::<Vec<_>>().join(" ")
+    }
+}
 
 /// One rule, as the answer has it.
 #[derive(Debug)]
@@ -48,6 +108,18 @@ impl Written {
         all.any(|one| one.what == what && one.row.as_deref() == row)
     }
 
+    /// The same answer with each path as it really is.
+    fn in_place(&self, paths: &RealPaths) -> Written {
+        let one = |one: &Finding| Finding {
+            what: paths.text(&one.what),
+            ..one.clone()
+        };
+        Written {
+            outcome: self.outcome,
+            findings: self.findings.iter().map(one).collect(),
+        }
+    }
+
     /// How many entries at and below a place the findings speak of.
     fn below(&self, place: &str) -> u64 {
         let inside = |what: &str| {
@@ -78,33 +150,48 @@ impl Of {
         self.0.get(id)
     }
 
-    pub fn names(&self, rule: &str, what: &str, row: Option<&str>) -> bool {
-        self.rule(rule).is_some_and(|own| own.names(what, row))
+    /// What a rule names, and in which row, each path as it really is.
+    pub fn named_by(&self, rule: &str, paths: &RealPaths) -> HashSet<(String, Option<String>)> {
+        let all = self.rule(rule).into_iter().flat_map(|own| &own.findings);
+        all.map(|one| (paths.text(&one.what), one.row.clone()))
+            .collect()
     }
 }
 
 /// Which of these defects a rule reports in a copy, and did not report before
 /// they were there. A finding that stands for a whole directory reports those
 /// in it when it stands for that many more than before.
-pub(super) fn noticed(plans: &[&Plan], before: Option<&Written>, after: &Written) -> Vec<bool> {
+pub(super) fn noticed(
+    plans: &[&Plan],
+    before: Option<&Written>,
+    after: &Written,
+    paths: &RealPaths,
+) -> Vec<bool> {
     let nothing = Written {
         outcome: Outcome::Pass,
         findings: Vec::new(),
     };
-    let before = before.unwrap_or(&nothing);
+    let before = before.unwrap_or(&nothing).in_place(paths);
+    let after = after.in_place(paths);
+    let planted = |plan: &&Plan| Planted {
+        what: paths.text(&plan.what),
+        path: plan.path.as_deref().map(|path| paths.path(path)),
+        row: plan.row,
+    };
+    let plans: Vec<Planted> = plans.iter().map(planted).collect();
     let by_itself: HashSet<(&str, Option<&str>)> = after
         .findings
         .iter()
         .map(|one| (one.what.as_str(), one.row.as_deref()))
         .collect();
-    // Places that findings about whole directories are about.
+    // RealPaths that findings about whole directories are about.
     let whole: HashSet<&str> = after
         .findings
         .iter()
         .filter(|one| one.below > 0)
         .map(|one| one.what.trim_end_matches('/'))
         .collect();
-    let above = |plan: &Plan| -> Vec<String> {
+    let above = |plan: &Planted| -> Vec<String> {
         let mut found = Vec::new();
         let mut path = plan.path.as_deref().unwrap_or(b"/");
         while path.len() > 1 {
@@ -113,7 +200,7 @@ pub(super) fn noticed(plans: &[&Plan], before: Option<&Written>, after: &Written
         }
         found
     };
-    let in_a_whole_one = |plan: &Plan| {
+    let in_a_whole_one = |plan: &Planted| {
         let above = above(plan);
         let Some(place) = above.iter().find(|place| whole.contains(place.as_str())) else {
             return false;
@@ -132,7 +219,14 @@ pub(super) fn noticed(plans: &[&Plan], before: Option<&Written>, after: &Written
         .collect()
 }
 
-fn is_below(plan: &Plan, place: &str) -> bool {
+/// What of a [`Plan`] an answer can name.
+struct Planted {
+    what: String,
+    path: Option<Vec<u8>>,
+    row: Option<&'static str>,
+}
+
+fn is_below(plan: &Planted, place: &str) -> bool {
     let rest = plan.what.strip_prefix(place);
     rest.is_some_and(|rest| rest.starts_with('/'))
 }
@@ -164,18 +258,28 @@ mod tests {
         at(path.as_bytes().to_vec(), "", "", Box::new(|_| Ok(())))
     }
 
+    fn as_it_is() -> RealPaths<'static> {
+        RealPaths::default()
+    }
+
     #[test]
     fn only_what_is_new_in_the_answer_counts() {
         let (a, b) = (plan("/etc/a"), way("b", "", Box::new(|_| Ok(()))));
         let plans = [&a, &b];
         let after = written(&[("/etc/a", 0), ("b", 0)]);
-        assert_eq!(noticed(&plans, None, &after), [true, true]);
+        assert_eq!(noticed(&plans, None, &after, &as_it_is()), [true, true]);
         let before = written(&[("b", 0)]);
-        assert_eq!(noticed(&plans, Some(&before), &after), [true, false]);
-        assert_eq!(noticed(&plans, None, &before), [false, true]);
+        assert_eq!(
+            noticed(&plans, Some(&before), &after, &as_it_is()),
+            [true, false]
+        );
+        assert_eq!(noticed(&plans, None, &before, &as_it_is()), [false, true]);
         // In memory it is there, and the answer says that nothing is wrong.
         let says_pass = Written::of(&result(Outcome::Pass, &[("b", 0)])).unwrap();
-        assert_eq!(noticed(&plans, None, &says_pass), [false, false]);
+        assert_eq!(
+            noticed(&plans, None, &says_pass, &as_it_is()),
+            [false, false]
+        );
     }
 
     /// The list is what is read: a line that is not in it was never found.
@@ -187,7 +291,7 @@ mod tests {
         let (first, _) = lines.split_once('\n').unwrap();
         let after = Written::read(&report, first.as_bytes(), "a-rule").unwrap();
         let (a, b) = (plan("/etc/a"), plan("/etc/b"));
-        assert_eq!(noticed(&[&a, &b], None, &after), [true, false]);
+        assert_eq!(noticed(&[&a, &b], None, &after, &as_it_is()), [true, false]);
     }
 
     #[test]
@@ -198,7 +302,7 @@ mod tests {
         for (below, seen) in [(9, true), (8, false), (7, false)] {
             let after = written(&[("/opt/x/", below)]);
             assert_eq!(
-                noticed(&plans, Some(&before), &after),
+                noticed(&plans, Some(&before), &after, &as_it_is()),
                 [seen, seen],
                 "{below}"
             );
@@ -206,14 +310,57 @@ mod tests {
         // Two findings became one.
         let before = written(&[("/opt/x/old", 0)]);
         let after = written(&[("/opt/x/", 3)]);
-        assert_eq!(noticed(&plans, Some(&before), &after), [true, true]);
+        assert_eq!(
+            noticed(&plans, Some(&before), &after, &as_it_is()),
+            [true, true]
+        );
         let after = written(&[("/opt/x/", 2)]);
-        assert_eq!(noticed(&plans, Some(&before), &after), [false, false]);
+        assert_eq!(
+            noticed(&plans, Some(&before), &after, &as_it_is()),
+            [false, false]
+        );
         // Another directory, and one that only begins like it.
         let after = written(&[("/opt/x/y/", 3), ("/opt/x/yb/", 3)]);
-        assert_eq!(noticed(&plans, None, &after), [false, true]);
+        assert_eq!(noticed(&plans, None, &after, &as_it_is()), [false, true]);
         // The whole system is one finding.
         let (before, after) = (written(&[("/", 100)]), written(&[("/", 102)]));
-        assert_eq!(noticed(&plans, Some(&before), &after), [true, true]);
+        assert_eq!(
+            noticed(&plans, Some(&before), &after, &as_it_is()),
+            [true, true]
+        );
+    }
+
+    #[test]
+    fn a_place_may_be_named_by_a_link_that_leads_there() {
+        let little = crate::little::Little::new();
+        little
+            .file("/var/srv/a", 0o644, "x")
+            .link("/srv", "var/srv")
+            .link("/var/srv/l", "a");
+        let paths = RealPaths::on(&little.tree);
+        for (what, really) in [
+            ("/srv/a", "/var/srv/a"),
+            ("/srv/b/c", "/var/srv/b/c"),
+            ("/srv/b/", "/var/srv/b/"),
+            ("/etc/x: /srv/a", "/etc/x: /var/srv/a"),
+            // It is itself what the finding is about.
+            ("/srv", "/srv"),
+            ("/srv/l", "/var/srv/l"),
+            ("/", "/"),
+            ("PermitRootLogin", "PermitRootLogin"),
+        ] {
+            assert_eq!(paths.text(what), really);
+        }
+        let (a, b) = (plan("/var/srv/x"), plan("/srv/y"));
+        let plans = [&a, &b];
+        let after = written(&[("/srv/x", 0), ("/var/srv/y", 0)]);
+        assert_eq!(noticed(&plans, None, &after, &paths), [true, true]);
+        assert_eq!(noticed(&plans, None, &after, &as_it_is()), [false, false]);
+        assert_eq!(
+            noticed(&plans, Some(&after), &after, &paths),
+            [false, false]
+        );
+        let after = written(&[("/srv/", 2)]);
+        assert_eq!(noticed(&plans, None, &after, &paths), [true, true]);
     }
 }

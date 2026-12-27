@@ -2,6 +2,7 @@
 //! time, systems on which they are known to be wrong, and the short second look
 //! held against the whole one.
 
+use super::fixtures::not_noticed;
 use super::*;
 use crate::elf::make::Make;
 use crate::elf::{AARCH64, X86_64};
@@ -118,6 +119,78 @@ pub(super) fn rich() -> (Little, SystemDeclaration) {
     .unwrap();
     system.components.extend(more);
     (little, system)
+}
+
+/// A script of the start that changes settings by a list makes up for some of
+/// what is wrong, and what is planted is what it does not name.
+#[test]
+fn where_the_start_goes_by_a_list_nothing_is_missed() {
+    const HARDENS: &str = "#!/bin/sh\nwhile read line; do\n\
+        file=$(echo \"$line\" | cut -d: -f1)\n\
+        sed -i \"\\$a $(echo \"$line\" | cut -d: -f2-)\" $file\ndone < $1\n";
+    const LIST: &str = "/etc/ssh/sshd_config:MACs hmac-sha2-512\n\
+        /etc/ssh/sshd_config:AllowTcpForwarding no\n/etc/sysctl.conf:kernel.dmesg_restrict=1\n\
+        /etc/sysctl.conf:net.ipv4.conf.all.accept_redirects=0\n";
+    let (little, system) = rich();
+    let start = "/etc/init.d/rcS";
+    let before = std::fs::read_to_string(little.path(start)).unwrap();
+    little
+        .file(
+            start,
+            0o755,
+            format!("{before}\n/usr/sbin/harden /etc/harden.conf\n"),
+        )
+        .file("/usr/sbin/harden", 0o755, HARDENS)
+        .file("/etc/harden.conf", 0o644, LIST)
+        .file("/etc/sysctl.conf", 0o644, "# nothing\n")
+        .tools();
+    let seen = little.look(Some(&system));
+    let limits = little.limits().join(" ");
+    assert!(
+        limits.contains("by the list in `/etc/harden.conf`"),
+        "{limits}"
+    );
+    drop(seen);
+    let rules = [
+        "kernel-settings",
+        "kernel-runtime-settings",
+        "ssh-server-settings",
+    ];
+    let (seen, _) = examined_about(&rules, &little, Some(&system));
+    for rule in seen
+        .rules
+        .iter()
+        .filter(|rule| rules.contains(&&rule.id[..]))
+    {
+        assert_eq!(rule.exam, Exam::Noticed, "{}: {:?}", rule.id, rule.note);
+    }
+}
+
+/// As systems have it whose `/usr` is made as a whole: what belongs to one
+/// machine lies below `/var`, and the usual names for it are links.
+#[test]
+fn where_the_usual_directories_are_links_nothing_is_missed() {
+    let (little, system) = rich();
+    for (name, to) in [
+        ("/home", "var/home"),
+        ("/mnt", "var/mnt"),
+        ("/opt", "var/opt"),
+        ("/srv", "var/srv"),
+        ("/usr/local", "../var/usrlocal"),
+    ] {
+        let real = little.path(&format!("/{}", to.trim_start_matches("../")));
+        let before = little.path(name);
+        match before.exists() {
+            true => std::fs::rename(&before, &real).unwrap(),
+            false => std::fs::create_dir_all(&real).unwrap(),
+        }
+        little.link(name, to);
+    }
+    let (seen, _) = examined(&little, Some(&system));
+    for rule in &seen.rules {
+        let is = (rule.exam, rule.planted - rule.noticed);
+        assert_eq!(is, (Exam::Noticed, 0), "{}: {:?}", rule.id, rule.note);
+    }
 }
 
 #[test]
@@ -539,6 +612,44 @@ fn with_a_single_program_the_exam_leaves_no_doubt() {
     let little = one();
     little.dir("/usr/lib/aarch64-linux-gnu", 0o755);
     assert_eq!(tried(&little, None), [true, true]);
+}
+
+/// A program that is all commands at once can have any name itself, and a link
+/// to it only gives the command that the link is called like: under a new name it
+/// is no way in, and the exam does not say that it is one.
+#[test]
+fn the_program_with_all_commands_may_have_another_name() {
+    let little = good();
+    little
+        .file("/bin/busybox.nosuid", 0o755, linked().bytes())
+        .link("/usr/bin/nc", "/bin/busybox.nosuid");
+    let (kinds, missed) = not_noticed(&little, None, "no-remote-shell-at-boot");
+    assert!(missed.is_empty(), "{missed:?}");
+    assert!(kinds.contains("as such a program under another name"));
+}
+
+/// What a package manager writes down about its packages, scripts of them among
+/// it, belongs to none of these, and one more is told by nobody from the others.
+#[test]
+fn what_package_managers_keep_is_not_asked_for_an_origin() {
+    for (kept, database, says) in [
+        ("/var/db/pkg/app/x-1", "CONTENTS", "obj /usr/bin/tool 0 1\n"),
+        ("/var/db/pkg/app/x-1", "SLOT", "0\n"),
+        (
+            "/var/lib/pacman/local/x-1",
+            "files",
+            "%FILES%\nusr/bin/tool\n",
+        ),
+    ] {
+        let little = good();
+        little.file("/var/db/pkg/app/x-1/SLOT", 0o644, "0\n").file(
+            &format!("{kept}/{database}"),
+            0o644,
+            says,
+        );
+        let (_, missed) = not_noticed(&little, None, "every-file-has-an-origin");
+        assert!(missed.is_empty(), "{kept}/{database}: {missed:?}");
+    }
 }
 
 /// A server in a place of its own that does not say where its settings are:

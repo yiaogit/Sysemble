@@ -126,6 +126,17 @@ fn made_by(facts: &Facts, path: &[u8]) -> bool {
     })
 }
 
+/// What a tool that puts images together writes down about one, in a directory
+/// with its own name: `/usr/lib/sysimage/tdnf/history.db`.
+fn is_about_the_image(facts: &Facts, path: &[u8]) -> bool {
+    let below = path.strip_prefix(b"/usr/lib/sysimage/").unwrap_or_default();
+    let tool = below
+        .iter()
+        .position(|b| *b == b'/')
+        .map(|end| &below[..end]);
+    tool.is_some_and(|tool| command(facts.tree, tool).is_some())
+}
+
 /// The files that the system uses as swap space by its table of mounts: nothing
 /// but the memory of what ran is in them.
 fn swap_files(facts: &Facts) -> HashSet<Vec<u8>> {
@@ -425,7 +436,8 @@ fn files_of_the_system<'a>(facts: &'a Facts) -> Files<'a> {
                 continue;
             }
             // No such tool makes a program.
-            if made_from_others(path) && !programs.contains(&index) || made_by(facts, path) {
+            let of_a_tool = made_from_others(path) || is_about_the_image(facts, path);
+            if of_a_tool && !programs.contains(&index) || made_by(facts, path) {
                 found.made += 1;
                 continue;
             }

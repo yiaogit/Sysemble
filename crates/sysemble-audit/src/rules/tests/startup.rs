@@ -1299,6 +1299,15 @@ fn what_the_first_start_makes_is_said() {
         first[0].contains("`me`, in the groups `users` and `wheel`, at the first start"),
         "{first:?}"
     );
+    // One that is there keeps its home and its groups. It gets the rest.
+    little.file("/etc/passwd", 0o644, "me:x:1000:1000::/home/me:/bin/sh\n");
+    assert_eq!(
+        said(&little)[0],
+        "Cloud-init changes the account `me`, which is there already, at the first start \
+         (`/etc/cloud/cloud.cfg.d/95-more.cfg` and `/etc/cloud/cloud.cfg`), which may then do \
+         everything as root without being asked for a password. Its settings have no password for \
+         it and no key; what comes from outside is not known."
+    );
     // It was switched off, or it was done here.
     for path in [
         "/etc/cloud/cloud-init.disabled",
@@ -2504,6 +2513,58 @@ fn what_a_script_changes_by_a_list_is_not_taken_for_what_is_there() {
         "`/usr/sbin/harden` changes that file at the start, by a list that was not followed."
     ));
     assert!(!redirects(&little));
+    // What no file sets yet, and only the list names, has no answer. That a line
+    // is there already, or that the list is about something else, is one.
+    let list = format!(
+        "{LIST}3@m@/etc/ssh/sshd_config@MACs @hmac-sha2-512\n\
+         4@m@/etc/ssh/sshd_config@AllowTcpForwarding @no\n\
+         5@m@/etc/hosts@MaxAuthTries @3\n6@m@/etc/sysctl.conf@kernel.dmesg_restrict=@1\n"
+    );
+    little.file("/etc/harden.conf", 0o644, list).file(
+        "/boot/config-6.12.1",
+        0o644,
+        "CONFIG_A=y\n# CONFIG_SECURITY_DMESG_RESTRICT is not set\n",
+    );
+    let fared = |little: &Little, rule: &str, row: &str| {
+        let rules = little.look(None);
+        let rule = of(&rules, rule);
+        let fails = rule.findings.iter().any(|one| one.what == row);
+        let open = rule.unanswered.iter().any(|one| one == row);
+        assert!(!(fails && open), "{row}");
+        let note = rule.note.clone().unwrap_or_default();
+        let by_the_list = "Nothing but the list in `/etc/harden.conf`, by which \
+                           `/usr/sbin/harden` changes files at the start, decides about ";
+        let is_said = note.split(by_the_list).skip(1).any(|rest| {
+            let these = rest.split(';').next().unwrap_or_default();
+            these.contains(&format!("`{row}`"))
+        });
+        assert_eq!(open, is_said, "{row}: {note}");
+        (fails, open)
+    };
+    let (ssh, kernel) = ("ssh-server-settings", "kernel-settings");
+    for (rule, row, wanted) in [
+        (ssh, "MACs", (false, true)),
+        (ssh, "DisableForwarding", (false, true)),
+        (ssh, "MaxAuthTries", (true, false)),
+        (ssh, "StrictModes", (true, false)),
+        (kernel, "CONFIG_SECURITY_DMESG_RESTRICT", (false, true)),
+    ] {
+        assert_eq!(fared(&little, rule, row), wanted, "{row}");
+    }
+    little
+        .file(
+            "/etc/ssh/sshd_config",
+            0o600,
+            "MACs hmac-md5\nPermitTunnel yes\n",
+        )
+        .file("/etc/sysctl.conf", 0o644, "kernel.dmesg_restrict=0\n");
+    for (rule, row) in [
+        (ssh, "MACs"),
+        (ssh, "DisableForwarding"),
+        (kernel, "CONFIG_SECURITY_DMESG_RESTRICT"),
+    ] {
+        assert_eq!(fared(&little, rule, row), (true, false), "{row}");
+    }
     // It only reads the list, it changes one file whose name it has, and nobody
     // starts it.
     for (script, called) in [

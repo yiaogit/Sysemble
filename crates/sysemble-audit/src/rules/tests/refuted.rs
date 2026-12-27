@@ -147,7 +147,7 @@ fn a_pass_by_the_package_database_says_that_it_is_only_registered() {
     assert_eq!(says(&little, None, PRIVILEGED), ["pass"]);
     let says_so = note(&little, None, PRIVILEGED);
     assert!(
-        says_so.contains("1 such program is only registered")
+        says_so.contains("1 program with more rights than whoever starts it is only registered")
             && says_so.contains("`/usr/bin/gate`")
             && says_so.contains("whoever can write to the disk"),
         "{says_so}"
@@ -161,7 +161,8 @@ fn a_pass_by_the_package_database_says_that_it_is_only_registered() {
     );
     assert_eq!(says(&little, None, PRIVILEGED), ["pass"]);
     let says_so = note(&little, None, PRIVILEGED);
-    assert!(says_so.contains("2 such programs are only registered"));
+    assert!(says_so
+        .contains("2 programs with more rights than whoever starts them are only registered"));
     // The other rule that takes the database's word.
     little.file("/usr/lib/stray", 0o644, "x");
     let origin = note(&little, None, "every-file-has-an-origin");

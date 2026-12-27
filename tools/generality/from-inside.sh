@@ -15,9 +15,9 @@
 #   OpenWrt   typed at its console, which asks for no password
 #
 # A disk without a partition for the firmware has no boot loader: its kernel,
-# when it has one, is handed over by the emulator (DIRECT=1 does so in any
-# case). One that its maker keeps outside is beside the disk, as fetch.sh puts
-# it: <disk.raw>.kernel.
+# when it has one, is handed over by the emulator, and so it is where the boot
+# loader ends in the firmware (DIRECT=1 does so in any case). One that its maker
+# keeps outside is beside the disk, as fetch.sh puts it: <disk.raw>.kernel.
 #
 # <disk.json> is what a look says of the disk. LOOK names a static build of
 # the example `look`: it goes in too. What came out is in <directory>; it ends
@@ -201,15 +201,26 @@ time.sleep(3600)
 P
   typist=$!
 fi
-waited=0
-while kill -0 "$emulator" 2>/dev/null && [ "$waited" -lt "$seconds" ]; do
+waited=0 stands=""
+while [ -z "$stands" ] && kill -0 "$emulator" 2>/dev/null && [ "$waited" -lt "$seconds" ]; do
   sleep 5
   waited=$((waited + 5))
+  # New firmware runs nothing in memory that was asked for as data, which boot
+  # loaders of some years ago do. It says so and stands still.
+  if [ -z "$ours" ] && grep -aqE '^(Synchronous Exception at|!!!! X64 Exception Type)' "$keep/console.txt" 2>/dev/null; then
+    stands=1
+  fi
 done
 [ -z "$typed" ] || kill "$typist" 2>/dev/null || true
 kill "$emulator" 2>/dev/null || true
 wait "$emulator" 2>/dev/null || true
 emulator=""
+if [ -n "$stands" ]; then
+  echo "from-inside: the boot loader of $system ends in the firmware of this emulator, so its kernel is started without the two"
+  clean
+  trap - EXIT
+  exec env DIRECT=1 bash "$here/from-inside.sh" "$system" "$disk" "$about" "$keep" "$seconds"
+fi
 if tar -tf "$work/out.raw" >/dev/null 2>&1 && tar -xf "$work/out.raw" -C "$keep" --no-same-owner && [ -s "$keep/answers/finished" ]; then
   [ -z "$ours" ] || printf '%s\n' "$ours" >"$keep/answers/our-line"
   echo "from-inside: $system told what is there after $waited s: $(wc -l <"$keep/answers/processes") processes"

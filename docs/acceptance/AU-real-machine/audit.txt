@@ -1,0 +1,24 @@
+PASS R01 host ready
+PASS R02 version sees the running runtime: runtime: 0.1.0 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 8229 ms
+PASS R870 au-455d0f ready; 67108864 bytes of a system made from nothing, twice; 29 rules
+PASS R871 the careful system is what its maker says, in 2 s ({"fail":1,"not_answered":0,"not_applicable":6,"pass":22,"unexamined":0}); 29 rules noticed the defect planted for them
+     R871 took 2 s
+PASS R872 all eight mistakes of the careless system are found, each by its rule
+     R872 took 2 s
+PASS R873 without a declaration the rules that need one say so, and the others find what they found
+     R873 took 2 s
+PASS R874 a declaration drafted from the disk is valid, fits the disk, and is never written over a file
+     R874 took 4 s
+PASS R875 a sealed verdict passes the careful system (e1) and fails the careless one (e2); the bundle checks out and its report says why
+     R875 took 5 s
+PASS R876 a disk that cannot be read is no conclusion, with the reason; a qcow2 is refused with the command that converts it
+     R876 took 1 s
+PASS R877 the workspace's own state, 29270 files of 464 packages, in 15121 ms (e3): no-secrets-on-disk 8, every-file-has-an-origin 2, programs-can-start 1, programs-hardened 61, ssh-server-settings 6, kernel-settings 21, kernel-runtime-settings 6, unneeded-drivers-kept-out 12, mounts-restricted 1
+     R877 took 23 s
+PASS R878 a cancelled look leaves no machine and nothing on disk, and the disk it was given is as it was
+     R878 took 0 s
+PASS R879 all 65535 ports of a running Debian in 14 s: {"closed":65532,"no_answer":0,"open":[22,5355,47021],"open_count":3}
+     R879 took 29 s
+SUMMARY 14 passed, 0 failed, 0 skipped

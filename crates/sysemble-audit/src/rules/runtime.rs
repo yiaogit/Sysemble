@@ -563,12 +563,16 @@ impl Setting {
     /// what counts in their place, has it.
     fn lets_through(&self, facts: &Facts) -> Option<String> {
         let (weak, says) = self.weak?;
-        let instead = self.instead.iter().map(|(_, other, _)| other);
-        let mut keys = self.keys.iter().chain(instead);
-        let key = keys.find(|key| {
-            let told = facts.sysctl.values(key);
-            told.iter().any(|(value, _)| *value == Some(weak))
-        })?;
+        let instead = self.instead.iter().map(|(_, other, _)| *other);
+        let of_single = |key: &&'static str| facts.sysctl.of_single_networks(key);
+        let single = self.keys.iter().filter(|_| self.each).flat_map(of_single);
+        let mut keys = self.keys.iter().copied().chain(instead).chain(single);
+        // What is said last counts.
+        let is_weak = |key: &&str| {
+            let last = facts.sysctl.value(key);
+            last.is_some_and(|(value, _)| value == weak)
+        };
+        let key = keys.find(is_weak)?;
         Some(format!("`{}` is `{weak}`: {says}.", dotted(key)))
     }
 
