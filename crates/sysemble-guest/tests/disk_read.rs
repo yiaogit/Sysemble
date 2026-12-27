@@ -833,7 +833,8 @@ fn a_disk_with_two_partitions_is_put_together_and_left_as_it_was() {
     });
     assert_eq!(report.disk.root, Some(2));
     assert!(report.limits[0].contains("neither an /etc/passwd nor"));
-    assert!(report.limits[1].contains("partition 1 (ext4) is mounted by nothing"));
+    let left = "nothing was found that mounts partition 1 (ext4) when the system starts";
+    assert!(report.limits[1].contains(left));
 }
 
 /// A `/usr` has a first program in it and is no root all the same: every path in
