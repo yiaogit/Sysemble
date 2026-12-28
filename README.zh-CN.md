@@ -49,7 +49,7 @@ coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据
 | 分清一台机器是因为 agent 的改动才满足要求，还是本来就满足 | 在一台 Mac 上验收过（[记录](docs/acceptance/MC-real-machine.md)，R760–R771） |
 | 按六条安全要求检查加固过的服务器，每份检验都先证明自己查得出种下的缺陷 | 在一台 Mac、一份 Debian 镜像上验收过（[记录](docs/acceptance/MC-real-machine.md)，R790–R799 与 R840–R846） |
 | 不联网工作，并且凭导出的证据把判定再跑一次 | 在一台 Mac 上验收过，用的是另一个家目录，不是另一台电脑（[记录](docs/acceptance/MC-real-machine.md)，R800–R809） |
-| 不启动，直接看一个正在造的系统的盘：账户、权限、钥匙、开机自己会起什么、各种设置、内核怎样编译 | 在一台 Mac（[记录](docs/acceptance/AU-real-machine.md)）和一台 Linux 电脑（[记录](docs/acceptance/AU-linux-machine.md)）上验收；看过 13 个系统的镜像：8 个是写规则时用的，另外 5 个写完才打开，第一次看，29 条规则里只有 7 到 27 条给得出考过的答案，之后照着改了；[原定的试验](docs/plan/generality-test.md)还没有做 |
+| 不启动，直接看一个正在造的系统的盘：账户、权限、钥匙、开机自己会起什么、各种设置、内核怎样编译 | 在一台 Mac（[记录](docs/acceptance/AU-real-machine.md)）和一台 Linux 电脑（[记录](docs/acceptance/AU-linux-machine.md)）上验收；看过 14 个系统的镜像：8 个是写规则时用的，另外 6 个写完才打开，第一次看，29 条规则里只有 7 到 27 条给得出考过的答案。这几次看出来的都改了，另拿 4 个系统练习过；改完以后没有再看过没见过的系统，[原定的试验](docs/plan/generality-test.md)还没有做 |
 | 在一台用完就扔的干净 Linux 机器里构建项目、跑测试 | 能力具备，未作为场景验收 |
 | 启动和调试 agent 自己造的内核、init 系统、引导器或安装器 | 能力具备，未作为场景验收 |
 | 在一台新机器上复现一份缺陷报告，交出发生了什么的证据 | 能力具备，未作为场景验收 |
