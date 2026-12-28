@@ -1979,7 +1979,8 @@ r71() {
   local problems="" as_it_was
   as_it_was='.data.state == "ready" and .data.repo.host == $path and .data.repo.access == "ro" and .data.cpus == 1'
   mkdir -p "$TMP/again" && printf 'again\n' >"$TMP/again/which"
-  local path; path=$(cd "$TMP/again" && pwd -P)
+  # As it was given: on a Mac `/tmp` is a link, and the status keeps the word.
+  local path="$TMP/again"
   run_cli_timeout 330 env up --name again --repo "$TMP/again" --repo-mode ro --cpus 1 --memory-mb 2048 --wait=300 --json
   [ "$RC" -eq 0 ] || problems="$problems up-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
   run_cli env down again --json
