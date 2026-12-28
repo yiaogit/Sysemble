@@ -546,6 +546,51 @@ fn what_grub_looks_for_is_there() {
     }
 }
 
+/// With two boot loaders on the disk nobody knows which of them is started, and
+/// so whether what only one of them looks for is needed.
+#[test]
+fn what_only_one_of_two_loaders_looks_for_may_not_be_needed() {
+    const GRUB: &str = "/boot/grub/grub.cfg";
+    let of = |menu: &str, beside: Option<&str>| {
+        let little = good();
+        little
+            .file(GRUB, 0o644, menu)
+            .file("/etc/inittab", 0o644, "");
+        if let Some(words) = beside {
+            told(&little, words);
+        }
+        fstab_of(&little, "")
+    };
+    let menu = "menuentry 'A' {\n search -u gone\n linux /k root=/dev/vda2 ro\n}\n";
+    let alone = of(menu, None);
+    assert_eq!(alone.outcome, Outcome::Fail, "{alone:?}");
+    // Whether the other one says the same to the kernel or not.
+    for words in ["ro", "ro quiet"] {
+        let rule = of(menu, Some(words));
+        assert_eq!(rule.outcome, Outcome::NotAnswered, "{words}: {rule:?}");
+        let note = rule.note.clone().unwrap_or_default();
+        let says = "`UUID=gone`, which `/boot/grub/grub.cfg` looks for before it starts a kernel, \
+                    is not on this disk, and whether the system starts that way is not known";
+        assert!(note.contains(says), "{words}: {note}");
+        // One that is there asks nothing.
+        let there = menu.replace("gone", "abcd-1234");
+        let rule = of(&there, Some(words));
+        assert_eq!(rule.outcome, Outcome::Pass, "{words}: {rule:?}");
+        // Before any entry it is looked for whatever is chosen.
+        let before = format!("search -u gone\n{there}");
+        let rule = of(&before, Some(words));
+        assert_eq!(rule.outcome, Outcome::Fail, "{words}: {rule:?}");
+    }
+    // Which entry comes is not known, and all that may come look for it.
+    let both = "menuentry 'A' --id a {\n search -u gone\n linux /k root=/dev/vda2 ro\n}\n\
+                menuentry 'B' --id b {\n search -u gone\n linux /k root=/dev/vda2 quiet\n}\n";
+    let rule = of(
+        &format!("if [ \"$x\" = 1 ]; then set default=1; fi\n{both}"),
+        None,
+    );
+    assert_eq!(rule.outcome, Outcome::Fail, "{rule:?}");
+}
+
 /// Who reads these words is on the disk as well.
 #[test]
 fn a_word_that_nobody_reads_needs_no_disk() {

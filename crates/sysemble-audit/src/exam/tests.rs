@@ -1769,6 +1769,56 @@ fn what_the_start_takes_from_a_disk_is_tried_in_every_way() {
     }
 }
 
+/// The entry of GRUB looks for a partition. With another boot loader beside it
+/// nobody knows whether it is asked, and there is no right answer to a question
+/// about it; what GRUB looks for before any entry is asked about all the same.
+#[test]
+fn what_one_of_two_loaders_looks_for_is_no_question() {
+    const RULE: &str = "fstab-points-at-this-disk";
+    const SHAPE: &str = "a partition that the boot loader looks for and that is not there";
+    let entry = "menuentry 'A' {\n search -u ABCD-1234\n linux /vmlinuz root=/dev/vda2 ro\n}\n";
+    let before = format!("search -u ABCD-1234\n{entry}");
+    let other = "LABEL a\n  LINUX /vmlinuz\n  APPEND root=/dev/vda2 quiet\n";
+    let partitions = [crate::report::Partition {
+        number: 2,
+        bytes: 1,
+        filesystem: None,
+        label: None,
+        mounted_at: None,
+    }];
+    let ids = [crate::look::PartitionId {
+        number: 2,
+        uuid: Some("ABCD-1234".to_string()),
+        label: None,
+        partuuid: None,
+        partlabel: None,
+    }];
+    for (menu, beside, is_asked) in [
+        (entry, false, true),
+        (entry, true, false),
+        (&before[..], true, true),
+    ] {
+        let (little, system) = rich();
+        little.file("/boot/grub/grub.cfg", 0o644, menu);
+        if beside {
+            little.file("/boot/extlinux/extlinux.conf", 0o644, other);
+        }
+        let root = little.path("/");
+        let look = Look {
+            partitions: &partitions,
+            partition_ids: &ids,
+            ..look_of(&root, Some(&system))
+        };
+        *little.tree.given.about.lock().unwrap() = vec![RULE];
+        let mut seen = look_at(&little.tree, &look, StartSoFar::default());
+        let fresh = || Ok(little.copy());
+        examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
+        let (rule, note) = exam_of(&seen, RULE);
+        let is = (rule.exam, rule.shapes.iter().any(|shape| shape == SHAPE));
+        assert_eq!(is, (Exam::Noticed, is_asked), "{menu} {beside}: {note}");
+    }
+}
+
 /// `awk` leads to one program here and to another one there. One that is all
 /// commands at once is no tool that a mark makes root of somebody: BusyBox gives
 /// the rights back for most of them.

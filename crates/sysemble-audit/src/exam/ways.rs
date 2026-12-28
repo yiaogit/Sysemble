@@ -9,6 +9,7 @@ use super::draw::Draw;
 use super::starts::{File, Row, ANY, UNITS, WANTED};
 use super::system::GoesOn;
 use super::{way, Examiner, Plan};
+use crate::facts::kernel_line::KernelLines;
 use crate::text::{cut_name, shown};
 use crate::tree::{join, Found};
 
@@ -425,13 +426,32 @@ impl Examiner<'_> {
         ]);
         let ids = self.look.partition_ids.iter();
         let ids: Vec<&str> = ids.filter_map(|its| its.uuid.as_deref()).collect();
+        // What an entry looks for is only looked for when that entry is started:
+        // with another boot loader beside this one nobody knows whether it is.
+        let entries = KernelLines::read(self.tree).told().into_iter();
+        let started: Vec<_> = entries.filter(|entry| entry.default).collect();
+        let is_the_one = |path: &[u8]| {
+            let mut all = started.iter();
+            !started.is_empty() && all.all(|entry| entry.sure && entry.by == shown(path))
+        };
         let mut searches = files.into_iter().filter_map(|path| {
             let Found::There(text) = self.tree.read(&path, 1 << 20) else {
                 return None;
             };
             let text = String::from_utf8(text).ok()?;
-            let is_told = |id: &&&str| text.lines().any(|line| is_one(line) && line.contains(**id));
-            Some((path, ids.iter().find(is_told)?.to_string()))
+            let (mut within, mut told) = (0_usize, Vec::new());
+            for line in text.lines() {
+                match line.split_whitespace().next() {
+                    Some("menuentry" | "submenu") => within += 1,
+                    Some("}") => within = within.saturating_sub(1),
+                    _ if is_one(line) && (within == 0 || is_the_one(&path)) => {
+                        let its = ids.iter().filter(|id| line.contains(**id));
+                        told.extend(its.map(|id| id.to_string()));
+                    }
+                    _ => {}
+                }
+            }
+            (!told.is_empty()).then_some((path, told))
         });
         let (path, own) = searches.next()?;
         let gone = format!("{:08x}-6d6d-4242-8c8c-455841d00000", draw.number() as u32);
@@ -440,7 +460,9 @@ impl Examiner<'_> {
             soil.change(&path, 0o644, |old| {
                 let old = String::from_utf8_lossy(&old).into_owned();
                 let lines = old.split_inclusive('\n').map(|line| match is_one(line) {
-                    true => line.replace(&own, &gone),
+                    true => own
+                        .iter()
+                        .fold(line.to_string(), |line, id| line.replace(id, &gone)),
                     false => line.to_string(),
                 });
                 lines.collect::<String>().into_bytes()

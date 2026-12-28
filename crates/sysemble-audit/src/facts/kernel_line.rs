@@ -13,7 +13,7 @@ mod loaders;
 mod script;
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::text::{fits, shown};
 use crate::tree::{join, tell, Tree};
@@ -400,15 +400,22 @@ impl KernelLines {
         }
     }
 
-    /// The partitions a boot loader surely looks for before the kernel is
-    /// started, as an fstab writes them, each with the file that says so.
-    pub fn searches(&self) -> BTreeSet<(String, String)> {
-        let sure = self.lines.iter().filter(|line| line.sure);
-        let of_an_entry = sure.flat_map(|line| {
+    /// The partitions a boot loader looks for before the kernel is started, as an
+    /// fstab writes them, each with the file that says so, and whether it does so
+    /// whatever is started. What only some of the entries look for that may be
+    /// started, or only one of two loaders, may never be looked for.
+    pub fn searches(&self) -> BTreeMap<(String, String), bool> {
+        let defaults = || self.lines.iter().filter(|line| line.default);
+        let by_each = |wanted: &String| {
+            let mut all = defaults();
+            all.all(|line| !line.doubt && line.searches.contains(wanted))
+        };
+        let of_the_entries = defaults().flat_map(|line| {
             let searches = line.searches.iter();
-            searches.map(|wanted| (wanted.clone(), line.by.clone()))
+            searches.map(|wanted| ((wanted.clone(), line.by.clone()), by_each(wanted)))
         });
-        self.searches.iter().cloned().chain(of_an_entry).collect()
+        let before_any = self.searches.iter().map(|one| (one.clone(), true));
+        of_the_entries.chain(before_any).collect()
     }
 
     /// The files the kernel gets as its initial memory disk, which has a first

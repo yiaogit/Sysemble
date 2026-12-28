@@ -349,13 +349,22 @@ impl Asked {
             );
             tell(&mut self.unseen, says);
         }
-        for (from, by) in facts.kernel_line.searches() {
+        for ((from, by), is_sure) in facts.kernel_line.searches() {
             let there = as_it_is_there(facts, from.as_bytes(), "UUID=");
-            if let Some(why) = self.missing(facts, &there, false) {
+            let Some(why) = self.missing(facts, &there, false) else {
+                continue;
+            };
+            if is_sure {
                 let why =
                     format!("{why}, and the boot loader looks for it before it starts a kernel.");
                 self.findings.push(finding(format!("{from} of {by}"), why));
+                continue;
             }
+            let says = format!(
+                "`{from}`, which `{by}` looks for before it starts a kernel, is not on this disk, \
+                 and whether the system starts that way is not known"
+            );
+            tell(&mut self.unseen, says);
         }
     }
 
