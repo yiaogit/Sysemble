@@ -405,8 +405,9 @@ impl Way for IntoPeer {
         self.dialer.standing()
     }
 
-    /// All the forwards into one target share the loop's places. (Two that
-    /// look at the last one together both go on; the loop closes one.)
+    /// All the forwards into one target share the loop's places. Two that
+    /// look at the last one together both go on, and one waits in
+    /// [`Dialer::dial`] for the next.
     fn room(&self, _open: usize) -> bool {
         self.dialer.open() < DIALED_MAX
     }
@@ -728,5 +729,88 @@ fn listening(error: OpenError, port: u16) -> ApiError {
             ErrorCode::SysembleInternal,
             fill("宿主端口打不开：{error}", &[("error", &error)]),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::peer::net::dial::{dialer, Dialed};
+    use std::io::{Read, Write};
+    use std::net::Shutdown;
+    use std::time::{Duration, Instant};
+
+    /// The forwarding loop of a target, with a server behind it that sends one
+    /// byte back: like the real one it closes what comes beyond its places.
+    /// How many it has closed that way.
+    fn the_loop(dialed: Dialed, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<usize> {
+        std::thread::spawn(move || {
+            let mut open: Vec<std::thread::JoinHandle<()>> = Vec::new();
+            let mut closed = 0;
+            while !stop.load(Ordering::SeqCst) {
+                for (mut stream, _) in dialed.take() {
+                    open.retain(|one| !one.is_finished());
+                    if open.len() >= DIALED_MAX {
+                        closed += 1;
+                        continue;
+                    }
+                    open.push(std::thread::spawn(move || {
+                        let mut byte = [0u8; 1];
+                        if stream.read_exact(&mut byte).is_ok() {
+                            std::thread::sleep(Duration::from_millis(2));
+                            let _ = stream.write_all(&byte);
+                        }
+                        let _ = stream.shutdown(Shutdown::Both);
+                    }));
+                }
+                open.retain(|one| !one.is_finished());
+                dialed.carrying(open.len());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            closed
+        })
+    }
+
+    /// Many at once into a target: those that find no place wait for one, and
+    /// none ends without an answer.
+    #[test]
+    fn a_connection_that_finds_no_place_in_the_target_waits_for_one() {
+        let (dialer, dialed) = dialer().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let carried = the_loop(dialed, Arc::clone(&stop));
+        let (listener, port) = relay::listen(0).unwrap();
+        let way = Arc::new(IntoPeer { dialer, port: 80 });
+        let _relay = Relay::start(listener, way, || {}).unwrap();
+        let clients: Vec<_> = (0..4 * DIALED_MAX as u8)
+            .map(|number| {
+                std::thread::spawn(move || {
+                    let mut answers = 0;
+                    for _ in 0..8 {
+                        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(20)))
+                            .unwrap();
+                        let mut back = Vec::new();
+                        if stream.write_all(&[number]).is_ok()
+                            && stream.read_to_end(&mut back).is_ok()
+                            && back == [number]
+                        {
+                            answers += 1;
+                        }
+                    }
+                    answers
+                })
+            })
+            .collect();
+        let began = Instant::now();
+        let answers: usize = clients.into_iter().map(|one| one.join().unwrap()).sum();
+        stop.store(true, Ordering::SeqCst);
+        let closed = carried.join().unwrap();
+        assert_eq!(
+            (answers, closed),
+            (4 * DIALED_MAX * 8, 0),
+            "{:?}",
+            began.elapsed()
+        );
     }
 }

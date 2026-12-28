@@ -6,7 +6,7 @@ use std::io;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// Of the loop's connections, this many may be asked for this way; the rest
 /// stay for commands and files over SSH.
@@ -22,8 +22,17 @@ struct Waiting {
     ended: bool,
 }
 
+impl Waiting {
+    /// How many places are taken.
+    fn places(&self) -> usize {
+        self.asked.len() + self.carried
+    }
+}
+
 struct Shared {
     waiting: Mutex<Waiting>,
+    /// Rung when a place may have become free, and at the end.
+    freed: Condvar,
     /// Written to wake the loop.
     bell: UnixStream,
 }
@@ -47,6 +56,7 @@ pub fn dialer() -> io::Result<(Dialer, Dialed)> {
     theirs.set_nonblocking(true)?;
     let shared = Arc::new(Shared {
         waiting: Mutex::new(Waiting::default()),
+        freed: Condvar::new(),
         bell: ours,
     });
     Ok((
@@ -62,11 +72,20 @@ pub fn dialer() -> io::Result<(Dialer, Dialed)> {
 
 impl Dialer {
     /// A connection to the guest's `port`. It is open on this side at once;
-    /// one the guest does not take ends without a byte.
+    /// one the guest does not take ends without a byte. While all
+    /// [`DIALED_MAX`] places are taken this waits for one: a place is looked
+    /// for and taken in one step, so that of two who come at the same time
+    /// none is one too many for the loop.
     pub fn dial(&self, port: u16) -> io::Result<UnixStream> {
         let (ours, theirs) = UnixStream::pair()?;
         {
-            let mut waiting = self.waiting();
+            let mut waiting = self
+                .shared
+                .freed
+                .wait_while(self.waiting(), |waiting| {
+                    !waiting.ended && waiting.places() >= DIALED_MAX
+                })
+                .unwrap_or_else(PoisonError::into_inner);
             if waiting.ended {
                 return Err(io::ErrorKind::NotConnected.into());
             }
@@ -84,8 +103,7 @@ impl Dialer {
 
     /// How many connections asked for this way have not ended.
     pub fn open(&self) -> usize {
-        let waiting = self.waiting();
-        waiting.asked.len() + waiting.carried
+        self.waiting().places()
     }
 
     fn waiting(&self) -> std::sync::MutexGuard<'_, Waiting> {
@@ -116,6 +134,7 @@ impl Dialed {
     /// How many of those taken the loop still carries.
     pub fn carrying(&self, count: usize) {
         self.waiting().carried = count;
+        self.shared.freed.notify_all();
     }
 
     fn waiting(&self) -> std::sync::MutexGuard<'_, Waiting> {
@@ -131,6 +150,7 @@ impl Drop for Dialed {
         let mut waiting = self.waiting();
         waiting.ended = true;
         waiting.asked.clear();
+        self.shared.freed.notify_all();
     }
 }
 
@@ -138,6 +158,31 @@ impl Drop for Dialed {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn who_waits_for_a_place_gets_the_next_one_or_the_end() {
+        let (dialer, dialed) = dialer().unwrap();
+        let mut held: Vec<UnixStream> = (0..DIALED_MAX).map(|_| dialer.dial(80).unwrap()).collect();
+        let late = |dialer: &Dialer| {
+            let dialer = dialer.clone();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(dialer.dial(80)).unwrap());
+            told
+        };
+        let short = std::time::Duration::from_millis(100);
+        let long = std::time::Duration::from_secs(10);
+        let first = late(&dialer);
+        assert!(first.recv_timeout(short).is_err(), "there is no place");
+        assert_eq!(dialer.open(), DIALED_MAX);
+        assert_eq!(dialed.take().len(), DIALED_MAX);
+        assert!(first.recv_timeout(short).is_err(), "taken is not free");
+        dialed.carrying(DIALED_MAX - 1);
+        held.push(first.recv_timeout(long).unwrap().unwrap());
+        let second = late(&dialer);
+        assert!(second.recv_timeout(short).is_err(), "again there is none");
+        drop(dialed);
+        assert!(second.recv_timeout(long).unwrap().is_err());
+    }
 
     #[test]
     fn what_is_asked_for_is_taken_once_and_the_end_is_known() {

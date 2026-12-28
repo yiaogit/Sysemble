@@ -281,7 +281,7 @@ r852() {
   [ "$got" = "$NW_SHA" ] || nw_add "the page has sha256 $got, expected $NW_SHA"
   # Eight at a time, over and over, while commands run in the target.
   ( cd "$NW_DIR/out" && for i in 1 2 3 4 5 6 7 8; do
-      ( for _ in 1 2 3 4; do curl -fsS --noproxy '*' --max-time 60 "http://127.0.0.1:$port/" | $SHA256 | awk '{print $1}'; done >"busy-$i" 2>/dev/null ) &
+      ( for _ in 1 2 3 4; do curl -fsS --noproxy '*' --max-time 60 "http://127.0.0.1:$port/" | $SHA256 | awk '{print $1}'; done >"busy-$i" 2>"busy-$i.err" ) &
     done; wait ) &
   local busy=$! started; started=$(now_ms)
   for i in 1 2 3 4 5; do
@@ -290,9 +290,9 @@ r852() {
   done
   local took=$(( $(now_ms) - started ))
   wait "$busy" 2>/dev/null
-  got=$(cat "$NW_DIR"/out/busy-* 2>/dev/null | grep -c "^$NW_SHA\$")
+  got=$(cat "$NW_DIR"/out/busy-[1-8] 2>/dev/null | grep -c "^$NW_SHA\$")
   [ "$done_n" = 5 ] || nw_add "$done_n of 5 commands went through beside the forward: $(nw_show "$OUT")"
-  [ "$got" = 32 ] || nw_add "$got of 32 pages came whole"
+  [ "$got" = 32 ] || nw_add "$got of 32 pages came whole: $(cat "$NW_DIR"/out/busy-*.err 2>/dev/null | sort | uniq -c | head -c 300 | tr '\n' ' ')"
   NW_TARGET_PORT=$port
   nw_done "8 MiB the same on 127.0.0.1:$port; 32 more, eight at once, with 5 commands over SSH beside them in $took ms"
 }
