@@ -287,8 +287,9 @@ r770() {
 r772() {
   cl_need || return 0
   local first second third began
-  # A check of its own, so that nothing else in this segment is changed.
-  cl_check again.yaml 'grep -qx kept /etc/e2e-cl-note'
+  # A check of its own, so that nothing else in this segment is changed. Not in
+  # the words of note.yaml: what goes by the contents would know its verdict.
+  cl_check again.yaml 'test "$(cat /etc/e2e-cl-note)" = kept'
   began=$(now_ms)
   cl_job verify compare "$CL_ENV" --check again.yaml --base "$CL_BASE"
   first=$(( ($(now_ms) - began) / 1000 ))
