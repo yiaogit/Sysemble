@@ -295,6 +295,35 @@ else
   fail "none of these runs made an app" "$TMP/no-app exists"
 fi
 
+# A checkout where nothing has been built with --release yet: --build builds it,
+# and only without --build is it missing. A stand-in repository whose cargo says
+# that it was called and stops there.
+CLEAN="$TMP/clean"
+mkdir -p "$CLEAN/engine/vm/bundle/build" "$CLEAN/engine/vm/macos/.build/release" "$CLEAN/bin" \
+  "$CLEAN/crates/sysemble-runtime/src" "$CLEAN/target/guest/aarch64" "$CLEAN/skills/sysemble" \
+  "$CLEAN/apps/desktop/baselines/minimal" "$CLEAN/apps/desktop/src-tauri"
+cp "$PACKAGE" "$CLEAN/engine/vm/bundle/package-macos.sh"
+cp "$REPO_ROOT/crates/sysemble-runtime/src/lib.rs" "$CLEAN/crates/sysemble-runtime/src/lib.rs"
+printf '#!/bin/sh\nexit 0\n' >"$CLEAN/engine/vm/bundle/build-bundle.sh"
+for name in $(sed -n 's/^EXPECTED_BUNDLE_FILES="\(.*\)"$/\1/p' "$PACKAGE"); do
+  : >"$CLEAN/engine/vm/bundle/build/$name"
+done
+cp "$TMP/ref-same/bundle.json" "$CLEAN/engine/vm/bundle/build/bundle.json"
+printf '[package]\nversion = "9.9.9"\n' >"$CLEAN/apps/desktop/src-tauri/Cargo.toml"
+printf '{"version": "9.9.9"}\n' >"$CLEAN/apps/desktop/src-tauri/tauri.conf.json"
+: >"$CLEAN/skills/sysemble/SKILL.md"
+: >"$CLEAN/apps/desktop/baselines/minimal/baseline.yaml"
+: >"$CLEAN/engine/vm/macos/sysemble-vm.entitlements"
+printf '#!/bin/sh\necho "the stand-in cargo was called: $*"\nexit 1\n' >"$CLEAN/bin/cargo"
+printf '#!/bin/sh\n' | tee "$CLEAN/target/guest/aarch64/sysemble-guest" \
+  >"$CLEAN/engine/vm/macos/.build/release/sysemble-vm"
+chmod +x "$CLEAN/bin/cargo" "$CLEAN/target/guest/aarch64/sysemble-guest" \
+  "$CLEAN/engine/vm/macos/.build/release/sysemble-vm"
+expect_output "--build on a fresh checkout goes on to cargo" "the stand-in cargo was called: build --release" \
+  env PATH="$CLEAN/bin:$PATH" bash "$CLEAN/engine/vm/bundle/package-macos.sh" --build --out "$TMP/no-app"
+expect_output "without --build a fresh checkout has no desktop binary" "missing desktop binary" \
+  env PATH="$CLEAN/bin:$PATH" bash "$CLEAN/engine/vm/bundle/package-macos.sh" --out "$TMP/no-app"
+
 # The checker and the reader: an app without them works until somebody asks for a
 # sealed verdict or a look at a disk, so a package has to have both, and the ones
 # its runtime uses. With stand-ins that only have what is checked.

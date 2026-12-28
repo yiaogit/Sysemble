@@ -262,18 +262,22 @@ sign_code() {
   die "codesign failed for $target with identity $IDENTITY"
 }
 
-check_inputs() {
+# What is about to be built (--build) is asked for only once it has been: on a
+# fresh checkout it is not there before.
+check_inputs() { # [before-build]
   [ -d "$BUNDLE_DIR" ] || die "bundle directory not found: $BUNDLE_DIR"
   for name in $EXPECTED_BUNDLE_FILES; do
     [ -f "$BUNDLE_DIR/$name" ] ||
       die "bundle is incomplete: missing $BUNDLE_DIR/$name (run build-bundle.sh)"
   done
-  [ -x "$DESKTOP_BINARY" ] ||
-    die "missing desktop binary: $DESKTOP_BINARY (run with --build)"
-  [ -x "$CLI_BINARY" ] ||
-    die "missing command line: $CLI_BINARY (run with --build, or cargo build --release -p sysemble-cli)"
-  [ -x "$VERIFIER" ] ||
-    die "missing verifier: $VERIFIER (run with --build, or cargo build --release -p sysemble-verify)"
+  if [ "${1:-}" != before-build ]; then
+    [ -x "$DESKTOP_BINARY" ] ||
+      die "missing desktop binary: $DESKTOP_BINARY (run with --build)"
+    [ -x "$CLI_BINARY" ] ||
+      die "missing command line: $CLI_BINARY (run with --build, or cargo build --release -p sysemble-cli)"
+    [ -x "$VERIFIER" ] ||
+      die "missing verifier: $VERIFIER (run with --build, or cargo build --release -p sysemble-verify)"
+  fi
   [ -x "$HELPER" ] ||
     die "missing helper: $HELPER (build it with engine/vm/macos/build.sh)"
   [ -x "$GUEST" ] ||
@@ -331,7 +335,11 @@ build_app() {
   # First of all: the cheapest check, and the one whose failure is the least
   # visible afterwards.
   check_bundle_matches_runtime
-  check_inputs
+  if [ "$DO_BUILD" -eq 1 ]; then
+    check_inputs before-build
+  else
+    check_inputs
+  fi
   note "verifying source bundle: $BUNDLE_DIR"
   bash "$SCRIPT_DIR/build-bundle.sh" --verify "$BUNDLE_DIR"
 
