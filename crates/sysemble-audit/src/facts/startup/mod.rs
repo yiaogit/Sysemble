@@ -1085,7 +1085,7 @@ struct Reader<'a> {
     /// The accounts with what is needed of them here, once they are asked for.
     accounts: Option<Rc<users::Homes>>,
     /// BusyBox, where that is the shell, once a program is not found.
-    applets: Option<Vec<u8>>,
+    applets: Option<HashSet<Vec<u8>>>,
     /// Only what nobody was found to read is looked at now.
     only_perhaps: bool,
     /// Settings of cloud-init that were read, what counts most last.
@@ -1990,12 +1990,23 @@ impl<'a> Reader<'a> {
         if !self.shell_takes_all {
             return false;
         }
-        let text = self.applets.get_or_insert_with(|| {
+        /// No program has a longer name.
+        const LONGEST: usize = 64;
+        let names = self.applets.get_or_insert_with(|| {
             let shell = self.tree.says(b"/bin/sh", SCRIPT_MAX, &mut Vec::new());
-            shell.unwrap_or_default()
+            let text = shell.unwrap_or_default();
+            // Whole texts, each between two that end.
+            let mut all: Vec<&[u8]> = text.split(|b| *b == 0).skip(1).collect();
+            all.pop();
+            let is_name = |one: &&[u8]| {
+                (1..=LONGEST).contains(&one.len()) && one.iter().all(u8::is_ascii_graphic)
+            };
+            all.into_iter()
+                .filter(is_name)
+                .map(<[u8]>::to_vec)
+                .collect()
         });
-        let name = [&[0][..], own, &[0]].concat();
-        text.windows(name.len()).any(|part| part == name)
+        names.contains(own)
     }
 
     /// Everything a line of shell starts.
