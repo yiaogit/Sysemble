@@ -1124,7 +1124,8 @@ fn when_the_time_is_over_the_copies_are_left_as_they_are() {
         let fresh = || {
             let mut copy = little.copy();
             let is_in_time = asked.fetch_add(1, Ordering::Relaxed) < in_time;
-            copy.tree = Tree::at(&copy.path("/")).only_until((!is_in_time).then(Instant::now));
+            let tree = std::mem::replace(&mut copy.tree, Tree::at(&root));
+            copy.tree = tree.only_until((!is_in_time).then(Instant::now));
             Ok(copy)
         };
         let mut seen = look_at(&little.tree, &look, StartSoFar::default());
