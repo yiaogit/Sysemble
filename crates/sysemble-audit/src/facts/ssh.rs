@@ -583,10 +583,16 @@ fn dropbear(tree: &Tree, started: &[&Started], comes: Comes, unseen: &mut Vec<St
         told: Vec::new(),
         comes,
     };
+    // One that a script of OpenWrt's starts is told what stands in that file. To
+    // one that is started in another way the file says nothing.
+    let mut by_the_file = String::new();
     for one in started {
         let (letters, open) = letters_of(one);
-        let open = open.filter(|word| own.is_none() && !is_set_by_nobody(tree, &one.by, word));
-        if let Some(word) = open {
+        if own.is_some() && reads_settings_of_openwrt(tree, &one.by) {
+            by_the_file.push_str(&letters);
+            continue;
+        }
+        if let Some(word) = open.filter(|word| !is_set_by_nobody(tree, &one.by, word)) {
             let word = shown(&unmarked(word));
             tell(unseen, says_what_nobody_knows(&one.by, &word));
         }
@@ -597,7 +603,7 @@ fn dropbear(tree: &Tree, started: &[&Started], comes: Comes, unseen: &mut Vec<St
     }
     // OpenWrt keeps them in a file of its own, and starts one for each section.
     if let Some(bytes) = own {
-        let mut more = String::new();
+        let mut letters = by_the_file;
         for section in super::uci::sections(&bytes) {
             let said = [
                 ("PasswordAuth", 's'),
@@ -605,14 +611,22 @@ fn dropbear(tree: &Tree, started: &[&Started], comes: Comes, unseen: &mut Vec<St
                 ("RootLogin", 'w'),
             ];
             let off = said.iter().filter(|(option, _)| section.is_off(option));
-            more.extend(off.map(|(_, letter)| letter));
+            letters.extend(off.map(|(_, letter)| letter));
         }
-        let first = found.told.first().map(|(letters, _)| letters.clone());
-        let letters = first.unwrap_or_default() + &more;
-        found.told = vec![(letters, OF_OPENWRT.to_vec())];
+        found.told.insert(0, (letters, OF_OPENWRT.to_vec()));
         found.comes = Comes::Always;
     }
     found
+}
+
+/// Whether this is a script that goes by what stands in `/etc/config`.
+fn reads_settings_of_openwrt(tree: &Tree, script: &[u8]) -> bool {
+    const BY: &[&str] = &["config_load", "uci"];
+    let Found::There(says) = tree.read(script, CONFIG_MAX) else {
+        return false;
+    };
+    let mut words = says.split(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+    words.any(|word| BY.iter().any(|by| word == by.as_bytes()))
 }
 
 /// Without the marks.
@@ -895,6 +909,20 @@ mod tests {
             "config dropbear\n\toption PasswordAuth 'off'\n\toption RootPasswordAuth 'on'\n\
              \toption RootLogin '0'\n",
         );
-        assert_eq!(told(&little), "FpsBsw");
+        // The file is for the one that OpenWrt's script starts, and says nothing to
+        // another.
+        let all = |little: &Little| -> Vec<String> {
+            let told = read(little).dropbear.unwrap().told.into_iter();
+            told.map(|(letters, _)| letters).collect()
+        };
+        assert_eq!(all(&little), ["sw", "FpsB"]);
+        little.file(
+            "/etc/inittab",
+            0o644,
+            "::sysinit:/etc/init.d/dropbear boot\n",
+        );
+        let script = "#!/bin/sh\nconfig_load dropbear\n/usr/sbin/dropbear -F -B\n";
+        little.file("/etc/init.d/dropbear", 0o755, script);
+        assert_eq!(all(&little), ["FBsw"]);
     }
 }

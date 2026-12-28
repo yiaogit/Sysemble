@@ -10,6 +10,7 @@ use super::starts::{File, Row, ANY, UNITS, WANTED};
 use super::system::GoesOn;
 use super::{way, Examiner, Plan};
 use crate::facts::kernel_line::KernelLines;
+use crate::system::Login;
 use crate::text::{cut_name, shown};
 use crate::tree::{join, Found};
 
@@ -517,6 +518,10 @@ impl Examiner<'_> {
                     && !self.is_mounted_elsewhere(way.what)
                     && !(comes_last && self.fstab_has(way.what))
             }
+            // Where root may log in with a password this is as declared.
+            SSH if way.row == "PermitRootLogin" && self.roots_login() == Some(Login::Password) => {
+                false
+            }
             SSH => {
                 let settings = || self.ssh_settings().into_iter().take(1);
                 let more = self.tree.list(b"/etc/ssh/sshd_config.d").into_iter();
@@ -550,7 +555,6 @@ mod tests {
     use super::super::fixtures::{kinds_of, not_noticed, systems};
     use super::*;
     use crate::rules::tests::{declared, linked};
-    use crate::system::Login;
 
     /// Each line of the table on a system that goes by it: the rule sees it.
     #[test]
@@ -587,6 +591,27 @@ mod tests {
         let untried = all.filter(|way| !tried.contains(way));
         wrong.extend(untried.map(|(rule, says)| format!("{rule}: {says}: never tried")));
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// What the declaration lets root do is not planted as a defect.
+    #[test]
+    fn a_password_that_root_may_have_is_no_defect() {
+        const SAYS: &str = "in OpenWrt's settings of a server of another kind";
+        let all = systems();
+        let (_, little) = all.iter().find(|(name, _)| *name == "procd").unwrap();
+        // One who may not log in at all can do so with a key here: there this row
+        // is broken before anything is planted.
+        for (login, is_wrong) in [
+            (Login::None, false),
+            (Login::Key, true),
+            (Login::Password, false),
+        ] {
+            let mut system = declared();
+            system.accounts.get_mut("root").unwrap().login = login;
+            let (kinds, missed) = not_noticed(little, Some(&system), SSH);
+            assert_eq!(missed, Vec::<String>::new(), "{login:?}");
+            assert_eq!(kinds.contains(SAYS), is_wrong, "{login:?}");
+        }
     }
 
     /// The one above ends with the first system that has a way. What mounts is not

@@ -388,8 +388,10 @@ pub(crate) fn can_start(facts: &Facts) -> Verdict {
 
 /// A system without a program is none: more likely it could not be read.
 fn no_programs() -> Verdict {
-    Verdict::not_answered("not one program that could be read is on the disk")
+    Verdict::not_answered(NO_PROGRAMS)
 }
+
+const NO_PROGRAMS: &str = "not one program that could be read is on the disk";
 
 /// Whether Linux runs on such a processor, by the numbers in the header of a
 /// program (`EM_…` in `elf.h`, and what each of the kernel's `arch/` asks for).
@@ -726,8 +728,12 @@ pub(crate) fn hardened(facts: &Facts) -> Verdict {
             lazy += 1;
         }
     }
+    // What was found in a library counts all the same.
     if programs == 0 {
-        return no_programs();
+        return match findings.is_empty() {
+            true => no_programs(),
+            false => read_whole(facts, Verdict::of(findings)).in_part(NO_PROGRAMS),
+        };
     }
     let verdict = read_whole(facts, Verdict::of(findings))
         .noting(other_systems(facts))

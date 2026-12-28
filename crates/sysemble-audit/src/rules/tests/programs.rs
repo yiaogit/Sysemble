@@ -1116,6 +1116,31 @@ fn what_is_linked_belongs_to_this_system_among_shared_files_too() {
     }
 }
 
+/// Where not one program can be read, the declaration says which processor it is:
+/// what is wrong with a library is said, and also what could not be asked.
+#[test]
+fn a_library_counts_where_no_program_can_be_read() {
+    let little = Little::new();
+    let library = Make {
+        soname: Some("libx.so.1".to_string()),
+        stack: Some(7),
+        ..Make::program(AARCH64)
+    };
+    little.file("/usr/lib/libx.so.1", 0o644, library.bytes());
+    let mut system = declared();
+    system.arch = Some(crate::system::Arch::Aarch64);
+    let rules = little.look(Some(&system));
+    let hardened = of(&rules, "programs-hardened");
+    assert_eq!(hardened.findings.len(), 1, "{hardened:?}");
+    assert_eq!(hardened.findings[0].what, "/usr/lib/libx.so.1");
+    let note = hardened.note.clone().unwrap();
+    assert!(note.contains("ot one program that could be read"), "{note}");
+    little.remove("/usr/lib/libx.so.1");
+    let rules = little.look(Some(&system));
+    let hardened = of(&rules, "programs-hardened");
+    assert_eq!(hardened.outcome, Outcome::NotAnswered);
+}
+
 /// A file that says nothing about its stack gets what the C library and the
 /// processor are used to: for most processors one that code can run on.
 #[test]

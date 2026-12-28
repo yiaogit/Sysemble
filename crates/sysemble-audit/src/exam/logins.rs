@@ -8,6 +8,7 @@ use super::settings::behind;
 use super::soil::Soil;
 use super::system::whom_to_ask;
 use super::{way, Examiner, Plan};
+use crate::system::Login;
 use crate::tree::{join, Found};
 
 /// Hashes nobody has a password for, of kinds that are tried out quickly but
@@ -421,8 +422,9 @@ impl Examiner<'_> {
                 "for the server that dracut puts into the initial memory disk",
             ),
         ];
+        let is_wrong = self.roots_login().unwrap_or_default() == Login::None;
         for (is_read, path, says) in places {
-            if is_read && !self.is_there(path.as_bytes()) {
+            if is_wrong && is_read && !self.is_there(path.as_bytes()) {
                 let put = move |soil: &Soil| soil.file(path.as_bytes(), KEY.as_bytes(), 0o600);
                 many.push(way(path, says, Box::new(put)));
             }
@@ -450,13 +452,21 @@ impl Examiner<'_> {
         Some(way(path, says, Box::new(put)))
     }
 
+    /// How root may log in, by the declaration: what he may is no defect.
+    pub(super) fn roots_login(&self) -> Option<Login> {
+        self.look
+            .system?
+            .accounts
+            .get("root")
+            .map(|root| root.login)
+    }
+
     /// Where root has no right to log in with one.
     fn in_roots_home(&self) -> Option<Plan> {
         let mut all = self.system.all_accounts().iter();
-        let root = all.find(|one| one.name == "root" && one.home == "/root")?;
-        let login = self.look.system?.accounts.get(&root.name)?.login;
+        all.find(|one| one.name == "root" && one.home == "/root")?;
         let path = "/root/.ssh/authorized_keys";
-        if login != crate::system::Login::None || self.is_there(path.as_bytes()) {
+        if self.roots_login()? != Login::None || self.is_there(path.as_bytes()) {
             return None;
         }
         let homes = self.looks_in_homes();
@@ -555,6 +565,30 @@ pub(super) mod tests {
             .dir("/usr/lib/dracut/modules.d/46sshd", 0o755)
             .dir("/etc/skel", 0o755);
         little
+    }
+
+    /// What the declaration lets root do is planted by nobody: no rule has to
+    /// notice it.
+    #[test]
+    fn what_root_may_do_is_no_defect() {
+        const KEYS: &str = "login-keys-as-declared";
+        let little = with_all_sources();
+        for (login, is_wrong) in [
+            (Login::None, true),
+            (Login::Key, false),
+            (Login::Password, false),
+        ] {
+            let mut system = declared();
+            system.accounts.get_mut("root").unwrap().login = login;
+            let (kinds, missed) = not_noticed(&little, Some(&system), KEYS);
+            assert_eq!(missed, Vec::<String>::new(), "{login:?}");
+            for says in [
+                "in Dropbear's own file for root",
+                "for the server in the initial memory disk",
+            ] {
+                assert_eq!(kinds.contains(says), is_wrong, "{login:?}: {says}");
+            }
+        }
     }
 
     /// Every kind of account and of key on a system on which it is one: the rules
