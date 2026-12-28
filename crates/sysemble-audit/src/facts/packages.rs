@@ -495,7 +495,7 @@ impl Moved {
         let bytes = tree.says(&join(base, b"diversions"), DATABASE_MAX, unseen);
         let bytes = bytes.unwrap_or_default();
         let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
-        let all = lines.chunks_exact(3).filter_map(|three| {
+        let all = lines.as_chunks::<3>().0.iter().filter_map(|three| {
             let place = tree.placed(three[0])?;
             Some((place, (three[1].to_vec(), three[2].to_vec())))
         });
