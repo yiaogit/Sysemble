@@ -37,7 +37,7 @@ use super::startup::starts::is_many_in_one;
 use super::startup::{is_wrapped, Holds, Started, Startup};
 use super::unpackers::{fills, Fills};
 use crate::sed;
-use crate::text::{counted, cut_name, has_pattern, shown};
+use crate::text::{counted, cut_name, fits, has_pattern, shown};
 use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
 
 const PASSWD: &str = "/etc/passwd";
@@ -1201,6 +1201,24 @@ impl Work<'_> {
         self.content(whole.as_deref().unwrap_or(path))
     }
 
+    /// What is in each of the files a word of a command stands for: `/etc/x.d/*`
+    /// is all that fit, on the disk and among those written by then.
+    fn contents_for(&self, one: &Started, word: &[u8]) -> Vec<Option<Vec<u8>>> {
+        let is_open = is_known(word) && has_pattern(word);
+        let pattern = start_names::path_of(word, one.went.as_deref()).filter(|_| is_open);
+        let mut files = pattern.map_or_else(Vec::new, |pattern| {
+            let written = self.others.keys().filter(|path| fits(&pattern, path));
+            let written: Vec<Vec<u8>> = written.cloned().collect();
+            [self.files_like(&pattern), written].concat()
+        });
+        files.sort();
+        files.dedup();
+        match files.is_empty() {
+            true => self.content_for(one, word).into_iter().collect(),
+            false => files.iter().filter_map(|path| self.content(path)).collect(),
+        }
+    }
+
     /// What commands wrote to a file, and `None` in it when nobody knows.
     pub fn put_there(&self, path: &[u8]) -> Option<Option<Vec<u8>>> {
         self.others.get(path).cloned()
@@ -1333,9 +1351,9 @@ impl Work<'_> {
                     return given();
                 }
                 // One that is not there adds nothing.
-                let texts = files.iter().filter_map(|path| match &path[..] {
-                    b"-" => Some(given()),
-                    path => self.content_for(one, path),
+                let texts = files.iter().flat_map(|path| match &path[..] {
+                    b"-" => vec![given()],
+                    path => self.contents_for(one, path),
                 });
                 let texts = texts.collect::<Option<Vec<_>>>()?;
                 self.bounded(texts.concat())
@@ -1346,7 +1364,7 @@ impl Work<'_> {
                 let text = match &told.files[..] {
                     [] => given()?,
                     files => {
-                        let texts = files.iter().filter_map(|path| self.content_for(one, path));
+                        let texts = files.iter().flat_map(|path| self.contents_for(one, path));
                         texts.collect::<Option<Vec<_>>>()?.concat()
                     }
                 };
@@ -1368,7 +1386,11 @@ impl Work<'_> {
                 let script = [b"\\\x01", &pattern[..], b"\x01", any_case, ends].concat();
                 let text = match files {
                     [] => given()?,
-                    [file] => self.content_for(one, file)??,
+                    // Of several it says which one has the line.
+                    [file] => match &mut self.contents_for(one, file)[..] {
+                        [text] => text.take()?,
+                        _ => return None,
+                    },
                     _ => return None,
                 };
                 let told = sed::Told {

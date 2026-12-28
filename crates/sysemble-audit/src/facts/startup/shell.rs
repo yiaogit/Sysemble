@@ -507,6 +507,7 @@ mod tests {
     fn goes(script: &str) -> String {
         let disk = Files(&[
             ("/etc", ""),
+            ("/etc/start.d", ""),
             ("/etc/start.d/10a", "a"),
             ("/etc/start.d/20b", "b"),
             ("/etc/site.conf", "S='a b'\nD=/usr/sbin\nON=yes\n"),
@@ -550,6 +551,40 @@ mod tests {
                 "/etc/start.d/10a|start; /etc/start.d/20b|start",
             ),
             ("for f in /data/etc/*; do cat $f; done", ""),
+            // `ls` puts out what it is given, and of a directory the names in it.
+            (
+                "for f in $(ls -v /etc/start.d/[0-9]* 2>/dev/null); do $f start; done",
+                "ls|-v|/etc/start.d/[0-9]* > /dev/null; /etc/start.d/10a|start; /etc/start.d/20b|start",
+            ),
+            (
+                "for f in `ls /etc/start.d | sort -n`; do c $f; done",
+                "ls|/etc/start.d; sort|-n; c|10a; c|20b",
+            ),
+            (
+                "for f in $(ls -1 /etc/start.d/20b /etc/start.d/10a); do $f; done",
+                "ls|-1|/etc/start.d/20b|/etc/start.d/10a; /etc/start.d/20b; /etc/start.d/10a",
+            ),
+            (
+                "cd /etc/start.d; for f in $(ls); do ./$f; done",
+                "cd|/etc/start.d; ls; ./10a; ./20b",
+            ),
+            (
+                "for f in $(ls -d /etc/start.d); do c $f; done",
+                "ls|-d|/etc/start.d; c|/etc/start.d",
+            ),
+            // More than names, or a part of them.
+            (
+                "for f in $(ls -l /etc/start.d); do c $f; done",
+                "ls|-l|/etc/start.d; c|~$f~ (only for what is in `$(ls -l /etc/start.d)` then)",
+            ),
+            (
+                "for f in $(ls /etc/start.d | grep 1); do c $f; done",
+                "ls|/etc/start.d; grep|1; c|~$f~ (only for what is in `$(ls /etc/start.d | grep 1)` then)",
+            ),
+            (
+                "for f in $(ls /run/x.d/*); do c $f; done",
+                "ls|/run/x.d/*; c|~$f~ (only for what is in `$(ls /run/x.d/*)` then)",
+            ),
             (
                 "f=/data/x.old; cat $f > /etc/${f##*/} 2> ${f%.*}",
                 "cat|/data/x.old > /etc/x.old > /data/x",

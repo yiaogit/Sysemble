@@ -2666,8 +2666,10 @@ impl<'a> Runner<'a> {
         let [statement] = &list.0[..] else {
             return None;
         };
-        let [node] = &statement.first.parts[..] else {
-            return None;
+        let (node, is_sorted) = match &statement.first.parts[..] {
+            [node] => (node, false),
+            [node, behind] if only_sorts(behind) => (node, true),
+            _ => return None,
         };
         let Kind::Simple(_, words) = &node.kind else {
             return None;
@@ -2694,7 +2696,7 @@ impl<'a> Runner<'a> {
         }
         let known = [
             "basename", "dirname", "echo", "pwd", "which", "command", "getopt", "uname", "arch",
-            "readlink", "realpath",
+            "readlink", "realpath", "ls",
         ];
         // `/bin/uname`
         let own = words.first()?.plain()?;
@@ -2703,6 +2705,10 @@ impl<'a> Runner<'a> {
         } else {
             own
         };
+        // The order of names is minded by nobody here.
+        if is_sorted && first != b"ls" {
+            return None;
+        }
         let mut plain = words.iter().filter_map(Word::plain);
         if let Some(file) = plain.find(|word| is_told(word)) {
             if first == b"cat" && words.len() == 2 && !self.is_a_function(first) {
@@ -2752,6 +2758,15 @@ impl<'a> Runner<'a> {
                 ..Field::default()
             });
         }
+        if first == b"ls" {
+            let names = self.listed(&fields[1..])?;
+            self.heard = Some(!names.is_empty());
+            return Some(Field {
+                text: names.join(&b'\n'),
+                is_sure,
+                ..Field::default()
+            });
+        }
         let is_open = |field: &Field| field.text.contains(&MARK) || field.is_pattern;
         if fields.iter().any(is_open) {
             return None;
@@ -2793,6 +2808,66 @@ impl<'a> Runner<'a> {
             is_sure,
             ..Field::default()
         })
+    }
+
+    /// What `ls` puts out with these words, one name for each line: files as they
+    /// were given to it, and of one directory the names in it. Nothing where it
+    /// says more than names, or not only of one directory.
+    fn listed(&mut self, words: &[Field]) -> Option<Vec<Vec<u8>>> {
+        let (mut given, mut itself, mut ends) = (Vec::new(), false, false);
+        for word in words {
+            match &word.text[..] {
+                _ if ends || !word.text.starts_with(b"-") || word.text == b"-" => given.push(word),
+                b"--" => ends = true,
+                [b'-', b'-', long @ ..] => {
+                    let sorts = long.starts_with(b"sort=") || long == b"color=never";
+                    if !sorts && long != b"reverse" {
+                        return None;
+                    }
+                }
+                [_, letters @ ..] if letters.iter().all(|one| b"1cdrtuvSUX".contains(one)) => {
+                    itself |= letters.contains(&b'd');
+                }
+                _ => return None,
+            }
+        }
+        let here = Field {
+            text: b".".to_vec(),
+            is_sure: true,
+            ..Field::default()
+        };
+        if given.is_empty() {
+            given.push(&here);
+        }
+        let mut paths = Vec::new();
+        for word in given {
+            if word.is_pattern {
+                paths.extend(self.files(word)?);
+            } else if word.text.contains(&MARK) {
+                return None;
+            } else {
+                paths.push(word.text.clone());
+            }
+        }
+        let (disk, mut found) = (self.disk?, Vec::new());
+        let is_one = paths.len() == 1;
+        for path in paths {
+            let at = whole(&path, self.known.went.as_deref())?;
+            if !disk.is(b'e', &at)? {
+                continue;
+            }
+            if itself || !disk.is(b'd', &at)? {
+                found.push(path);
+                continue;
+            }
+            if !is_one || has_pattern(&at) {
+                return None;
+            }
+            let inside = disk.fit(&[at.strip_suffix(b"/").unwrap_or(&at), b"/*"].concat())?;
+            found.extend(inside.iter().map(|path| name(path).to_vec()));
+        }
+        self.spend(found.iter().map(|one| one.len() + 1).sum())
+            .then_some(found)
     }
 
     /// What such a text comes to, and whether that is so for sure. The variables
@@ -2996,6 +3071,23 @@ fn are_all_words(parts: &[Part]) -> bool {
 fn of_fields_behind(fields: &[Field]) -> Words {
     let all = fields.iter();
     Words::of(all.map(|field| (field.text.clone(), field.is_quoted, field.is_sure)))
+}
+
+/// `… | sort -n`: the same lines, in some order.
+fn only_sorts(node: &Node) -> bool {
+    let Kind::Simple(sets, words) = &node.kind else {
+        return false;
+    };
+    let mut words = words.iter().map(Word::plain);
+    let is_order = |word: Option<&[u8]>| {
+        let letters = word.and_then(|word| word.strip_prefix(b"-"));
+        letters.is_some_and(|all| all.iter().all(|one| b"bdfgnruV".contains(one)))
+    };
+    let sorts = words
+        .next()
+        .flatten()
+        .is_some_and(|word| name(word) == b"sort");
+    sets.is_empty() && node.joined.is_empty() && sorts && words.all(is_order)
 }
 
 /// Whether what a command puts out goes into a file.

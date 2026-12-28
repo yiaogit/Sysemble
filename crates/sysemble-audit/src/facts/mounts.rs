@@ -478,6 +478,11 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
         // Without one it stands in the fstab.
         mount.source = plain.next()?;
     }
+    // Where nothing was before nothing is put over it.
+    let is_new = [&b"$(mktemp"[..], b"`mktemp"];
+    if is_new.iter().any(|begins| mount.at.starts_with(begins)) {
+        return None;
+    }
     // `/$d` is a place only the running system knows.
     let is_known = |path: &[u8]| path.starts_with(b"/") && !path.iter().any(|b| b"$`".contains(b));
     Some(match is_known(&mount.at) {
@@ -485,6 +490,13 @@ fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
         true => Command::New(mount),
         false => Command::Somewhere,
     })
+}
+
+/// Whether the kernel, or whoever started this system, has mounted something at
+/// this place, or in it.
+fn has_the_kernels_own(path: &[u8]) -> bool {
+    let mut above = upwards(path);
+    path == b"/" || above.any(|at| [&b"/dev"[..], b"/proc", b"/run", b"/sys"].contains(&at))
 }
 
 /// Why a script may not come to mount something at a place, and whether it does
@@ -1034,7 +1046,10 @@ impl Mounts {
                         };
                         found.mounts.push(moved);
                     }
-                    None => _ = somewhere.insert(&one.by),
+                    // Only what is mounted somewhere can be moved, and the kernel's
+                    // own are not all told of here.
+                    None if has_the_kernels_own(&from) => _ = somewhere.insert(&one.by),
+                    None => {}
                 },
                 Command::New(mount) => {
                     let there = found.places.get(&mount.at);
@@ -1541,8 +1556,17 @@ mod tests {
         };
         let nowhere =
             "`/etc/init.d/rcS` mounts something at a place that is only known once it runs";
+        // A directory that was only made for it covers nothing.
         for lines in [
             "mount --bind /srv \"$(mktemp -d)/boot\"",
+            "d=`mktemp -dt x.XXXX`; mount -o ro /dev/vda1 $d/",
+            // And what is mounted nowhere stays where it is.
+            "mount --move /srv /home",
+        ] {
+            assert_eq!(said(lines), (vec![], String::new()), "{lines}");
+        }
+        for lines in [
+            "mount --move /run/x /home",
             "at=$(sed -n 1p /run/x)\nmount --bind /srv \"$at/boot\"",
             "f() { mount --bind /srv \"$1/boot\"; }\nf \"`cat /run/x`\"",
         ] {

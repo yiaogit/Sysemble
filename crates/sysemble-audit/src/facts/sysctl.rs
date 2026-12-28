@@ -229,17 +229,16 @@ impl Sysctl {
         }
 
         // Of what one script says of a setting the last counts, where it says that
-        // each time.
-        let is_over = |(index, one): &(usize, Later)| {
-            told.iter().any(|(other, by)| {
+        // each time. What one command says it says all at once.
+        let is_over = |(at, (index, one)): (usize, &(usize, Later))| {
+            told[at + 1..].iter().any(|(other, by)| {
                 let (first, second) = (&started[*index], &started[*other]);
-                index < other
-                    && first.text == second.text
-                    && second.only.is_none()
-                    && is_like(&by.key, &one.key)
+                let is_next = first.text == second.text && second.only.is_none();
+                (index == other || is_next) && is_like(&by.key, &one.key)
             })
         };
-        let stay: Vec<bool> = told.iter().map(|one| !is_over(one)).collect();
+        let stay = told.iter().enumerate().map(|one| !is_over(one));
+        let stay: Vec<bool> = stay.collect();
         let last = told.into_iter().zip(stay).filter(|(_, stays)| *stays);
         self.later.extend(last.map(|((_, one), _)| one));
     }
@@ -474,10 +473,10 @@ impl Sysctl {
             .collect();
         let later = self.later.iter().filter(|one| is_like(&one.key, key));
         for one in later {
+            // What is said last stands last, though it was said before.
             let one = (one.value.as_deref(), one.by.as_str());
-            if !found.contains(&one) {
-                found.push(one);
-            }
+            found.retain(|other| *other != one);
+            found.push(one);
         }
         found
     }

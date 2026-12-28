@@ -814,11 +814,24 @@ fn settings_in_a_file_whose_name_a_script_puts_together_count() {
         ("sysctl -p $ROOT/etc/ours.conf", "/etc/ours.conf"),
         ("cat /etc/ours.conf | sysctl -q -p -", "/etc/rc.d/more"),
         (
+            "cat /etc/ours.d/*.conf | sysctl -q -p -",
+            "/etc/ours.d/a.conf",
+        ),
+        (
+            "cd /etc/ours.d; sed '/^#/d' [a-z]*.conf | sysctl -p -",
+            "/etc/ours.d/a.conf",
+        ),
+        (
+            "mkdir -p /etc/new.d; echo KEY=0 >/etc/new.d/b; cat /etc/new.d/* | sysctl -p -",
+            "/etc/x",
+        ),
+        (
             "/usr/lib/systemd/systemd-sysctl /etc/ours.conf",
             "/etc/ours.conf",
         ),
     ] {
-        let little = with_a_file(script, file);
+        let script = script.replace("KEY", KEY);
+        let little = with_a_file(&script, file);
         little.file("/etc/ours.conf", 0o644, format!("{KEY} = 0\n"));
         assert_eq!(with(&little, RULE), [KEY], "{script}");
         assert!(why(&little, RULE).contains("sets it to `0`"), "{script}");
@@ -862,6 +875,73 @@ fn settings_in_a_file_whose_name_a_script_puts_together_count() {
     // A question tells it nothing.
     for script in ["sysctl $(cat /etc/ours)", "sysctl -n \"$x\"", "sysctl -a"] {
         assert_eq!(with(&with_a_file(script, "/etc/ours"), RULE), ["pass"]);
+    }
+}
+
+/// Who builds a system from nothing often starts it by one script that asks `ls`
+/// what there is to start, by the number of a level that has a name. What stands
+/// in such a script counts, and in one file the last line of a setting.
+#[test]
+fn what_is_started_by_the_list_of_a_directory_counts() {
+    const KEY: &str = "kernel.randomize_va_space";
+    let of = |list: &str, says: &str| {
+        let little = with_kernel(OURS);
+        let frame = format!(
+            "#!/bin/sh\nbase=/etc/rc.d\nbefore=$PREVLEVEL\nfor i in {list}; do\n \
+             [ \"$before\" != N ] && [ -f ${{base}}/before ] && continue\n \
+             case $1 in 0|6) $i stop ;; *) $i start ;; esac\ndone\n"
+        );
+        let own = "#!/bin/sh\ncase \"$1\" in\nstart)\n sysctl -q -p\n \
+                   sysctl -q -p /etc/sysctl-$(uname -m).conf ;;\nesac\n";
+        little
+            .file(
+                "/etc/inittab",
+                0o644,
+                "si::sysinit:/etc/rc.d/init.d/rc sysinit\n",
+            )
+            .file("/etc/rc.d/init.d/rc", 0o755, frame)
+            .file("/etc/rc.d/init.d/settings", 0o755, own)
+            .link("/etc/rc.d/rcsysinit.d/S01settings", "../init.d/settings")
+            .file("/etc/sysctl-x86_64.conf", 0o644, says)
+            .tools();
+        little
+    };
+    for list in [
+        "$(ls -v ${base}/rc${1}.d/S* 2> /dev/null)",
+        "`ls $base/rc$1.d/S[0-9]* | sort -n`",
+        "$(ls -d $base/rc$1.d/*)",
+        "$base/rc$1.d/S*",
+    ] {
+        for (says, wanted) in [
+            (format!("{KEY} = 0\n"), KEY),
+            (format!("{KEY} = 2\n"), "pass"),
+            (format!("{KEY} = 0\n{KEY} = 2\n"), "pass"),
+            (format!("{KEY} = 2\n{KEY} = 0\n"), KEY),
+        ] {
+            assert_eq!(with(&of(list, &says), RULE), [wanted], "{list}: {says}");
+        }
+    }
+}
+
+/// A file that a command reads says the same twice: its last line counts, and
+/// whether the command is run each time makes no difference to that.
+#[test]
+fn of_two_lines_that_a_command_reads_the_last_one_counts() {
+    const KEY: &str = "kernel.randomize_va_space";
+    for script in [
+        "sysctl -p /etc/ours.conf",
+        "if [ -e /run/more ]; then sysctl -p /etc/ours.conf; fi",
+        "[ -e /run/more ] || sysctl -q -p - < /etc/ours.conf",
+    ] {
+        for (first, last, wanted) in [(0, 2, "pass"), (2, 0, KEY)] {
+            let little = with_kernel(OURS);
+            let says = format!("{KEY} = {first}\n{KEY} = {last}\n");
+            little
+                .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{script}\n"))
+                .file("/etc/ours.conf", 0o644, says)
+                .tools();
+            assert_eq!(with(&little, RULE), [wanted], "{script}: {first}, {last}");
+        }
     }
 }
 
