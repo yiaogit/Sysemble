@@ -182,7 +182,7 @@ fn run() -> Result<(), String> {
         let start = Instant::now();
         let draw = Draw::of_this_program(draw.as_deref()).map_err(|error| error.to_string())?;
         let layers = Layers::in_directory(&root, place)?;
-        drawn = Some(examine(&mut seen, &one, &draw, || layers.copy())?);
+        drawn = Some(examine(&mut seen, &one, &draw, None, || layers.copy())?);
         took.exam = start.elapsed().as_millis() as u64;
         if let Some(file) = &missed {
             let lines: String = seen.missed.iter().map(|one| format!("{one}\n")).collect();

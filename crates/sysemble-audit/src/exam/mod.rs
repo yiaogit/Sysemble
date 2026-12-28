@@ -63,6 +63,7 @@ pub(crate) use self::tables::{all_wrong, protected, OF_SIGNATURES};
 
 use std::collections::{BTreeSet, HashSet};
 use std::iter::repeat;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -481,9 +482,12 @@ pub(crate) fn examine<C: Fresh>(
     // more beside the others would be one too many for a small machine.
     let untouched: OnceLock<Result<Of, String>> = OnceLock::new();
     let look_at_it = || {
-        let copy = fresh();
-        let rules = |copy: C| crate::rules::all(&Facts::gather(copy.tree(), look));
-        let answers = copy.map(rules).and_then(|rules| Of::rules(&rules));
+        let rules = |copy: C| {
+            in_time(copy.tree(), || {
+                crate::rules::all(&Facts::gather(copy.tree(), look))
+            })
+        };
+        let answers = fresh().and_then(rules).and_then(|rules| Of::rules(&rules));
         let _ = untouched.set(answers);
     };
     let mut came = ask(&first, &look_at_it)?.into_iter();
@@ -567,8 +571,19 @@ fn drawn(ground: &Ground, draw: &crate::look::Draw) -> Drawn {
 /// A rule by its place in the catalogue, and what one copy has in it for it.
 type InOneCopy<'a> = (usize, &'a [Choice]);
 
+/// What was done in a copy, if it was done before the time was over.
+fn in_time<T>(copy: &Tree, what: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(what)).map_err(|panic| {
+        if !copy.is_over() {
+            resume_unwind(panic);
+        }
+        "there was no time left to look at the copy to its end".to_string()
+    })
+}
+
 /// Ask about one copy after the other, on every processor; the answers in the
-/// same order. One of them does something else first.
+/// same order. One of them does something else first. Those with many defects go
+/// before those with one: where the time ends early, they say the most.
 fn ask_all<C: Fresh>(
     copies: &[InOneCopy],
     before: &Of,
@@ -578,12 +593,14 @@ fn ask_all<C: Fresh>(
 ) -> Result<Vec<Came>, String> {
     let next = AtomicUsize::new(0);
     let came: Mutex<Vec<(usize, Came)>> = Mutex::default();
+    let mut order: Vec<usize> = (0..copies.len()).collect();
+    order.sort_by_key(|index| copies[*index].1.len() < 2);
     let ask = || loop {
-        let index = next.fetch_add(1, Ordering::Relaxed);
-        let Some((rule, plans)) = copies.get(index) else {
+        let next = order.get(next.fetch_add(1, Ordering::Relaxed));
+        let Some((index, (rule, plans))) = next.map(|index| (*index, copies[*index])) else {
             return;
         };
-        let answer = ask_about(&RULES[*rule], plans, before, again, fresh);
+        let answer = ask_about(&RULES[rule], plans, before, again, fresh);
         if let Ok(mut came) = came.lock() {
             came.push((index, answer));
         }
@@ -625,7 +642,19 @@ fn ask_about<C: Fresh>(
             return came;
         }
     };
-    let soil = Soil::of(copy.tree());
+    in_time(copy.tree(), || {
+        ask_in(copy.tree(), rule, choices, before, again)
+    })
+    .unwrap_or_else(|why| Came {
+        nothing: Some(why),
+        ..Came::default()
+    })
+}
+
+/// The same, in this copy.
+fn ask_in(copy: &Tree, rule: &Rule, choices: &[Choice], before: &Of, again: &Again<'_>) -> Came {
+    let mut came = Came::default();
+    let soil = Soil::of(copy);
     let mut there: Vec<&Arc<Plan>> = Vec::new();
     for choice in choices {
         let mut why = None;
@@ -647,7 +676,7 @@ fn ask_about<C: Fresh>(
     if there.is_empty() {
         return came;
     }
-    let result = again.look(copy.tree(), soil.touched(), rule);
+    let result = again.look(copy, soil.touched(), rule);
     let written = match Written::of(&result) {
         Ok(written) => written,
         Err(why) => {
@@ -656,7 +685,7 @@ fn ask_about<C: Fresh>(
         }
     };
     let plans: Vec<&Plan> = there.iter().map(|plan| &***plan).collect();
-    let paths = RealPaths::on(copy.tree());
+    let paths = RealPaths::on(copy);
     let noticed = noticed(&plans, before.rule(rule.id), &written, &paths);
     let says = noticed.into_iter().map(|noticed| match noticed {
         true => Says::Noticed,

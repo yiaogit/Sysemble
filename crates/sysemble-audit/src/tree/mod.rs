@@ -24,6 +24,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use self::reading::is_absence;
 #[cfg(test)]
@@ -292,6 +293,8 @@ pub(crate) struct Tree {
     noting: AtomicBool,
     /// The places the disk gave an error for, and which.
     faults: Mutex<BTreeMap<Vec<u8>, String>>,
+    /// From then on it says nothing more.
+    until: Option<Instant>,
     #[cfg(test)]
     pub given: crate::little::Given,
 }
@@ -311,9 +314,21 @@ impl Tree {
             asked: Mutex::default(),
             noting: AtomicBool::new(false),
             faults: Mutex::default(),
+            until: None,
             #[cfg(test)]
             given: Default::default(),
         }
+    }
+
+    /// The same, for somebody who has only so much time: whoever asks it later
+    /// than that is stopped, in the middle of what he does ([`Tree::is_over`]).
+    pub fn only_until(self, until: Option<Instant>) -> Tree {
+        Tree { until, ..self }
+    }
+
+    /// Whether the time for this one is over.
+    pub fn is_over(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() >= until)
     }
 
     /// Where this machine sees it. Only for paths whose links have been
@@ -367,6 +382,10 @@ impl Tree {
 
     /// The same, and where the way ends when nothing is there.
     fn end_of(&self, path: &[u8]) -> (Vec<u8>, Option<Nowhere>) {
+        if self.is_over() {
+            // Without a word on the console: it is no mistake.
+            std::panic::resume_unwind(Box::new("the time for this copy is over"));
+        }
         let mut path = path.to_vec();
         for _ in 0..LINKS_MAX {
             let (place, nowhere) = match self.follow_until(&path, true) {

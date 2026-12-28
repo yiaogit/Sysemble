@@ -2,6 +2,8 @@
 //! time, systems on which they are known to be wrong, and the short second look
 //! held against the whole one.
 
+use std::time::Instant;
+
 use super::fixtures::{not_noticed, systems};
 use super::*;
 use crate::elf::make::Make;
@@ -1098,6 +1100,43 @@ fn one_copy_that_cannot_be_made_is_enough_for_no_answer() {
         let is = (rule.outcome, rule.exam);
         assert_eq!(is, (Outcome::NotAnswered, Exam::NotExamined), "{rule:?}");
         assert!(rule.note.as_deref().unwrap_or_default().contains("no room"));
+    }
+}
+
+/// Whoever waits for the answer gives up at some time: a look at a copy that is
+/// not done by then is stopped in the middle, and what is known is said.
+#[test]
+fn when_the_time_is_over_the_copies_are_left_as_they_are() {
+    const FIRST: &str = "no-file-anyone-can-change";
+    const RULES: &[&str] = &[
+        FIRST,
+        "every-owner-exists",
+        "privileged-programs-accounted-for",
+    ];
+    let (little, system) = rich();
+    let root = little.path("/");
+    *little.tree.given.about.lock().unwrap() = RULES.to_vec();
+    let look = look_of(&root, Some(&system));
+    let before = look_at(&little.tree, &look, StartSoFar::default());
+    // The first few have all the time there is, and the others none.
+    for in_time in [0, 1, 4] {
+        let asked = AtomicUsize::new(0);
+        let fresh = || {
+            let mut copy = little.copy();
+            let is_in_time = asked.fetch_add(1, Ordering::Relaxed) < in_time;
+            copy.tree = Tree::at(&copy.path("/")).only_until((!is_in_time).then(Instant::now));
+            Ok(copy)
+        };
+        let mut seen = look_at(&little.tree, &look, StartSoFar::default());
+        examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
+        for id in RULES {
+            let (rule, was) = (of(&seen.rules, id), of(&before.rules, id));
+            assert_eq!(rule.findings.len(), was.findings.len(), "{id}");
+            let is = (rule.outcome, rule.exam);
+            assert_eq!(is, (Outcome::NotAnswered, Exam::NotExamined), "{rule:?}");
+            let note = rule.note.as_deref().unwrap_or_default();
+            assert!(note.contains("no time left"), "{note}");
+        }
     }
 }
 

@@ -25,20 +25,9 @@ const LIMITS_MAX: usize = 60;
 /// then is worth more than nothing. OpenSCAP comes after it, and needs some too.
 const EXAM_UNTIL: Duration = Duration::from_secs(480);
 const WITH_OPENSCAP: Duration = Duration::from_secs(330);
-/// The last copy has to be done so long after that.
-const LAST_COPY: Duration = Duration::from_secs(90);
-
-/// Until when copies are made, where the look itself took so long. A copy can
-/// take nearly as long again, and two of them are looked at side by side: with a
-/// system that has very many scripts the last one is begun earlier.
-fn copies_until(look: Duration, openscap: bool) -> Duration {
-    let latest = match openscap {
-        true => WITH_OPENSCAP,
-        false => EXAM_UNTIL,
-    };
-    let one = look + look / 4;
-    latest.min((latest + LAST_COPY).saturating_sub(one))
-}
+/// So long after that the copies that are still looked at are left as they are:
+/// with a system that has very many scripts one of them takes minutes.
+const LAST_COPY: Duration = Duration::from_secs(75);
 
 pub struct Options {
     judged: PathBuf,
@@ -157,7 +146,10 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
     took.rules = millis(at);
     // Where it is stopped later, this is the last that is heard of it.
     note(&format!("looked at: {} ms", millis(started)));
-    let until = copies_until(started.elapsed(), job.openscap.is_some());
+    let until = match job.openscap.is_some() {
+        true => WITH_OPENSCAP,
+        false => EXAM_UNTIL,
+    };
 
     let at = Instant::now();
     let (mut copies, mut drawn) = (None, None);
@@ -174,7 +166,8 @@ fn look_at(judged: &Path, job: &Job, started: Instant) -> Result<Vec<AnswerFile>
                     until.as_secs()
                 )),
             };
-            let drawn = sysemble_audit::examine(&mut seen, &look, draw, fresh)?;
+            let left_at = Some(started + until + LAST_COPY);
+            let drawn = sysemble_audit::examine(&mut seen, &look, draw, left_at, fresh)?;
             Ok((own, drawn))
         });
         match examined.and_then(|done| done) {
@@ -369,21 +362,6 @@ mod tests {
     }
 
     /// The answer has to be there after ten minutes, whatever the system is like.
-    #[test]
-    fn a_slow_look_ends_its_exam_earlier() {
-        const TEN_MINUTES: u64 = 600;
-        let until =
-            |look: u64, openscap| copies_until(Duration::from_secs(look), openscap).as_secs();
-        for look in [1, 30, 72] {
-            assert_eq!((until(look, false), until(look, true)), (480, 330));
-        }
-        for look in [100, 200, 400, 599] {
-            let last = until(look, false) + look + look / 4;
-            assert!(last < TEN_MINUTES || until(look, false) == 0, "{look}");
-            assert!(until(look, true) <= until(look, false), "{look}");
-        }
-    }
-
     #[test]
     fn nothing_passes_of_files_the_system_does_not_find() {
         let rule = |outcome, held: &[&str], note: Option<&str>| RuleResult {

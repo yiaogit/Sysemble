@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Instant;
 
 use crate::exam::Fresh;
 use crate::facts::kernel::Kernels;
@@ -250,17 +251,19 @@ impl<C> Fresh for Mounted<C> {
 ///
 /// `fresh` makes a copy of [`Look::root`] that can be written to and in which
 /// nothing was written yet. It is asked for several at a time, and for more
-/// than a hundred in all; one that is no longer needed is dropped.
+/// than a hundred in all; one that is no longer needed is dropped. What is not
+/// done with a copy at `until` is left as it is, and counts as not asked.
 pub fn examine<C: AsRef<Path>>(
     seen: &mut Seen,
     look: &Look<'_>,
     draw: &Draw,
+    until: Option<Instant>,
     fresh: impl Fn() -> Result<C, String> + Sync,
 ) -> Result<Drawn, String> {
     let fresh = || {
         let copy = fresh()?;
         Ok(Mounted {
-            tree: Tree::at(copy.as_ref()),
+            tree: Tree::at(copy.as_ref()).only_until(until),
             _copy: copy,
         })
     };
