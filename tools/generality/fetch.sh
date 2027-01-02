@@ -159,7 +159,7 @@ case "$system" in
     # project that most of them use, a file system and a kernel beside it.
     top=https://mirrors.kernel.org/yocto/yocto
     version=$(last "$top/" 'yocto-[0-9]+\.[0-9]+(\.[0-9]+)?/' | grep -oE '[0-9.]+[0-9]')
-    case "$machine" in aarch64) board=qemuarm64 kernel=Image ;; *) board=qemux86-64 kernel=bzImage ;; esac
+    case "$machine" in aarch64) board=qemuarm64 kernel=Image ;; *) board=qemux86-64 kernel=bzImage-qemux86-64.bin ;; esac
     base=$top/yocto-$version/machines/qemu/$board
     url=$base/core-image-full-cmdline-$board.rootfs.ext4.zst kernel=$base/$kernel
     expected=$(page "$url.sha256sum" | cut -c1-64) ;;
