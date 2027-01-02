@@ -33,6 +33,7 @@ jobs:
           bash tools/tests/generality-ready-made-test.sh
           bash tools/tests/generality-beside-openscap-test.sh
           bash tools/tests/generality-records-test.sh
+          bash tools/tests/generality-changed-test.sh
           bash tools/tests/same-answers-test.sh
           bash tools/tests/audit-crosscheck-test.sh
           bash tools/tests/audit-upstream-test.sh
