@@ -63,6 +63,17 @@ expect("the same commit draws the same", all(read(system, "mistakes.json") == dr
 run("draw", place, "b" * 40, *SYSTEMS)
 expect("another one draws others", any(read(system, "mistakes.json") != drawn[system] for system in SYSTEMS))
 
+# So many of each system, and some that are about no rule of ours.
+code, said = run("draw", "--each", "12", "--free", "6", place, commit, "void", "haos")
+each = {system: read(system, "mistakes.json") for system in ("void", "haos")}
+expect("so many of each system, and so many about none", code == 0 and all(
+    [one["rule"] is None for one in those] == [False] * 12 + [True] * 6 for those in each.values()), said)
+expect("they are numbered through", [one["n"] for system in ("void", "haos") for one in each[system]] == list(range(1, 37)))
+expect("what is about none says no sentence of a rule", not any(rule["title"] in one["asks_for"] for one in each["void"][12:] for rule in rules))
+expect("without that the 61 are what they were", run("draw", place, commit, *SYSTEMS)[0] == 0
+       and all(read(system, "mistakes.json") == drawn[system] for system in SYSTEMS))
+expect("a number is wanted", run("draw", "--free", "many", place, commit, "void")[0] == 1)
+
 ask = lambda n, rule: {"n": n, "rule": rule, "row": None, "asks_for": "x"}
 old = {"rule": "rule-1", "what": "/etc/old", "why": "It is open, and 3 below it."}
 write([ask(n, rule) for n, rule in ((1, "rule-1"), (2, "rule-1"), (3, "rule-2"), (4, "rule-4"), (5, "rule-1"), (6, "rule-5"), (7, "rule-1"))], "void", "mistakes.json")
@@ -95,6 +106,14 @@ expect("an answer that is taken back is not passed over", seen[4] == (True, "its
 expect("the rest is passed over and named", seen[5][0] is False and "not seen: 5, rule-1: mistake 5" in said, said)
 expect("a rule that never had an answer has not seen it", seen[6] == (False, "its rule had no answer before either"), seen)
 expect("an old finding that counts one more is not new", seen[7] == (False, "passed over"), seen)
+write(read("void", "mistakes.json") + [ask(8, None), ask(9, None)], "void", "mistakes.json")
+made(8, ["/etc/free"], [{"rule": "rule-6", "what": "/etc/free", "why": "It is open."}])
+made(9, ["/etc/unheard"], [{"rule": "rule-6", "what": "/etc/free", "why": "It is open."}])
+code, said = run("join", place, "void")
+seen = {one["n"]: (one["seen"], one["how"]) for one in read("void", "outsider.json")}
+expect("what is about no rule is seen when any rule names it", seen[8] == (True, "named by rule-6") and seen[9] == (False, "passed over"), seen)
+expect("and is counted by itself", code == 0 and "void: 2 of 7 were seen" in said and "void: 1 of 2 about no rule were seen" in said, said)
+write(read("void", "mistakes.json")[:7], "void", "mistakes.json")
 os.remove(os.path.join(place, "void", "mistakes", "7.look.json"))
 code, said = run("join", place, "void")
 expect("a mistake that was not made stops it", code == 1 and "mistake 7 was not made" in said, said)

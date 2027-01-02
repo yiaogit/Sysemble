@@ -15,7 +15,8 @@ nothing is claimed:
   absent.json   for each rule that said it does not apply, whether that is
                 so: a list of {"rule", "judged": "true" | "wrong", "why"}
   outsider.json the mistakes somebody else put on the disk: a list of
-                {"rule", "what", "seen": true | false}
+                {"rule", "what", "seen": true | false}; those without a rule
+                are about none of ours and are not counted here
 """
 import json
 import os
@@ -327,7 +328,7 @@ def conclusion(held, work):
         if held.get(name, {}).get("few_and_wrong"):
             print("- %s: all that was judged is wrong of %s" % (name, ", ".join(held[name]["few_and_wrong"])))
     # The same one twice is one.
-    others = list({(name, one.get("n"), one["rule"], one["what"]): one for name, r in held.items() for one in r.get("outsider", [])}.values())
+    others = list({(name, one.get("n"), one["rule"], one["what"]): one for name, r in held.items() for one in r.get("outsider", []) if one["rule"]}.values())
     passed = [one for one in others if not one["seen"]]
     enough = len(others) == OUTSIDER and len(passed) <= OUTSIDER_ALLOWED
     print("\nOf %d mistakes somebody else put there, %d were not seen%s" % (

@@ -4,6 +4,10 @@
 #
 #   bash tools/generality/fetch.sh <system> <disk.raw>
 #   bash tools/generality/fetch.sh --list
+#   bash tools/generality/fetch.sh --where <system>
+#
+# The last one says which version and which address it would take, and what the
+# address answers, and downloads nothing: for the day on which it counts.
 #
 # A system by lot is called lot-<name>-<release>, as by-lot.sh prints it.
 #
@@ -30,24 +34,32 @@ AFTER="yocto openeuler"
 LAST="photon ipfire"
 # Four at once, for finding what is wrong before the next one is looked at.
 PRACTICE="devuan dietpi kali raspios-desktop"
-# The one after these is drawn among systems that nobody had opened
-# (by-lot.sh --disks), so that whoever mends does not choose it.
-DRAW="anolis armbian centos cirros gardenlinux webos"
+# The ones after these are drawn among systems that nobody had opened
+# (by-lot.sh --disks), so that whoever mends does not choose them.
+DRAW="anolis armbian centos cirros gardenlinux"
+# And among what somebody sells or ships as a product (by-lot.sh --products):
+# that is closer to what people build who build a system themselves.
+PRODUCTS="webos apertis phytec nerves freedombox turris"
 HELD="arch opensuse void haos nixos"
 # In no result of the test: the last Ubuntu that ready-made rules are written
 # for (ready-made.sh).
 OTHER="talos ubuntu-noble"
 
 die() { printf 'fetch: %s\n' "$*" >&2; exit 1; }
-[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nlast: %s\npractice: %s\ndraw: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$LAST" "$PRACTICE" "$DRAW" "$HELD" "$OTHER"; exit 0; }
-[ $# -eq 2 ] || { sed -n 2,19p "$0" >&2; exit 2; }
-system=$1 out=$2
-[ ! -e "$out" ] || die "$out is there already"
-if [ "$(id -u)" -ne 0 ]; then exec sudo -E bash "$0" "$system" "$out"; fi
+[ "${1:-}" = --list ] && { printf 'work: %s %s\ntried: %s\nafter: %s\nlast: %s\npractice: %s\ndraw: %s\nproducts: %s\nheld: %s\nother: %s\n' "$WORK" "$MORE" "$TRIED" "$AFTER" "$LAST" "$PRACTICE" "$DRAW" "$PRODUCTS" "$HELD" "$OTHER"; exit 0; }
+[ $# -eq 2 ] || { sed -n 2,23p "$0" >&2; exit 2; }
+where=""
+if [ "$1" = --where ]; then
+  where=yes system=$2 out=${TMPDIR:-/tmp}/where.raw
+else
+  system=$1 out=$2
+  [ ! -e "$out" ] || die "$out is there already"
+  if [ "$(id -u)" -ne 0 ]; then exec sudo -E bash "$0" "$system" "$out"; fi
+fi
 
 machine=$(uname -m)
 case "$machine" in
-  aarch64) deb=arm64 ;;
+  aarch64 | arm64) machine=aarch64 deb=arm64 ;;
   x86_64) deb=amd64 ;;
   *) die "no images for $machine" ;;
 esac
@@ -237,10 +249,10 @@ case "$system" in
     # machines, who also tightened it.
     page https://api.github.com/repos/gardenlinux/gardenlinux/releases/latest >"$work/index"
     version=$(jq -r .tag_name "$work/index")
-    read -r url expected < <(jq -r --arg name "^kvm-gardener_prod-$deb-.*\\.tar\\.xz$" '.assets[]
+    read -r url expected < <(jq -r --arg name "^kvm-gardener_prod-$deb-[0-9.]+-[0-9a-f]+\\.tar\\.xz$" '.assets[]
       | select(.name | test($name)) | "\(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"' "$work/index" | head -1) || true
     # Only for one cloud, where it is not there for a machine like this one.
-    [ -n "$url" ] || read -r url expected < <(jq -r --arg name "^aws-gardener_prod-$deb-.*\\.tar\\.xz$" '.assets[]
+    [ -n "$url" ] || read -r url expected < <(jq -r --arg name "^aws-gardener_prod-$deb-[0-9.]+-[0-9a-f]+\\.tar\\.xz$" '.assets[]
       | select(.name | test($name)) | "\(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"' "$work/index" | head -1) || true ;;
   webos)
     # For devices with a screen: made by a company with Yocto, for a small board.
@@ -248,6 +260,46 @@ case "$system" in
     [ "$machine" = aarch64 ] || die "no whole disk of webos for $machine"
     read -r version url expected < <(jq -r '[.[] | .tag_name as $tag | .assets[] | select(.name | test("raspberrypi4-64\\.tar\\.bz2$"))
       | "\($tag) \(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"] | first' "$work/index") || true ;;
+  apertis)
+    # For cars and for machines in factories: the packages of Debian put
+    # together in another way; the one that only does what it was made for.
+    top=https://images.apertis.org/release
+    release=$(last "$top/" 'v[0-9]{4}/') release=${release%/}
+    version=$(last "$top/$release/" "$release\.[0-9]+/") version=${version%/}
+    case "$machine" in aarch64) board=arm64-uboot ;; *) board=amd64-uefi ;; esac
+    url=$top/$release/$version/$deb/fixedfunction/apertis_$release-fixedfunction-${board}_$version.img.gz
+    expected=$(page "$url.sha256" | grep -oE '^[0-9a-f]{64}') ;;
+  phytec)
+    # What a maker of boards for industry puts on them: made with Yocto, over
+    # the kernel of the maker of the chip.
+    [ "$machine" = aarch64 ] || die "no whole disk of phytec for $machine"
+    top=https://download.phytec.de/Software/Linux/BSP-Yocto-i.MX8MP
+    version=$(last "$top/" 'BSP-Yocto-NXP-i\.MX8MP-PD[0-9]+\.[0-9]+\.[0-9]+')
+    base=$top/$version/images/ampliphy-vendor/phyboard-pollux-imx8mp-3
+    file=phytec-headless-image-phyboard-pollux-imx8mp-3.rootfs.wic.xz url=$base/$file
+    version=${version##*-}
+    expected=$(page "$base/sha256.txt" | awk -v file="$file" '{sub(/^[*.\/]+/, "", $2)} $2 == file {print $1}') ;;
+  nerves)
+    # Its first program is no init: it starts Erlang at once. Made with
+    # Buildroot; the root cannot be written, and there are two of it.
+    [ "$machine" = aarch64 ] || die "no whole disk of nerves for $machine"
+    page https://api.github.com/repos/nerves-livebook/nerves_livebook/releases/latest >"$work/index"
+    version=$(jq -r .tag_name "$work/index")
+    read -r url expected < <(jq -r '.assets[] | select(.name == "nerves_livebook_rpi4.zip")
+      | "\(.browser_download_url) \(.digest // "" | sub("^sha256:"; ""))"' "$work/index") || true ;;
+  freedombox)
+    # A server for the home: the packages of Debian, many services, and a page
+    # to run them by.
+    base=https://ftp.freedombox.org/pub/freedombox/hardware/$deb/stable
+    file=$(last "$base/" "freedombox-[a-z]+_all-$deb\.img\.xz")
+    version=$(printf '%s' "$file" | sed -E 's/^freedombox-([a-z]+)_.*/\1/') url=$base/$file ;;
+  turris)
+    # A maker of routers that changed OpenWrt for its own ones; only the files.
+    [ "$machine" = aarch64 ] || die "no files of turris for $machine"
+    base=https://repo.turris.cz/hbs/medkit
+    file=$(last "$base/" 'mox-medkit-[0-9]{12}\.tar\.gz')
+    version=$(printf '%s' "$file" | grep -oE '[0-9]{12}') url=$base/$file
+    expected=$(page "$url.sha256" | grep -oE '^[0-9a-f]{64}') ;;
   openwrt)
     version=$(page https://downloads.openwrt.org/.versions.json | jq -r .stable_version)
     case "$machine" in
@@ -291,6 +343,11 @@ case "$system" in
   *) die "no system $system (--list)" ;;
 esac
 [ -n "$url" ] && [ "${url##*/}" != "" ] || die "no image was found for $system"
+if [ -n "$where" ]; then
+  answer=$(curl -fsSIL --retry 2 -m 60 "$url" | tr -d '\r' | awk 'tolower($1) == "content-length:" {size = $2} END {print size}') || die "$system $version: $url does not answer"
+  printf '%s %s: %s bytes at %s (%s)\n' "$system" "$version" "${answer:-?}" "$url" "${expected:-${long:-${blake:-no sum beside it}}}"
+  exit
+fi
 
 file=$work/${url##*/}
 printf 'fetch: %s %s: %s\n' "$system" "$version" "$url"
@@ -306,7 +363,7 @@ case "$file" in
   # The images of routers have something after the packed part; gzip says so
   # with 2 and has unpacked all of it.
   *.img.gz) gzip -dc "$file" >"$work/disk" || [ $? -eq 2 ] ;;
-  *.img.xz) need xz xz-utils; xz -dc "$file" | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
+  *.img.xz|*.wic.xz) need xz xz-utils; xz -dc "$file" | dd of="$work/disk" bs=1M iflag=fullblock conv=sparse status=none ;;
   *.zip)
     # The disk, and perhaps something to read.
     python3 -I - "$file" "$work/disk" <<'P'
