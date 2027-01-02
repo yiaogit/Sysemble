@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """What the lines of section 8 of docs/plan/generality-test.md can tell apart.
 
-    python3 tools/method/rounds.py            every table, in the order of
-                                              docs/method/reviews/2027-01-02-the-rounds.md
+    python3 tools/method/rounds.py            every table: 1 to 6 in the order of
+                                              docs/method/reviews/2027-01-02-the-rounds.md,
+                                              7 to 9 for docs/design/0039-method.md
     python3 tools/method/rounds.py check      the arithmetic against numbers that
                                               were worked out elsewhere, and against
                                               a simulation; ends with 1 when one differs
@@ -35,6 +36,12 @@ TAKEN = {"Yocto": [19, 1, 1, 1], "openEuler": [4, 3, 2, 1, 1, 1], "Vega": [3, 1,
 # same system later is not counted, nor one that had been seen before: one each
 # of Photon OS and IPFire).
 NEW_CAUSES = {"Amazon Linux": 3, "Gentoo": 6, "Yocto": 3, "openEuler": 7, "Photon OS": 6, "IPFire": 5}
+# How many systems the rules had been mended by before each of those looks. The
+# first two were looked at with the same rules.
+SYSTEMS_BEFORE = {"Amazon Linux": 8, "Gentoo": 8, "Yocto": 10, "openEuler": 11, "Photon OS": 12, "IPFire": 13}
+# The kinds of fault in the table of the same record, and those of them that
+# the mending itself had brought.
+KINDS_SEEN, KINDS_MADE = 62, 7
 # The rules that apply on the four systems of a round: two that are drawn, two
 # that are built.
 A_ROUND = (29, 28, 23, 22)
@@ -152,6 +159,24 @@ def shown(share, n, causes):
     return 1 - sum(k * chance for k, chance in enumerate(inside)) / sum(inside) / n
 
 
+def still_new(systems):
+    """The most that one kind of cause can add to what is new on the next
+    system, after so many have been looked at and every cause they showed has
+    been mended (theorem 8): the largest p (1 - p) ** systems, which is less
+    than 1 / (e * systems)."""
+    return (systems / (systems + 1)) ** systems / (systems + 1)
+
+
+def least_mean(seen, left=0.05):
+    """The smallest mean of a count that is still compatible with `seen`."""
+    low, high = 0.0, float(seen)
+    for _ in range(80):
+        middle = (low + high) / 2
+        above = 1 - sum(exp(i * log(middle) - middle - lgamma(i + 1)) for i in range(seen))
+        low, high = (middle, high) if above < left else (low, middle)
+    return low
+
+
 def both_miss(one, alike):
     """Two judges that overlook a share `one` each, `alike` as their correlation."""
     return one * one + alike * one * (1 - one)
@@ -262,6 +287,30 @@ def tables():
     table("6. New causes in the third round at most half of those in the first", ["causes on a system, first round -> third", "chance"],
           [["%.1f -> %.1f" % (mean, mean * part), halved(4 * mean, 4 * mean * part)] for part in (1, 0.75, 0.5, 0.25)])
 
+    shown_new, room = sum(NEW_CAUSES.values()), sum(still_new(t) for t in SYSTEMS_BEFORE.values())
+    likely, least = shown_new / room, least_mean(shown_new) / room
+    print("\n7. Kinds of causes there must be, for %d new ones on six systems looked at after %s others: about %.0f, at least %.0f"
+          " at 95 %%; seen up to 0.1.0: %d" % (shown_new, "/".join(str(t) for t in SYSTEMS_BEFORE.values()), likely, least, KINDS_SEEN - KINDS_MADE))
+    table("   New ones on the next system, at most, when there are so many kinds", ["systems looked at", "%.0f kinds" % least, "%.0f kinds" % likely],
+          [[str(t), "%.1f" % (least * still_new(t)), "%.1f" % (likely * still_new(t))] for t in (13, 18, 30, 50, 100)])
+
+    causes = sum(len(those) for those in TAKEN.values())
+    rules = sum(sum(those) for those in TAKEN.values())
+    print("\n8. %d causes took %d rules on the eight first looks, %.1f each and %d at most" % (causes, rules, rules / causes, max(max(those) for those in TAKEN.values())))
+    table("   A system reaches nine in ten, with as many causes as those had on average (%.1f)" % (causes / len(TAKEN)),
+          ["rules", "as it was", "at most three rules each", "one rule each"],
+          [[str(n)] + [sum(by_causes(causes / len(TAKEN), n, how)[:without(n) + 1]) for how in (None, capped(3), {1: 1.0})] for n in (23, 29)])
+
+    print("\n9. Two read the same argument and find 15 and 18 faults, 4 of them the same: about %.0f there are, 29 are known"
+          % ((15 + 1) * (18 + 1) / (4 + 1) - 1))
+
+
+def capped(most):
+    out = {}
+    for size, share in sizes().items():
+        out[min(size, most)] = out.get(min(size, most), 0) + share
+    return out
+
 
 def halved(first, third):
     def one(k, mean):
@@ -301,6 +350,16 @@ def check():
     for _ in range(tries // 4):
         hit += any(all(sum(dice.random() < 0.1 for _ in range(12)) <= 1 for _ in range(4)) for _ in range(ROUNDS))
     same("dice, 12 on each of four, three rounds", hit / (tries // 4), in_rounds(at_most(1, 12, 0.1) ** 4), 0.01)
+    # Theorem 8 on worlds with kinds that are common, rare and mixed.
+    for name, kinds in (("rare", [0.02] * 200), ("mixed", [dice.random() ** 3 for _ in range(150)]), ("the worst", [1 / 14] * 150)):
+        new, seen = 0, 13
+        for _ in range(2000):
+            new += sum(dice.random() < p and all(dice.random() >= p for _ in range(seen)) for p in kinds)
+        worst = len(kinds) * still_new(seen)
+        ok = new / 2000 <= worst * 1.05 and worst < len(kinds) / (exp(1) * seen)
+        print("%s kinds that are %s: %.2f new ones after %d systems, at most %.2f" % ("PASS" if ok else "FAIL", name, new / 2000, seen, worst))
+        if not ok:
+            wrong.append(name)
     print("rounds: %s" % ("ok" if not wrong else "%d differ" % len(wrong)))
     return 1 if wrong else 0
 
