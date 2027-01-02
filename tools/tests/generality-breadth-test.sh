@@ -95,13 +95,20 @@ cp "$work/results/lot-debian-12/declared.json" "$work/two/lot-a-2/"
 python3 -I "$here/../generality/breadth.py" "$work/two" >"$said"
 expect "what is the same but for names is one line" says "- **no-empty-password**, on 2: lot-a-1, lot-a-2"
 
-# The skeleton.
+# The skeleton, of what Linux calls a program.
+if [ "$(uname)" != Linux ]; then
+  echo "SKIP the skeleton: this is no Linux"
+  echo "SUMMARY $passed passed, $failed failed"
+  [ "$failed" = 0 ]
+  exit
+fi
 root=$work/root back=$work/back
 mkdir -p "$root/etc/ssl" "$root/usr/bin" "$back"
 # shellcheck disable=SC2016 # a hash, not a variable
 printf 'root:$6$abcdefgh$0123456789012345678901234567890123:1::::::\ndaemon:*:1::::::\nold:abcdefghijklm:1::::::\n' >"$root/etc/shadow"
 printf -- '-----BEGIN PRIVATE KEY-----\nSECRETSECRET\n-----END PRIVATE KEY-----\n' >"$root/etc/ssl/key"
-printf '\177ELF%0200d' 7 >"$root/usr/bin/tool"
+cp "$(type -P true)" "$root/usr/bin/tool"
+printf 'PK\003\004%0200d' 7 >"$root/usr/bin/packed"
 printf '#!/bin/sh\necho hello\n' >"$root/usr/bin/script"
 chmod 4755 "$root/usr/bin/tool"
 ln -s tool "$root/usr/bin/link"
@@ -110,7 +117,11 @@ python3 -I "$here/../generality/skeleton.py" "$root" "$work/bones.tar.xz" >"$sai
 tar -xJpf "$work/bones.tar.xz" -C "$back"
 all() { (cd "$1" && find . -printf '%M %n %P %l\n' | sort); }
 expect "names, links and rights are kept" [ "$(all "$back")" = "$(all "$root")" ]
-expect "of a program only its beginning" [ "$(wc -c <"$back/usr/bin/tool")" -eq 64 ]
+expect "of what is packed only its beginning" [ "$(wc -c <"$back/usr/bin/packed")" -eq 64 ]
+expect "a program keeps its length" [ "$(wc -c <"$back/usr/bin/tool")" -eq "$(wc -c <"$root/usr/bin/tool")" ]
+loads() { readelf --wide --file-header --segments --dynamic --dyn-syms "$1" 2>&1 | sed 1d; }
+expect "and all that says how it is loaded" [ "$(loads "$back/usr/bin/tool")" = "$(loads "$root/usr/bin/tool")" ]
+expect "and nothing of what it does" bash -c '! "$1" 2>/dev/null' - "$back/usr/bin/tool"
 expect "a script is whole" cmp -s "$root/usr/bin/script" "$back/usr/bin/script"
 expect "no hash of a password leaves the disk" [ "$(grep -cE 'abcdefgh|0123456' "$back/etc/shadow" || true)" = 0 ]
 expect "an account that is locked stays so" grep -qxF 'daemon:*:1::::::' "$back/etc/shadow"

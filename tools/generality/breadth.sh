@@ -21,15 +21,19 @@
 #   <results>/<system>/findings.jsonl all that it found
 #   <results>/<system>/skeleton.tar.xz  only where something was missed: the
 #                              system without what is in its programs
-#                              (skeleton.py)
+#                              (skeleton.py), and each.txt: every one that
+#                              was missed, of three more exams, for a report
+#                              names only the first (draws.sh)
 #   <results>/breadth.md       the table (breadth.py)
 #
-# SYSEMBLE names the command (default: sysemble). LOT_INDEX names a file of the
-# workspace to read instead of the index on the net.
+# SYSEMBLE names the command (default: sysemble). LOOK names a static build of
+# the example `look` for the workspace's processor; without it there is no
+# each.txt. LOT_INDEX names a file of the workspace to read instead of the
+# index on the net.
 set -euo pipefail
 SEEN="alpine amazonlinux debian devuan fedora gentoo kali openeuler openwrt rockylinux ubuntu"
 [ "${1:-}" != --list ] || { echo "$SEEN"; exit 0; }
-[ $# -ge 2 ] || { sed -n 2,31p "$0" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n 2,35p "$0" >&2; exit 2; }
 workspace=$1 results=$2
 shift 2
 # shellcheck disable=SC2086 # a list of words
@@ -51,6 +55,7 @@ in_workspace() { # seconds command...
 repository=$("$sysemble" env status "$workspace" --json | jq -r '.data.repo.host // empty')
 [ -d "$repository/tools/generality" ] || { echo "breadth: the repository of $workspace has no tools/generality" >&2; exit 2; }
 mkdir -p "$repository/out/generality"
+[ -z "${LOOK:-}" ] || cp "$LOOK" "$repository/out/generality/look"
 in_workspace 60 mkdir -p "$inside"
 
 # What there is changes from day to day: a run that goes on keeps its list.
@@ -106,6 +111,10 @@ one_system() {
   fi
   if missed "$keep/declared.part"; then
     report "$keep/declared.part" | jq .disk >"$repository/out/generality/$system.disk.json"
+    if [ -n "${LOOK:-}" ]; then
+      in_workspace 1800 sudo bash /work/tools/generality/mounted.sh "$disk" "$inside/$system.disk.json" \
+        bash /work/tools/generality/draws.sh "$inside/look" 3 >"$keep/each.txt" 2>&1 || true
+    fi
     in_workspace 900 sudo bash /work/tools/generality/mounted.sh "$disk" "$inside/$system.disk.json" \
       bash -c 'python3 -I /work/tools/generality/skeleton.py "$ROOT" "$1"' - "$inside/$system.skeleton.tar.xz" >"$keep/skeleton.txt" 2>&1 || echo "$system: no skeleton was made: $(tail -n 1 "$keep/skeleton.txt")"
     [ ! -s "$repository/out/generality/$system.skeleton.tar.xz" ] || cp "$repository/out/generality/$system.skeleton.tar.xz" "$keep/skeleton.tar.xz"
