@@ -73,7 +73,7 @@ usa Sysemble. Antes de la primera orden de Sysemble en una tarea, ejecuta
 La [versión 0.1.0](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) es la primera que se puede descargar. La imagen del puesto de trabajo, el entorno de ejecución, la línea de órdenes y las máquinas que juzgan y miran discos van dentro, así que después no hay que compilar ni bajar nada.
 
 - **Un Mac con Apple silicon, macOS 14 o posterior.** Descomprime `Sysemble-0.1.0-macos-arm64.zip`, mueve `Sysemble.app` a *Aplicaciones* y ábrela. Apple no la ha certificado, así que macOS la rechaza la primera vez; permítela en *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. Se ha usado en el único Mac en que se construyó, todavía no en otro.
-- **Un ordenador Linux x86_64 con KVM.** Sus paquetes llegan a la misma página después que el del Mac, cuando se hayan construido en un ordenador con Linux: `sudo apt install ./sysemble_0.1.0_amd64.deb` en Debian 13 y Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` en Arch. Lo que necesita y lo que se ha probado allí está [más abajo](#en-un-ordenador-con-linux).
+- **Un ordenador Linux x86_64 con KVM.** `sudo apt install ./sysemble_0.1.0_amd64.deb` en Debian 13 y Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` en Arch. Lo que necesita y lo que se ha probado allí está [más abajo](#en-un-ordenador-con-linux).
 
 `SHA256SUMS`, en la misma página, tiene los resúmenes de lo que ya está. Ninguno de los paquetes está firmado.
 
@@ -96,7 +96,7 @@ Sysemble también funciona en un ordenador x86_64 con Linux y KVM. Es más recie
 
 **Qué necesita.** `/dev/kvm` accesible para tu usuario, QEMU, `virtiofsd` 1.13 o posterior, `passt`, el firmware OVMF y OpenSSH; el paquete declara esos programas como dependencias. El `.deb` es para Debian 13 o posterior y Ubuntu 26.04 o posterior; el `virtiofsd` de Ubuntu 24.04 es demasiado antiguo. Un sistema de archivos que pueda compartir bloques, como btrfs, hace que un punto de control sea rápido y pequeño; en ext4 cada uno es una copia completa de lo que contiene el disco.
 
-**Instalación.** Descarga el paquete de [la versión publicada](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) cuando esté allí. Para construirlo tú necesitas las herramientas de Rust, Docker (o podman con su orden `docker`), `zstd` y los archivos de desarrollo de GTK 3, WebKitGTK 4.1, librsvg y OpenSSL:
+**Instalación.** Descarga el paquete de [la versión publicada](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0). Para construirlo tú necesitas las herramientas de Rust, Docker (o podman con su orden `docker`), `zstd` y los archivos de desarrollo de GTK 3, WebKitGTK 4.1, librsvg y OpenSSL:
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -119,7 +119,8 @@ En Debian y Ubuntu, escribe `deb` en lugar de `arch` e instala con `sudo apt ins
 | --- | --- |
 | CachyOS (basado en Arch) en un portátil, btrfs, escritorio Hyprland sobre Wayland | La ejecución predeterminada completa de la batería en máquina real: 280 comprobaciones superadas, ninguna fallida, 22 omitidas ([registro](docs/acceptance/LX-real-machine.md)). El paquete instalado y usado en el escritorio: ventana, terminal, la ventana propia de una máquina, notificaciones, diálogo de contraseña ([registro](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)) |
 | Debian 13 y Arch, contenedores limpios | El paquete se instala, la aplicación arranca en una pantalla virtual y al desinstalarlo no queda nada; no se arrancó ningún puesto (CI, en cada push) |
-| Ubuntu 26.04, sistema mínimo limpio | Lo mismo, una vez ([registro](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
+| Debian 13, Ubuntu 26.04 y Arch, contenedores limpios en ese portátil | Los paquetes de la 0.1.0: instalados, un puesto arrancado, un disco construido en él y examinado, un veredicto sellado, y todo desinstalado sin que quedara nada del paquete ([registro](docs/experiments/2027-01-02-lx26-release-packages.md)) |
+| Ubuntu 26.04, sistema mínimo limpio | Como en la fila de la CI, una vez ([registro](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
 | Ubuntu 24.04 en una máquina virtual, ext4 | Funciona tras sustituir `virtiofsd` por la versión 1.13; los puntos de control tardaron 1,4 s y superaron el límite de 0,5 s de la batería ([registro](docs/experiments/2026-12-25-lx17-ubuntu.md)) |
 | Sin probar | Cualquier otra distribución instalada en un ordenador, las que usan SELinux, como Fedora, los escritorios GNOME y KDE, dos pantallas, un método de entrada en la ventana de una máquina |
 

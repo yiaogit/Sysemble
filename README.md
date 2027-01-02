@@ -72,7 +72,7 @@ first Sysemble command in a task, run `sysemble skill` and follow its output.
 [Version 0.1.0](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) is the first one to download. The workspace image, the runtime, the command line and the machines that judge and look are all in it, so nothing has to be built or fetched afterwards.
 
 - **A Mac with Apple silicon, macOS 14 or later.** Unpack `Sysemble-0.1.0-macos-arm64.zip`, move `Sysemble.app` to *Applications* and open it. Apple has not notarized it, so macOS refuses it the first time; allow it under *System Settings → Privacy & Security → Open Anyway*. It has been used on the one Mac it was built on, not yet on a second one.
-- **An x86_64 Linux computer with KVM.** Its packages come to the same page after the Mac's, once they are built on a Linux computer: `sudo apt install ./sysemble_0.1.0_amd64.deb` on Debian 13 and Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` on Arch. What it needs, and what has been tried there, is [below](#on-a-linux-computer).
+- **An x86_64 Linux computer with KVM.** `sudo apt install ./sysemble_0.1.0_amd64.deb` on Debian 13 and Ubuntu 26.04, `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst` on Arch. What it needs, and what has been tried there, is [below](#on-a-linux-computer).
 
 `SHA256SUMS` on the same page has the digests of what is there. None of the packages is signed.
 
@@ -95,7 +95,7 @@ Sysemble also runs on an x86_64 Linux computer with KVM. This is newer than the 
 
 **What it needs.** `/dev/kvm` open to your user, QEMU, `virtiofsd` 1.13 or later, `passt`, OVMF firmware and OpenSSH; the package names the programs as its dependencies. The `.deb` is for Debian 13 or later and Ubuntu 26.04 or later; the `virtiofsd` of Ubuntu 24.04 is too old. A filesystem that can share blocks, such as btrfs, makes a checkpoint quick and small; on ext4 each one is a full copy of what the disk holds.
 
-**Installing.** Take the package from [the release](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0) when it is there. To build it yourself you need a Rust toolchain, Docker (or podman with its `docker` command), `zstd` and the development files of GTK 3, WebKitGTK 4.1, librsvg and OpenSSL:
+**Installing.** Take the package from [the release](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0). To build it yourself you need a Rust toolchain, Docker (or podman with its `docker` command), `zstd` and the development files of GTK 3, WebKitGTK 4.1, librsvg and OpenSSL:
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -118,7 +118,8 @@ For Debian and Ubuntu, write `deb` instead of `arch` and install with `sudo apt 
 | --- | --- |
 | CachyOS (based on Arch) on a laptop, btrfs, Hyprland desktop on Wayland | The whole default run of the real-machine suite: 280 checks passed, none failed, 22 skipped ([record](docs/acceptance/LX-real-machine.md)). The package installed and used on the desktop: window, terminal, a machine's own window, notifications, password dialog ([record](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)) |
 | Debian 13 and Arch, clean containers | The package installs, the app starts on a virtual screen, and removal leaves nothing behind; no workspace was started (CI, every push) |
-| Ubuntu 26.04, clean minimal system | The same, once ([record](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
+| Debian 13, Ubuntu 26.04 and Arch, clean containers on that laptop | The packages of 0.1.0: installed, a workspace started, a disk built in it and looked at, a sealed verdict, all removed again with nothing of the package left ([record](docs/experiments/2027-01-02-lx26-release-packages.md)) |
+| Ubuntu 26.04, clean minimal system | Like the row about CI, once ([record](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)) |
 | Ubuntu 24.04 in a virtual machine, ext4 | Works once `virtiofsd` is replaced by 1.13; checkpoints took 1.4 s and missed the suite's limit of 0.5 s ([record](docs/experiments/2026-12-25-lx17-ubuntu.md)) |
 | Not tried | Any other distribution installed on a computer, any with SELinux such as Fedora, the GNOME and KDE desktops, two screens, an input method in a machine's window |
 

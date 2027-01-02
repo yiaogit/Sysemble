@@ -71,7 +71,7 @@ agent 通过 `sysemble` 命令使用 Sysemble，会发给运行时的命令都�
 [0.1.0 版](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0)是第一个可以下载的版本。工位镜像、运行时、命令行，还有负责判定和看盘的机器都在里面，之后不用再构建或下载什么。
 
 - **Apple 芯片的 Mac，macOS 14 或更新。** 解开 `Sysemble-0.1.0-macos-arm64.zip`，把 `Sysemble.app` 放进“应用程序”再打开。它没有经过 Apple 公证，所以第一次会被 macOS 拦下；到“系统设置 → 隐私与安全性”里点“仍要打开”。它只在构建它的那一台 Mac 上用过，还没有在第二台上试过。
-- **有 KVM 的 x86_64 Linux 电脑。** 它的安装包比 Mac 的晚一步，在 Linux 电脑上做好以后放到同一页：Debian 13 和 Ubuntu 26.04 用 `sudo apt install ./sysemble_0.1.0_amd64.deb`，Arch 用 `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst`。要什么、试过哪些，写在[下面](#在-linux-电脑上)。
+- **有 KVM 的 x86_64 Linux 电脑。** Debian 13 和 Ubuntu 26.04 用 `sudo apt install ./sysemble_0.1.0_amd64.deb`，Arch 用 `sudo pacman -U sysemble-0.1.0-1-x86_64.pkg.tar.zst`。要什么、试过哪些，写在[下面](#在-linux-电脑上)。
 
 同一页的 `SHA256SUMS` 是已经放上去的文件的摘要。这些包都没有签名。
 
@@ -94,7 +94,7 @@ Sysemble 也能在有 KVM 的 x86_64 Linux 电脑上运行。这一边比 Mac �
 
 **需要什么。** 你的用户能打开 `/dev/kvm`，QEMU，1.13 或更新的 `virtiofsd`，`passt`，OVMF 固件，OpenSSH；这些程序都写在安装包的依赖里。`.deb` 适用于 Debian 13 起和 Ubuntu 26.04 起；Ubuntu 24.04 自带的 `virtiofsd` 太旧。文件系统能共享块（比如 btrfs）时，检查点又快又小；在 ext4 上，每个检查点都要把盘里已有的内容整份复制一遍。
 
-**怎样装。** 安装包放上[发布页](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0)以后，从那里下载。要自己做，需要 Rust 工具链、Docker（或带 `docker` 命令的 podman）、`zstd`，以及 GTK 3、WebKitGTK 4.1、librsvg 和 OpenSSL 的开发文件：
+**怎样装。** 安装包从[发布页](https://github.com/yiaogit/Sysemble/releases/tag/v0.1.0)下载。要自己做，需要 Rust 工具链、Docker（或带 `docker` 命令的 podman）、`zstd`，以及 GTK 3、WebKitGTK 4.1、librsvg 和 OpenSSL 的开发文件：
 
 ```bash
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -117,7 +117,8 @@ sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
 | --- | --- |
 | CachyOS（Arch 的衍生版），笔记本电脑，btrfs，Wayland 上的 Hyprland 桌面 | 真机套件的默认整套：280 项通过，0 项失败，22 项跳过（[记录](docs/acceptance/LX-real-machine.md)）。安装包装上以后在桌面上用过：窗口、终端、机器自己的窗口、通知、口令对话框（[记录](docs/experiments/2026-12-26-lx25-installed-on-a-desktop.md)） |
 | Debian 13 与 Arch，干净的容器 | 包装得上，App 在虚拟屏幕上启动，卸载后什么也没留下；没有启动工位（CI，每次推送） |
-| Ubuntu 26.04，干净的最小系统 | 同上，做过一次（[记录](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)） |
+| Debian 13、Ubuntu 26.04 与 Arch，那台笔记本上的干净容器 | 0.1.0 的安装包：装上，起一台工位，在里面造一块盘再看这块盘，做一次封闭判定，然后全部卸掉，包里的文件一个不剩（[记录](docs/experiments/2027-01-02-lx26-release-packages.md)） |
+| Ubuntu 26.04，干净的最小系统 | 和 CI 那一行一样，做过一次（[记录](docs/experiments/2026-12-26-lx23-app-from-its-tree.md)） |
 | Ubuntu 24.04，在虚拟机里，ext4 | 把 `virtiofsd` 换成 1.13 之后能用；检查点用了 1.4 秒，超过套件规定的 0.5 秒（[记录](docs/experiments/2026-12-25-lx17-ubuntu.md)） |
 | 没有试过 | 直接装在电脑上的其他发行版，用 SELinux 的发行版（如 Fedora），GNOME 与 KDE 桌面，两块屏幕，在机器的窗口里用输入法 |
 
