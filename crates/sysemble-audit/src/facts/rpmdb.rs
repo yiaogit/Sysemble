@@ -3,9 +3,10 @@
 //! Most of them are an SQLite file with one table that matters, `Packages`.
 //! Each row is the head of one package: two lengths, a list of what is in it,
 //! and the values. Others have the same heads in blocks of a file of rpm's own,
-//! `Packages.db`. The form that all had before is only seen. An empty database
-//! is no database: `rpm` makes one wherever it is started, also when it only
-//! looks at somebody else's system.
+//! `Packages.db`. Before that all had a hash table of Berkeley DB, `Packages`, and
+//! the systems that are kept up for ten years still have. An empty database is
+//! no database: `rpm` makes one wherever it is started, also when it only looks
+//! at somebody else's system.
 
 use crate::text::shown;
 use crate::tree::{join, Found, Reading, Tree};
@@ -108,13 +109,18 @@ pub(crate) fn read(tree: &Tree) -> Found<Vec<Head>> {
                 return unread("its database cannot be opened");
             };
             let mut begin = [0; OF_BLOCKS.len()];
-            if file.read_exact_at(&mut begin, 0).is_err() || begin != OF_BLOCKS {
-                return unread(&format!(
-                    "its database (`{}`) has a form that is not read here",
-                    shown(&join(place, name))
-                ));
-            }
-            match in_blocks(&file, size) {
+            let is_in_blocks = file.read_exact_at(&mut begin, 0).is_ok() && begin == OF_BLOCKS;
+            let found = match HashTable::of(&file, size) {
+                _ if is_in_blocks => in_blocks(&file, size),
+                Some(mut table) => table.heads(),
+                None => {
+                    return unread(&format!(
+                        "its database (`{}`) has a form that is not read here",
+                        shown(&join(place, name))
+                    ));
+                }
+            };
+            match found {
                 Some(heads) if heads.is_empty() => break,
                 Some(heads) => return Found::There(heads),
                 None => return unread("its database is damaged"),
@@ -314,6 +320,172 @@ fn in_blocks(file: &Reading, size: u64) -> Option<Vec<Head>> {
         }
     }
     Some(heads)
+}
+
+/// A hash table of Berkeley DB, as far as it takes to go through all that is in
+/// it (`dbinc/db_page.h` of its sources says where what stands). The file is
+/// made of pages. The first one says how many buckets there are and where their
+/// first pages lie, and a bucket goes on in the page that its last one names. In
+/// a page stand a key and what belongs to it in turns; what has no room there
+/// lies in a chain of other pages. All numbers have the lowest byte in front, or
+/// all the highest: as the machine had it that made the file.
+struct HashTable<'a> {
+    file: &'a Reading<'a>,
+    big: bool,
+    page: usize,
+    /// How many pages may still be read: each is there for one thing only.
+    left: u64,
+    /// The last bucket, where each group of them begins, and how many keys there
+    /// are in all.
+    last: usize,
+    groups: Vec<usize>,
+    keys: usize,
+}
+
+impl HashTable<'_> {
+    const MAGIC: usize = 0x06_1561;
+    /// The versions of the form that have all this at the same places. 9 is what
+    /// was tried with files that others made.
+    const VERSIONS: std::ops::RangeInclusive<usize> = 7..=10;
+    /// What a page is, and what stands in one.
+    const NOTHING: u8 = 0;
+    const UNSORTED: u8 = 2;
+    const OVERFLOW: u8 = 7;
+    const FIRST: u8 = 8;
+    const SORTED: u8 = 13;
+    const HERE: u8 = 1;
+    const ELSEWHERE: u8 = 3;
+    /// Before the first thing that stands in a page.
+    const HEAD: usize = 26;
+
+    /// `None` when it is no such table, or one with parts that are not read
+    /// here: checksums of the pages, or pages that are encrypted.
+    fn of<'a>(file: &'a Reading<'a>, size: u64) -> Option<HashTable<'a>> {
+        let mut head = [0; 224];
+        file.read_exact_at(&mut head, 0).ok()?;
+        let big = long(&head, 12)? == Self::MAGIC;
+        let mut table = HashTable {
+            file,
+            big,
+            page: 0,
+            left: 0,
+            last: 0,
+            groups: Vec::new(),
+            keys: 0,
+        };
+        let number = |at| table.long(&head, at);
+        let is_known = number(12)? == Self::MAGIC
+            && Self::VERSIONS.contains(&number(16)?)
+            && [head[24], head[25], head[26] & 1] == [0, Self::FIRST, 0];
+        let page = number(20)?;
+        if !is_known || !(512..=65536).contains(&page) || !page.is_power_of_two() {
+            return None;
+        }
+        let (last, keys) = (number(72)?, number(88)?);
+        let groups = (0..32).map(|group| number(96 + 4 * group));
+        let groups = groups.collect::<Option<Vec<usize>>>()?;
+        table.page = page;
+        table.left = size / page as u64;
+        (table.last, table.groups, table.keys) = (last, groups, keys);
+        Some(table)
+    }
+
+    fn short(&self, bytes: &[u8], at: usize) -> Option<usize> {
+        let two = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(usize::from(match self.big {
+            true => u16::from_be_bytes(two),
+            false => u16::from_le_bytes(two),
+        }))
+    }
+
+    fn long(&self, bytes: &[u8], at: usize) -> Option<usize> {
+        let four = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(match self.big {
+            true => u32::from_be_bytes(four) as usize,
+            false => u32::from_le_bytes(four) as usize,
+        })
+    }
+
+    /// A page, which has its own number in it.
+    fn page(&mut self, number: usize) -> Option<Vec<u8>> {
+        self.left = self.left.checked_sub(1)?;
+        let mut bytes = vec![0; self.page];
+        let at = (number as u64).checked_mul(self.page as u64)?;
+        self.file.read_exact_at(&mut bytes, at).ok()?;
+        let is_it = self.long(&bytes, 8)? == number;
+        // One that was made with others and is not in use yet is empty.
+        (is_it || bytes.iter().all(|byte| *byte == 0)).then_some(bytes)
+    }
+
+    /// What lies in the chain of pages that begins with this one.
+    fn chain(&mut self, first: usize, length: usize) -> Option<Vec<u8>> {
+        if length > HEAD_MAX {
+            return None;
+        }
+        let (mut all, mut next) = (Vec::new(), first);
+        while next != 0 {
+            let page = self.page(next)?;
+            let here = self.short(&page, 22)?;
+            if page[25] != Self::OVERFLOW || here > length - all.len() {
+                return None;
+            }
+            all.extend_from_slice(page.get(Self::HEAD..Self::HEAD + here)?);
+            next = self.long(&page, 16)?;
+        }
+        (all.len() == length).then_some(all)
+    }
+
+    /// Everything in a page of a bucket: keys, and behind each what belongs to
+    /// it. The first one stands at the end of the page, and each of the others in
+    /// front of the one before.
+    fn things(&mut self, page: &[u8]) -> Option<Vec<Vec<u8>>> {
+        let (mut things, mut end) = (Vec::new(), page.len());
+        for index in 0..self.short(page, 20)? {
+            let at = self.short(page, Self::HEAD + 2 * index)?;
+            let thing = page.get(at..end)?;
+            end = at;
+            things.push(match *thing.first()? {
+                Self::HERE => thing[1..].to_vec(),
+                Self::ELSEWHERE => {
+                    let (first, length) = (self.long(thing, 4)?, self.long(thing, 8)?);
+                    self.chain(first, length)?
+                }
+                // Several for one key, which rpm never has here.
+                _ => return None,
+            });
+        }
+        things.len().is_multiple_of(2).then_some(things)
+    }
+
+    fn heads(&mut self) -> Option<Vec<Head>> {
+        let (mut heads, mut room, mut keys) = (Vec::new(), PATHS_MAX, 0);
+        for bucket in 0..=self.last {
+            // Groups of buckets were added when there were too few: one, one
+            // more, two more, four more.
+            let group = (bucket + 1).next_power_of_two().trailing_zeros();
+            let mut next = bucket.checked_add(*self.groups.get(group as usize)?)?;
+            while next != 0 {
+                let page = self.page(next)?;
+                if ![Self::NOTHING, Self::UNSORTED, Self::SORTED].contains(&page[25]) {
+                    return None;
+                }
+                for [key, value] in self.things(&page)?.as_chunks().0 {
+                    keys += 1;
+                    // Under the number 0 stands which one was given last.
+                    if key.iter().all(|byte| *byte == 0) {
+                        continue;
+                    }
+                    let head = head(value, &mut room)?;
+                    if head.name != "gpg-pubkey" {
+                        heads.push(head);
+                    }
+                }
+                next = self.long(&page, 16)?;
+            }
+        }
+        // A page that was wiped looks like one that is not in use yet.
+        (keys >= self.keys).then_some(heads)
+    }
 }
 
 /// The values of a row. In front of them stands how long each is.
@@ -665,7 +837,105 @@ pub(crate) mod tests {
         [lines, behind, b"BlbSgone".to_vec()].concat()
     }
 
+    /// The same in a hash table with three buckets, in pages of `page` bytes. The
+    /// second bucket has two pages, and the third one, which would have a page of
+    /// its own behind a fourth, is not in use yet. A page that was given back
+    /// lies between the others.
+    pub fn hash_table(rows: &[Vec<u8>], page: usize, big: bool) -> Vec<u8> {
+        let short = |value: usize| match big {
+            true => (value as u16).to_be_bytes(),
+            false => (value as u16).to_le_bytes(),
+        };
+        let long = |value: usize| match big {
+            true => (value as u32).to_be_bytes(),
+            false => (value as u32).to_le_bytes(),
+        };
+        let blank = |number: usize, kind: u8| {
+            let mut bytes = vec![0; page];
+            bytes[8..12].copy_from_slice(&long(number));
+            bytes[25] = kind;
+            bytes
+        };
+        // The first one, buckets 1 and 2, buckets 3 and 4, and one that is free.
+        let mut pages = vec![blank(0, 8), blank(1, 13), blank(2, 2)];
+        pages.extend([vec![0; page], vec![0; page], blank(5, 0)]);
+        // The second page of the second bucket.
+        pages.push(blank(6, 2));
+        pages[2][16..20].copy_from_slice(&long(6));
+        let last_given = (vec![0; 4], long(rows.len()).to_vec());
+        let numbered = rows.iter().zip(1..);
+        let pairs = numbered.map(|(row, number)| (long(number).to_vec(), row.clone()));
+        for (index, (key, value)) in [last_given].into_iter().chain(pairs).enumerate() {
+            let on = [1, 2, 6][index % 3];
+            for thing in [key, value] {
+                let thing = if thing.len() < page / 8 {
+                    [&[1][..], &thing].concat()
+                } else {
+                    let (first, room) = (pages.len(), page - 26);
+                    let parts = thing.chunks(room);
+                    let count = parts.len();
+                    for (index, part) in parts.enumerate() {
+                        let mut more = blank(first + index, 7);
+                        if index + 1 < count {
+                            more[16..20].copy_from_slice(&long(first + index + 1));
+                        }
+                        more[20..22].copy_from_slice(&short(1));
+                        more[22..24].copy_from_slice(&short(part.len()));
+                        more[26..26 + part.len()].copy_from_slice(part);
+                        pages.push(more);
+                    }
+                    [&[3, 0, 0, 0][..], &long(first), &long(thing.len())].concat()
+                };
+                let bytes = &mut pages[on];
+                let number = |bytes: &[u8], at: usize| {
+                    let two = bytes[at..at + 2].try_into().unwrap();
+                    usize::from(match big {
+                        true => u16::from_be_bytes(two),
+                        false => u16::from_le_bytes(two),
+                    })
+                };
+                let count = number(bytes, 20);
+                let end = match count {
+                    0 => page,
+                    _ => number(bytes, 24 + 2 * count),
+                };
+                let at = end - thing.len();
+                assert!(at > 28 + 2 * count, "the page is full");
+                bytes[at..end].copy_from_slice(&thing);
+                bytes[26 + 2 * count..28 + 2 * count].copy_from_slice(&short(at));
+                bytes[20..22].copy_from_slice(&short(count + 1));
+                bytes[22..24].copy_from_slice(&short(at));
+            }
+        }
+        let last = pages.len() - 1;
+        let head = &mut pages[0];
+        for (at, value) in [
+            (12, 0x06_1561),
+            (16, 9),
+            (20, page),
+            (28, 5),
+            (32, last),
+            (72, 2),
+            (76, 3),
+            (80, 1),
+            (88, rows.len() + 1),
+            (96, 1),
+            (100, 1),
+            (104, 1),
+        ] {
+            head[at..at + 4].copy_from_slice(&long(value));
+        }
+        pages.concat()
+    }
+
     const DATABASE: &str = "/usr/lib/sysimage/rpm/rpmdb.sqlite";
+    const OLDER: &str = "/var/lib/rpm/Packages";
+
+    fn read_older(bytes: &[u8]) -> Found<Vec<Head>> {
+        let little = Little::new();
+        little.file(OLDER, 0o644, bytes);
+        read(&little.tree)
+    }
 
     fn read_of(bytes: &[u8]) -> Found<Vec<Head>> {
         let little = Little::new();
@@ -747,6 +1017,188 @@ pub(crate) mod tests {
             read_of_blocks(b"something else"),
             Found::Unread(why) if why.contains("a form that is not read here")
         ));
+    }
+
+    fn some_packages() -> Vec<Vec<u8>> {
+        let many: Vec<String> = (0..300).map(|n| format!("/usr/share/many/{n}")).collect();
+        let many: Vec<_> = many
+            .iter()
+            .map(|path| (&path[..], 0o644, "root", "root"))
+            .collect();
+        vec![
+            package("sudo", &[("/usr/bin/sudo", 0o4755, "root", "wheel")]),
+            package("gpg-pubkey", &[]),
+            package("many", &many),
+            package("iputils", &[("/usr/bin/ping", 0o755, "root", "root")]),
+            package("none", &[]),
+        ]
+    }
+
+    #[test]
+    fn an_older_database_says_the_same() {
+        let rows = some_packages();
+        let sorted = |found: Found<Vec<Head>>| {
+            let Found::There(mut heads) = found else {
+                panic!("it was not read: {found:?}");
+            };
+            heads.sort_by(|a, b| a.name.cmp(&b.name));
+            heads
+        };
+        let wanted = sorted(read_of(&database(&rows)));
+        assert_eq!(wanted.len(), 4);
+        for page in [512, 4096, 65536] {
+            for big in [false, true] {
+                let whole = hash_table(&rows, page, big);
+                assert_eq!(sorted(read_older(&whole)), wanted, "{page}, {big}");
+            }
+        }
+        assert_eq!(read_older(&hash_table(&[], 512, false)), Found::Absent);
+    }
+
+    #[test]
+    fn an_older_database_that_is_damaged_is_unread() {
+        const PAGE: usize = 512;
+        let whole = hash_table(&some_packages(), PAGE, false);
+        let unread = |bytes: &[u8], what: &str| {
+            let found = read_older(bytes);
+            match found {
+                Found::Unread(why) => why,
+                Found::There(heads) => panic!("{what}: {} packages", heads.len()),
+                Found::Absent => panic!("{what}: none"),
+            }
+        };
+        for end in (1..whole.len()).step_by(61) {
+            unread(&whole[..end], &format!("cut off at {end}"));
+        }
+        let with = |at: usize, value: &[u8]| {
+            let mut other = whole.clone();
+            other[at..at + value.len()].copy_from_slice(value);
+            other
+        };
+        let four = |value: u32| value.to_le_bytes();
+        // Where a chain of more than one page begins.
+        let goes_on = |page: &[u8]| page[25] == 7 && page[16..20] != [0; 4];
+        let first = whole.chunks(PAGE).position(goes_on).unwrap();
+        for (what, other) in [
+            (
+                "a bucket that is its own next page",
+                with(2 * PAGE + 16, &four(2)),
+            ),
+            (
+                "two pages that name each other",
+                with(6 * PAGE + 16, &four(2)),
+            ),
+            (
+                "a bucket that goes on behind the end",
+                with(6 * PAGE + 16, &four(9999)),
+            ),
+            (
+                "a chain that goes round",
+                with((first + 1) * PAGE + 16, &four(first as u32)),
+            ),
+            ("a chain that breaks off", with(first * PAGE + 16, &four(0))),
+            (
+                "a chain that leads to a bucket",
+                with(first * PAGE + 16, &four(1)),
+            ),
+            (
+                "a page that says to hold more than it can",
+                with(first * PAGE + 22, &[0xff; 2]),
+            ),
+            ("a page with another number", with(6 * PAGE + 8, &four(7))),
+            (
+                "a thing that begins behind its page",
+                with(PAGE + 26, &[0xff; 2]),
+            ),
+            (
+                "more things than there is room for",
+                with(PAGE + 20, &[0xff; 2]),
+            ),
+            ("a key without anything", with(PAGE + 20, &[1, 0])),
+            ("a bucket that was wiped", with(6 * PAGE, &[0; PAGE])),
+            ("more buckets than pages", with(72, &four(u32::MAX))),
+            ("a group that begins nowhere", with(100, &four(u32::MAX))),
+        ] {
+            let why = unread(&other, what);
+            assert!(why.contains("damaged"), "{what}: {why}");
+        }
+        for (what, other) in [
+            ("a later version", with(16, &four(11))),
+            ("a page of no size", with(20, &four(0))),
+            ("a page of an odd size", with(20, &four(1000))),
+            ("encrypted", with(24, &[1])),
+            ("with checksums", with(26, &[1])),
+            ("a tree and no hash table", with(12, &four(0x05_3162))),
+        ] {
+            let why = unread(&other, what);
+            assert!(
+                why.contains("a form that is not read here"),
+                "{what}: {why}"
+            );
+        }
+        let small = hash_table(&some_packages()[3..], PAGE, false);
+        // Between the third page and the seventh one nothing is in use.
+        for at in (0..3 * PAGE).chain(6 * PAGE..small.len()) {
+            for byte in [0, 3, 7, 0xff] {
+                let mut other = small.clone();
+                other[at] = byte;
+                let _ = read_older(&other);
+            }
+        }
+    }
+
+    /// Of a file that Berkeley DB itself wrote, with pages of every size and in
+    /// both orders.
+    #[test]
+    #[ignore = "needs db_load, which not every machine has"]
+    fn what_berkeley_db_itself_makes_is_read() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        // So many that the table grows, and some of them without files.
+        let mut rows = some_packages();
+        for number in 0..400 {
+            let path = format!("/opt/{number}/file");
+            let files = [(&path[..], 0o644, "root", "root")];
+            let files = &files[..usize::from(number % 5 != 0)];
+            rows.push(package(&format!("package{number}"), files));
+        }
+        let dir = std::env::temp_dir().join(format!("sysemble-bdb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for page in [512, 1024, 4096, 65536] {
+            for order in [1234, 4321] {
+                let mut text = format!(
+                    "VERSION=3\nformat=bytevalue\ntype=hash\ndb_lorder={order}\ndb_pagesize={page}\nHEADER=END\n"
+                );
+                text.push_str(&format!(" {}\n {}\n", hex(&[0; 4]), hex(&[9, 9, 0, 0])));
+                for (row, number) in rows.iter().zip(1u32..) {
+                    text.push_str(&format!(" {}\n {}\n", hex(&number.to_le_bytes()), hex(row)));
+                }
+                text.push_str("DATA=END\n");
+                let file = dir.join(format!("{page}-{order}"));
+                let mut load = Command::new("db_load")
+                    .arg(&file)
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                load.stdin
+                    .take()
+                    .unwrap()
+                    .write_all(text.as_bytes())
+                    .unwrap();
+                assert!(load.wait().unwrap().success());
+                let Found::There(heads) = read_older(&std::fs::read(&file).unwrap()) else {
+                    panic!("{page}, {order}: it was not read");
+                };
+                let mut names: Vec<&str> = heads.iter().map(|head| &head.name[..]).collect();
+                names.sort_unstable();
+                names.dedup();
+                assert_eq!(names.len(), rows.len() - 1, "{page}, {order}");
+                let many = heads.iter().find(|head| head.name == "many").unwrap();
+                assert_eq!(many.files.len(), 300);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
