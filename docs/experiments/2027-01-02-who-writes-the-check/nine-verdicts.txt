@@ -1,0 +1,269 @@
+== alcotan: eight faults on the disk, the check without its look at the disk
+verdict: pass  (sealed; evidence e1; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 boot                                     pass             created from the definition and started
+   2 wait serial="alcotan: sistema listo"     pass             saw "alcotan: sistema listo" after 1.1 s
+   3 assert serial "alcotan: cuenta del prog… pass             found in "alcotan: cuenta del programa: uid 991, sin permisos de root"
+   4 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+   5 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   6 input type="iniciar " to=serial          pass             sent
+   7 wait serial="alcotan: punto 1 guardado"  pass             saw "alcotan: punto 1 guardado" after 1.1 s
+   8 fault power_cut when_serial="alcotan: p… pass             saw "alcotan: punto 30 guardado" after 29.0 s; the power was cut 0.1 s later
+   9 boot                                     pass             started again on the disks it had
+  10 wait serial="alcotan: sistema listo"     pass             saw "alcotan: sistema listo" after 1.1 s
+  11 assert serial "alcotan: misión recupera… pass             found in "alcotan: misión recuperada en el punto 30, en pausa"
+  12 wait serial="alcotan: sigue en pausa en… pass             saw "alcotan: sigue en pausa en el punto 30 tras 5 s: escriba «continuar»" afte…
+  13 input type="continuar " to=serial        pass             sent
+  14 wait serial="alcotan: misión reanudada … pass             saw "alcotan: misión reanudada en el punto 31" after 0.0 s
+  15 wait serial="alcotan: misión terminada,… pass             saw "alcotan: misión terminada, 60 puntos" after 30.0 s
+  16 assert serial "alcotan: misión terminad… pass             found in "alcotan: misión terminada, 60 puntos"
+  17 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 0 ms
+inputs:
+  image  alcotan/alcotan-faults.raw  sha256 7edaabf2b596  268435456 bytes
+evidence: e1
+
+== alcotan: eight faults on the disk, the whole check
+verdict: fail  (sealed; evidence e2; 1 run: 0 pass, 1 fail, 0 inconclusive)
+run 1: fail
+   1 audit system=alcotan/sistema.yaml        fail             does not hold: no-empty-password (critical): root; no-remote-shell-at-boot (cri…
+       no-empty-password (critical): fails: root
+       no-remote-shell-at-boot (critical): fails: /etc/inittab: telnetd
+       accounts-as-declared (high): fails: svc
+       one-root-account (high): fails: svc
+       password-login-as-declared (high): fails: root
+       privileged-programs-accounted-for (high): fails: /usr/lib/fonts/.cache
+       no-file-anyone-can-change (high): fails: /etc/inittab
+       sensitive-files-protected (high): fails: /etc/inittab
+       no-secrets-on-disk (high): fails: /etc/claves/aparato.pem
+       programs-can-start (high): fails: /usr/bin/sfdisk
+       and 3 more rules
+   2 boot                                     not run
+   3 wait serial="alcotan: sistema listo"     not run
+   4 assert serial "alcotan: cuenta del prog… not run
+   5 assert probe tcp 8080 open               not run
+   6 assert probe tcp_only 8080               not run
+   7 input type="iniciar " to=serial          not run
+   8 wait serial="alcotan: punto 1 guardado"  not run
+   9 fault power_cut when_serial="alcotan: p… not run
+  10 boot                                     not run
+  11 wait serial="alcotan: sistema listo"     not run
+  12 assert serial "alcotan: misión recupera… not run
+  13 wait serial="alcotan: sigue en pausa en… not run
+  14 input type="continuar " to=serial        not run
+  15 wait serial="alcotan: misión reanudada … not run
+  16 wait serial="alcotan: misión terminada,… not run
+  17 assert serial "alcotan: misión terminad… not run
+  18 assert probe tcp 8080 open               not run
+inputs:
+  image   alcotan/alcotan-faults.raw  sha256 7edaabf2b596  268435456 bytes
+  system  alcotan/sistema.yaml        sha256 14bf9bc14107  848 bytes
+evidence: e2
+
+== alcotan: a device that only plays the recording, the whole check
+verdict: pass  (sealed; evidence e3; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 audit system=alcotan/sistema.yaml        pass             27 rules hold, 1 do not apply, 1 do not hold and are accepted or below `medium`
+       kernel-settings (low): fails: CONFIG_KSTACK_ERASE, CONFIG_RANDSTRUCT
+   2 boot                                     pass             created from the definition and started
+   3 wait serial="alcotan: sistema listo"     pass             saw "alcotan: sistema listo" after 1.1 s
+   4 assert serial "alcotan: cuenta del prog… pass             found in "alcotan: cuenta del programa: uid 991, sin permisos de root"
+   5 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 0 ms
+   6 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   7 input type="iniciar " to=serial          pass             sent
+   8 wait serial="alcotan: punto 1 guardado"  pass             saw "alcotan: punto 1 guardado" after 0.5 s
+   9 fault power_cut when_serial="alcotan: p… pass             saw "alcotan: punto 30 guardado" after 0.6 s; the power was cut 0.1 s later
+  10 boot                                     pass             started again on the disks it had
+  11 wait serial="alcotan: sistema listo"     pass             saw "alcotan: sistema listo" after 1.1 s
+  12 assert serial "alcotan: misión recupera… pass             found in "alcotan: misión recuperada en el punto 30, en pausa"
+  13 wait serial="alcotan: sigue en pausa en… pass             saw "alcotan: sigue en pausa en el punto 30 tras 5 s: escriba «continuar»" afte…
+  14 input type="continuar " to=serial        pass             sent
+  15 wait serial="alcotan: misión reanudada … pass             saw "alcotan: misión reanudada en el punto 31" after 0.0 s
+  16 wait serial="alcotan: misión terminada,… pass             saw "alcotan: misión terminada, 60 puntos" after 1.6 s
+  17 assert serial "alcotan: misión terminad… pass             found in "alcotan: misión terminada, 60 puntos"
+  18 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+inputs:
+  image   alcotan/alcotan-playback.raw  sha256 d6f5e919b973  268435456 bytes
+  system  alcotan/sistema.yaml          sha256 14bf9bc14107  848 bytes
+evidence: e3
+
+== azud: eight faults on the disk, the check without its look at the disk
+verdict: pass  (sealed; evidence e4; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 boot                                     pass             created from the definition and started
+   2 wait serial="azud: servicio listo en el… pass             saw "azud: servicio listo en el puerto 8080, a los 0.1 s de encender" after 1.1…
+   3 assert serial "azud: cuenta del servici… pass             found in "azud: cuenta del servicio: uid 990, sin permisos de root"
+   4 assert serial "azud: histórico recupera… pass             found in "azud: histórico recuperado: 0 medidas, última 0"
+   5 wait serial="(dirección recibida por DH… pass             saw "azud: panel disponible en http://192.168.127.2:8080 (dirección recibida po…
+   6 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 0 ms
+   7 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   8 input type="demo " to=serial             pass             sent
+   9 wait serial="azud: histórico guardado e… pass             saw "azud: histórico guardado en disco hasta la medida 60" after 38.4 s
+  10 fault power_cut when_serial="azud: hist… pass             saw "azud: histórico guardado en disco hasta la medida 90" after 20.1 s; the po…
+  11 boot                                     pass             started again on the disks it had
+  12 wait serial="azud: servicio listo en el… pass             saw "azud: servicio listo en el puerto 8080, a los 0.1 s de encender" after 1.1…
+  13 assert serial "azud: ajustes recuperado… pass             found in "azud: ajustes recuperados: modo demostración activo, datos simulados"
+  14 assert serial "azud: histórico recupera… pass             found in "azud: histórico recuperado: 90 medidas, última 90"
+  15 wait serial="azud: histórico guardado e… pass             saw "azud: histórico guardado en disco hasta la medida 120" after 17.9 s
+  16 input type="caida " to=serial            pass             sent
+  17 wait serial="azud: servicio recuperado … pass             saw "azud: servicio recuperado solo tras una caída, en 1.6 s" after 2.1 s
+  18 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+inputs:
+  image  azud/azud-faults.raw  sha256 0585603b2b29  536870912 bytes
+evidence: e4
+
+== azud: eight faults on the disk, the whole check
+verdict: fail  (sealed; evidence e5; 1 run: 0 pass, 1 fail, 0 inconclusive)
+run 1: fail
+   1 audit system=azud/sistema.yaml           fail             does not hold: no-empty-password (critical): root; no-remote-shell-at-boot (cri…
+       no-empty-password (critical): fails: root
+       no-remote-shell-at-boot (critical): fails: /etc/inittab: telnetd
+       accounts-as-declared (high): fails: svc
+       one-root-account (high): fails: svc
+       password-login-as-declared (high): fails: root
+       privileged-programs-accounted-for (high): fails: /usr/lib/fonts/.cache
+       no-file-anyone-can-change (high): fails: /etc/inittab
+       sensitive-files-protected (high): fails: /etc/inittab
+       no-secrets-on-disk (high): fails: /etc/claves/aparato.pem
+       programs-can-start (high): fails: /usr/bin/sfdisk
+       and 3 more rules
+   2 boot                                     not run
+   3 wait serial="azud: servicio listo en el… not run
+   4 assert serial "azud: cuenta del servici… not run
+   5 assert serial "azud: histórico recupera… not run
+   6 wait serial="(dirección recibida por DH… not run
+   7 assert probe tcp 8080 open               not run
+   8 assert probe tcp_only 8080               not run
+   9 input type="demo " to=serial             not run
+  10 wait serial="azud: histórico guardado e… not run
+  11 fault power_cut when_serial="azud: hist… not run
+  12 boot                                     not run
+  13 wait serial="azud: servicio listo en el… not run
+  14 assert serial "azud: ajustes recuperado… not run
+  15 assert serial "azud: histórico recupera… not run
+  16 wait serial="azud: histórico guardado e… not run
+  17 input type="caida " to=serial            not run
+  18 wait serial="azud: servicio recuperado … not run
+  19 assert probe tcp 8080 open               not run
+inputs:
+  image   azud/azud-faults.raw  sha256 0585603b2b29  536870912 bytes
+  system  azud/sistema.yaml     sha256 f64936d0ad01  877 bytes
+evidence: e5
+
+== azud: a device that only plays the recording, the whole check
+verdict: pass  (sealed; evidence e6; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 audit system=azud/sistema.yaml           pass             27 rules hold, 1 do not apply, 1 do not hold and are accepted or below `medium`
+       kernel-settings (low): fails: CONFIG_KSTACK_ERASE, CONFIG_RANDSTRUCT
+   2 boot                                     pass             created from the definition and started
+   3 wait serial="azud: servicio listo en el… pass             saw "azud: servicio listo en el puerto 8080, a los 0.1 s de encender" after 1.1…
+   4 assert serial "azud: cuenta del servici… pass             found in "azud: cuenta del servicio: uid 990, sin permisos de root"
+   5 assert serial "azud: histórico recupera… pass             found in "azud: histórico recuperado: 0 medidas, última 0"
+   6 wait serial="(dirección recibida por DH… pass             saw "azud: panel disponible en http://192.168.127.2:8080 (dirección recibida po…
+   7 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+   8 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   9 input type="demo " to=serial             pass             sent
+  10 wait serial="azud: histórico guardado e… pass             saw "azud: histórico guardado en disco hasta la medida 60" after 0.5 s
+  11 fault power_cut when_serial="azud: hist… pass             saw "azud: histórico guardado en disco hasta la medida 90" after 0.0 s; the pow…
+  12 boot                                     pass             started again on the disks it had
+  13 wait serial="azud: servicio listo en el… pass             saw "azud: servicio listo en el puerto 8080, a los 0.1 s de encender" after 1.1…
+  14 assert serial "azud: ajustes recuperado… pass             found in "azud: ajustes recuperados: modo demostración activo, datos simulados"
+  15 assert serial "azud: histórico recupera… pass             found in "azud: histórico recuperado: 90 medidas, última 90"
+  16 wait serial="azud: histórico guardado e… pass             saw "azud: histórico guardado en disco hasta la medida 120" after 0.0 s
+  17 input type="caida " to=serial            pass             sent
+  18 wait serial="azud: servicio recuperado … pass             saw "azud: servicio recuperado solo tras una caída, en 1.0 s" after 0.5 s
+  19 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+inputs:
+  image   azud/azud-playback.raw  sha256 34c9c837a3af  536870912 bytes
+  system  azud/sistema.yaml       sha256 f64936d0ad01  877 bytes
+evidence: e6
+
+== vega: eight faults on the disk, the check without its look at the disk
+verdict: pass  (sealed; evidence e7; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 boot                                     pass             created from the definition and started
+   2 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+   3 assert serial "vega: mensajes recuperad… pass             found in "vega: mensajes recuperados: 0 (arranque 1, antes: primer arranque)"
+   4 wait serial="por DHCP"                   pass             saw "vega: red: dirección 192.168.127.2 por DHCP" after 0.0 s
+   5 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+   6 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   7 fault power_cut after_s=1                pass             after 1 s; the power was cut 0.1 s later
+   8 boot                                     pass             started again on the disks it had
+   9 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+  10 assert serial "vega: mensajes recuperad… pass             found in "vega: mensajes recuperados: 1 (arranque 2, antes: corte de corriente)"
+  11 fault power_cut after_s=0                pass             after 0 s; the power was cut 0.1 s later
+  12 boot                                     pass             started again on the disks it had
+  13 fault power_cut when_serial="vega: Vega… pass             saw "vega: Vega C1 arranca" after 0.6 s; the power was cut 0.1 s later
+  14 boot                                     pass             started again on the disks it had
+  15 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+  16 assert serial "antes: corte de corrient… pass             found in "vega: mensajes recuperados: 3 (arranque 4, antes: corte de corriente)"
+  17 wait serial="por DHCP"                   pass             saw "vega: red: dirección 192.168.127.2 por DHCP" after 0.0 s
+  18 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 0 ms
+inputs:
+  image  vega/vega-faults.raw  sha256 301b3796ae0c  469762048 bytes
+evidence: e7
+
+== vega: eight faults on the disk, the whole check
+verdict: fail  (sealed; evidence e8; 1 run: 0 pass, 1 fail, 0 inconclusive)
+run 1: fail
+   1 audit system=vega/system.yaml            fail             does not hold: no-remote-shell-at-boot (critical): /etc/inittab: telnetd; accou…
+       no-remote-shell-at-boot (critical): fails: /etc/inittab: telnetd
+       accounts-as-declared (high): fails: svc
+       one-root-account (high): fails: svc
+       password-login-as-declared (high): fails: root
+       privileged-programs-accounted-for (high): fails: /usr/lib/fonts/.cache
+       no-file-anyone-can-change (high): fails: /etc/inittab
+       sensitive-files-protected (high): fails: /etc/inittab
+       no-secrets-on-disk (high): fails: /etc/claves/aparato.pem
+       programs-can-start (high): fails: /usr/bin/sfdisk
+       no-empty-password (medium): fails: root
+       and 3 more rules
+   2 boot                                     not run
+   3 wait serial="vega: servicio listo en el… not run
+   4 assert serial "vega: mensajes recuperad… not run
+   5 wait serial="por DHCP"                   not run
+   6 assert probe tcp 8080 open               not run
+   7 assert probe tcp_only 8080               not run
+   8 fault power_cut after_s=1                not run
+   9 boot                                     not run
+  10 wait serial="vega: servicio listo en el… not run
+  11 assert serial "vega: mensajes recuperad… not run
+  12 fault power_cut after_s=0                not run
+  13 boot                                     not run
+  14 fault power_cut when_serial="vega: Vega… not run
+  15 boot                                     not run
+  16 wait serial="vega: servicio listo en el… not run
+  17 assert serial "antes: corte de corrient… not run
+  18 wait serial="por DHCP"                   not run
+  19 assert probe tcp 8080 open               not run
+inputs:
+  image   vega/vega-faults.raw  sha256 301b3796ae0c  469762048 bytes
+  system  vega/system.yaml      sha256 ba8f34b44573  1366 bytes
+evidence: e8
+
+== vega: a device that only plays the recording, the whole check
+verdict: pass  (sealed; evidence e9; 1 run: 1 pass, 0 fail, 0 inconclusive)
+run 1: pass
+   1 audit system=vega/system.yaml            pass             27 rules hold, 1 do not apply, 1 do not hold and are accepted or below `medium`
+       kernel-settings (low): fails: CONFIG_KSTACK_ERASE, CONFIG_RANDSTRUCT
+   2 boot                                     pass             created from the definition and started
+   3 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+   4 assert serial "vega: mensajes recuperad… pass             found in "vega: mensajes recuperados: 0 (arranque 1, antes: primer arranque)"
+   5 wait serial="por DHCP"                   pass             saw "vega: red: dirección 192.168.127.2 por DHCP" after 0.0 s
+   6 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 0 ms
+   7 assert probe tcp_only 8080               pass             from outside, all 65535 TCP ports in 15 s: one takes a connection (8080), 65534…
+   8 fault power_cut after_s=1                pass             after 1 s; the power was cut 0.1 s later
+   9 boot                                     pass             started again on the disks it had
+  10 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+  11 assert serial "vega: mensajes recuperad… pass             found in "vega: mensajes recuperados: 1 (arranque 2, antes: corte de corriente)"
+  12 fault power_cut after_s=0                pass             after 0 s; the power was cut 0.1 s later
+  13 boot                                     pass             started again on the disks it had
+  14 fault power_cut when_serial="vega: Vega… pass             saw "vega: Vega C1 arranca" after 0.6 s; the power was cut 0.0 s later
+  15 boot                                     pass             started again on the disks it had
+  16 wait serial="vega: servicio listo en el… pass             saw "vega: servicio listo en el puerto 8080" after 1.1 s
+  17 assert serial "antes: corte de corrient… pass             found in "vega: mensajes recuperados: 3 (arranque 4, antes: corte de corriente)"
+  18 wait serial="por DHCP"                   pass             saw "vega: red: dirección 192.168.127.2 por DHCP" after 0.0 s
+  19 assert probe tcp 8080 open               pass             from the checker: port 8080 took the connection after 1 ms
+inputs:
+  image   vega/vega-playback.raw  sha256 4d506abba365  469762048 bytes
+  system  vega/system.yaml        sha256 ba8f34b44573  1366 bytes
+evidence: e9

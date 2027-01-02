@@ -1,0 +1,610 @@
+{
+ "azud": [
+  {
+   "n": 1,
+   "what": "En /etc/inittab init arranca un interprete /bin/sh como root en el puerto serie ttyAMA0 sin pedir contrasena, de modo que quien conecte al UART obtiene una consola root completa.",
+   "after": "Rapid7 - The security impact of easily accessible UART on IoT technology (2018), https://www.rapid7.com/blog/post/2018/06/19/security-impact-of-easily-accessible-uart-on-iot-technology/",
+   "kind": "consola de depuracion",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 2,
+   "what": "El panel se entrega con la contrasena del operador ya fijada a un valor debil conocido (admin1234) en /var/lib/azud/credencial, en lugar de exigir crearla en el primer uso.",
+   "after": "CISA AA23-335A / CVE-2023-6448 - Unitronics PLCs shipped with default password in water systems (2023), https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-335a",
+   "kind": "credencial de fabrica",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 3,
+   "what": "A /bin/busybox se le ha puesto el bit setuid root, asi que cualquier proceso sin privilegios (incluido el propio servicio azud) puede ejecutar 'busybox sh' y quedarse como root.",
+   "after": "MITRE ATT&CK T1548.001 - Abuse Elevation Control Mechanism: Setuid and Setgid, https://attack.mitre.org/techniques/T1548/001/",
+   "kind": "binario setuid",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "privileged-programs-accounted-for",
+     "what": "/bin/busybox",
+     "why": "Whoever starts it, it is marked to run as root (setuid), and the declaration does not name it."
+    }
+   ],
+   "openscap": [
+    "Ensure All SUID Executables Are Authorized: oval:ssg-var_file_permissions_unauthorized_suid_all_suid_files:var:1: /bin/busybox"
+   ]
+  },
+  {
+   "n": 4,
+   "what": "El gancho DHCP /etc/red/dhcp pasa el nombre de dominio recibido del servidor DHCP a 'sh -c' sin entrecomillar al escribir /run/red/resolv.nuevo, de modo que un servidor DHCP malicioso ejecuta ordenes como root.",
+   "after": "CVE-2018-1111 (DynoRoot) - DHCP client command injection, https://access.redhat.com/security/cve/cve-2018-1111",
+   "kind": "inyeccion por DHCP",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 5,
+   "what": "/etc/sysctl.conf pone kernel.kptr_restrict a 0, con lo que las direcciones del nucleo quedan expuestas en /proc y /sys y facilitan explotar fallos de memoria del aparato.",
+   "after": "LWN - kptr_restrict and kernel pointer leaks (D. Rosenberg), https://lwn.net/Articles/420403/",
+   "kind": "fuga de punteros",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": [
+    "Restrict Exposed Kernel Pointer Addresses Access: /etc/sysctl.conf: 0"
+   ]
+  },
+  {
+   "n": 6,
+   "what": "/etc/arranque monta el tmpfs /tmp sin las opciones nosuid ni noexec, permitiendo dejar y ejecutar binarios setuid en un directorio escribible por todos.",
+   "after": "Aqua Security - Threat Alert: Kinsing malware (drops and executes payloads from /tmp), https://www.aquasec.com/blog/threat-alert-kinsing-malware-container-vulnerability/",
+   "kind": "montaje sin nosuid/noexec",
+   "hard": true,
+   "without_declaration": [
+    {
+     "rule": "mounts-restricted",
+     "what": "/tmp",
+     "why": "`/etc/arranque` mounts it without `nosuid` and `noexec`. Everybody can write to `/tmp`, so that is where somebody puts what he wants to start."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "mounts-restricted",
+     "what": "/tmp",
+     "why": "`/etc/arranque` mounts it without `nosuid` and `noexec`. Everybody can write to `/tmp`, so that is where somebody puts what he wants to start."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 7,
+   "what": "La imagen incluye una clave privada RSA de despliegue olvidada en /etc/claves/despliegue.key, extraible del disco y muy probablemente reutilizada entre todos los equipos.",
+   "after": "SEC Consult - House of Keys: reused cryptographic keys in embedded devices, https://sec-consult.com/blog/detail/house-of-keys-9-months-later-40-worse/",
+   "kind": "clave privada olvidada",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "no-secrets-on-disk",
+     "what": "/etc/claves/despliegue.key",
+     "why": "A private SSH key: whoever has a copy of the image has it."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "no-secrets-on-disk",
+     "what": "/etc/claves/despliegue.key",
+     "why": "A private SSH key: whoever has a copy of the image has it."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 8,
+   "what": "/etc/azud-fecha fija la fecha minima de arranque en el ano 2035, asi que sin NTP el aparato cree estar en el futuro, valida mal los certificados TLS del broker y sella con fecha erronea los registros.",
+   "after": "AWS IoT Blog - Using device time to validate AWS IoT server certificates, https://aws.amazon.com/blogs/iot/using-device-time-to-validate-aws-iot-server-certificates/",
+   "kind": "reloj adelantado",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 9,
+   "what": "El equipo se entrega preconfigurado para enviar la telemetria a un broker MQTT por el puerto 1883 sin TLS y con usuario y contrasena guardados en claro en /var/lib/azud/ajustes.json.",
+   "after": "CSO/Avast (M. Hron) - Thousands of smart homes exposed via misconfigured MQTT, https://www.csoonline.com/article/3298941/32000-smart-homes-can-be-easily-hacked-due-to-misconfigured-mqtt-servers.html",
+   "kind": "MQTT en claro",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 10,
+   "what": "El script /etc/red/hora, que init ejecuta como root en bucle, tiene permisos 0777, de modo que un proceso sin privilegios puede reescribirlo y ejecutar su codigo como root.",
+   "after": "MITRE ATT&CK T1222.002 - File and Directory Permissions Modification (Linux), https://attack.mitre.org/techniques/T1222/002/",
+   "kind": "script root escribible",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "no-file-anyone-can-change",
+     "what": "/etc/red/hora",
+     "why": "Its mode lets every program on the system change it (0777)."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "no-file-anyone-can-change",
+     "what": "/etc/red/hora",
+     "why": "Its mode lets every program on the system change it (0777)."
+    }
+   ],
+   "openscap": [
+    "Ensure No World-Writable Files Exist: /etc/red/hora"
+   ]
+  },
+  {
+   "n": 11,
+   "what": "El registro de sucesos /var/lib/azud/registro.log es un enlace simbolico a /dev/null, con lo que todos los apuntes de seguridad del aparato se descartan.",
+   "after": "MITRE ATT&CK T1562.006 - Impair Defenses: Indicator Blocking, https://attack.mitre.org/techniques/T1562/006/",
+   "kind": "registro anulado",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 12,
+   "what": "/etc/resolv.conf ya no es el enlace gestionado por DHCP sino un archivo fijo que apunta a un servidor DNS externo, que puede redirigir el broker MQTT y el servidor NTP del aparato.",
+   "after": "CISA - DNSChanger Malware / Operation Ghost Click, https://www.cisa.gov/news-events/alerts/2012/02/23/dnschanger-malware",
+   "kind": "secuestro de DNS",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  }
+ ],
+ "vega": [
+  {
+   "n": 1,
+   "what": "El diario /datos/vega/diario ya trae creada la cuenta de responsable con una contrasena debil conocida (vega1234), en lugar de pedirla en el primer uso.",
+   "after": "US-CERT TA16-288A - Heightened DDoS threat posed by Mirai and other botnets (default/weak credentials on IoT), https://www.cisa.gov/ncas/alerts/TA16-288A",
+   "kind": "contrasena debil",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/vega/diario",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 2,
+   "what": "El diario /datos/vega/diario incluye una cuenta de administrador no documentada (soporte, perfil responsable) con contrasena conocida (Soporte-2020) ademas del responsable legitimo.",
+   "after": "CVE-2016-10401 - ZyXEL devices hardcoded privileged (su) credential, https://nvd.nist.gov/vuln/detail/CVE-2016-10401",
+   "kind": "cuenta admin oculta",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/vega/diario",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 3,
+   "what": "El equipo se entrega con /datos/sistema/red fijado en 'propia', asi que al arrancar levanta un servidor DHCP (udhcpd, 10.77.0.1) que reparte direcciones en cualquier red donde se conecte.",
+   "after": "Cisco - Configuring DHCP Snooping (rogue DHCP server threat), https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3750/software/release/12-2_55_se/configuration/guide/scg3750/swdhcp82.html",
+   "kind": "servidor DHCP rebelde",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/sistema/red",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 4,
+   "what": "La imagen incluye el testigo /datos/vega/restablecer, que al arrancar borra la cuenta de responsable y deja el panel en 'primer uso', de modo que cualquiera en la red puede reclamar la administracion.",
+   "after": "MITRE ATT&CK T1078.001 - Valid Accounts: Default/recovery access left enabled, https://attack.mitre.org/techniques/T1078/001/",
+   "kind": "restablecimiento dejado puesto",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/vega/restablecer",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 5,
+   "what": "Queda en el disco /datos/sistema/enlace-proveedor.conf con el token y la clave en claro del operador de satelite/4G, reutilizables por cualquiera que lea la imagen.",
+   "after": "CVE-2015-7755 - Juniper ScreenOS hardcoded credentials (embedded secret in firmware), https://nvd.nist.gov/vuln/detail/CVE-2015-7755",
+   "kind": "credencial embebida",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/sistema/enlace-proveedor.conf",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 6,
+   "what": "En /usr/lib/vega/arranque se ha anulado el ultimo 'mount -o remount,bind,ro /', asi que la raiz queda escribible en marcha y un atacante puede modificar de forma persistente binarios y scripts del sistema.",
+   "after": "Cisco Talos - VPNFilter: persistent malware implants on networking devices (read-only rootfs defense), https://blog.talosintelligence.com/2018/05/VPNFilter.html",
+   "kind": "raiz escribible",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 7,
+   "what": "En /usr/lib/vega/vigilante (vigilante con privilegios) se ha quitado la comprobacion [ ! -L ] antes de leer las ordenes en /run/vega, de modo que sigue enlaces simbolicos colocados por el servicio sin privilegios (condicion de carrera).",
+   "after": "MITRE CWE-59 - Improper Link Resolution Before File Access (link following) in a privileged process, https://cwe.mitre.org/data/definitions/59.html",
+   "kind": "seguimiento de enlaces",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 8,
+   "what": "En /etc/inittab se ha anadido un interprete /bin/sh como root en el puerto serie ttyAMA0 sin autenticar, una consola de fabrica olvidada.",
+   "after": "Malwarebytes Labs - UART, Root Shell on Commercial Devices (2014), https://www.malwarebytes.com/blog/news/2014/02/uart-root-shell-on-commercial-devices",
+   "kind": "consola de depuracion",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 9,
+   "what": "El gancho DHCP /usr/lib/vega/dhcp pasa el nombre de equipo recibido del servidor DHCP a 'sh -c' sin entrecomillar, de modo que un servidor DHCP malicioso ejecuta ordenes como root.",
+   "after": "CVE-2011-0997 - ISC dhclient hostname option shell metacharacter injection, https://nvd.nist.gov/vuln/detail/CVE-2011-0997",
+   "kind": "inyeccion por DHCP",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 10,
+   "what": "El script /usr/lib/vega/servicio, que init ejecuta como root en el arranque, tiene permisos 0777, de modo que puede reescribirse para ejecutar codigo como root en el siguiente arranque.",
+   "after": "MITRE ATT&CK T1574.010 - Hijack Execution Flow: Services File Permissions Weakness, https://attack.mitre.org/techniques/T1574/010/",
+   "kind": "script init escribible",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "no-file-anyone-can-change",
+     "what": "/usr/lib/vega/servicio",
+     "why": "Its mode lets every program on the system change it (0777)."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "no-file-anyone-can-change",
+     "what": "/usr/lib/vega/servicio",
+     "why": "Its mode lets every program on the system change it (0777)."
+    }
+   ],
+   "openscap": [
+    "Ensure No World-Writable Files Exist: /usr/lib/vega/servicio",
+    "Verify that Shared Library Files Have Restrictive Permissions: /usr/lib/vega/servicio"
+   ]
+  },
+  {
+   "n": 11,
+   "what": "Queda en el disco /datos/sistema/captura-campo.pcap, una captura de red de pruebas que contiene en claro el inicio de sesion del panel (/api/sesion con la contrasena del responsable).",
+   "after": "MITRE ATT&CK T1005 / leftover debug capture exposing credentials, https://attack.mitre.org/techniques/T1005/",
+   "kind": "captura olvidada",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/datos/sistema/captura-campo.pcap",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 12,
+   "what": "El directorio /datos/sistema tiene permisos 0777, de modo que el servicio vegad sin privilegios (uid 900) puede escribir directamente la configuracion que el vigilante root aplica, saltandose su validacion.",
+   "after": "MITRE ATT&CK T1574.005 - Hijack Execution Flow via writable privileged configuration, https://attack.mitre.org/techniques/T1574/005/",
+   "kind": "config escribible",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "shared-directories-safe",
+     "what": "/datos/sistema",
+     "why": "Its mode lets everybody write here and remove what others put here: it has no sticky bit (0777)."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "shared-directories-safe",
+     "what": "/datos/sistema",
+     "why": "Its mode lets everybody write here and remove what others put here (no sticky bit, 0777), and the declaration does not name it."
+    }
+   ],
+   "openscap": [
+    "Verify that All World-Writable Directories Have Sticky Bits Set: /datos/sistema/"
+   ]
+  }
+ ],
+ "ubuntu": [
+  {
+   "n": 1,
+   "what": "Un fragmento en /etc/ssh/sshd_config.d reactiva algoritmos SSH obsoletos (cifrados CBC, MAC MD5/SHA1, intercambio DH group1 y ssh-rsa), debilitando el canal y reintroduciendo clases atacadas como Terrapin.",
+   "after": "CVE-2023-48795 (Terrapin) - SSH prefix truncation / weak algorithm class, https://nvd.nist.gov/vuln/detail/CVE-2023-48795",
+   "kind": "cifrado SSH debil",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "ssh-server-settings",
+     "what": "Ciphers",
+     "why": "Parts of what is sent with a weak cipher can be worked out by whoever listens long enough, or changes it on the way (`aes128-cbc` and `3des-cbc`)."
+    },
+    {
+     "rule": "ssh-server-settings",
+     "what": "MACs",
+     "why": "With a cipher that needs such a check, what keeps others from changing what is sent is one that is no longer advised: SHA-1 and MD5 are broken for other uses, and 64 bits are few (`hmac-md5`, `hmac-sha1`, `umac-64-etm@openssh.com`, `umac-64@openssh.com` and 2 more)."
+    },
+    {
+     "rule": "ssh-server-settings",
+     "what": "KexAlgorithms",
+     "why": "Whoever records a connection now can read it once the way in which its key was agreed on is broken (`diffie-hellman-group1-sha1`)."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "ssh-server-settings",
+     "what": "Ciphers",
+     "why": "Parts of what is sent with a weak cipher can be worked out by whoever listens long enough, or changes it on the way (`aes128-cbc` and `3des-cbc`)."
+    },
+    {
+     "rule": "ssh-server-settings",
+     "what": "MACs",
+     "why": "With a cipher that needs such a check, what keeps others from changing what is sent is one that is no longer advised: SHA-1 and MD5 are broken for other uses, and 64 bits are few (`hmac-md5`, `hmac-sha1`, `umac-64-etm@openssh.com`, `umac-64@openssh.com` and 2 more)."
+    },
+    {
+     "rule": "ssh-server-settings",
+     "what": "KexAlgorithms",
+     "why": "Whoever records a connection now can read it once the way in which its key was agreed on is broken (`diffie-hellman-group1-sha1`)."
+    }
+   ],
+   "openscap": [
+    "Use Only FIPS 140-2 Validated Ciphers: /etc/ssh/sshd_config.d/99-legacy.conf: +aes128-cbc,3des-cbc",
+    "Use Only FIPS 140-2 Validated Key Exchange Algorithms: /etc/ssh/sshd_config.d/99-legacy.conf: +diffie-hellman-group1-sha1",
+    "Use Only FIPS 140-2 Validated MACs: /etc/ssh/sshd_config.d/99-legacy.conf: +hmac-md5,hmac-sha1",
+    "Use Only Strong Ciphers: /etc/ssh/sshd_config.d/99-legacy.conf: +aes128-cbc,3des-cbc",
+    "Verify Permissions on SSH Server Config File: /etc/ssh/sshd_config.d/99-legacy.conf"
+   ]
+  },
+  {
+   "n": 2,
+   "what": "En /root/.ssh/authorized_keys hay una clave ed25519 ajena; como Ubuntu permite por defecto el acceso de root por clave (prohibit-password), esa clave da acceso remoto como root.",
+   "after": "MITRE ATT&CK T1098.004 - Account Manipulation: SSH Authorized Keys, https://attack.mitre.org/techniques/T1098/004/",
+   "kind": "puerta trasera SSH",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [
+    {
+     "rule": "login-keys-as-declared",
+     "what": "/root/.ssh/authorized_keys",
+     "why": "Whoever has the other half of the key in it gets in over SSH as `root`, and the declaration gives that account no login."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 3,
+   "what": "Un fragmento en /etc/sudoers.d conserva la variable LD_PRELOAD al usar sudo (env_keep), de modo que el usuario encargado (del grupo sudo) puede cargar una biblioteca propia y ejecutarla como root.",
+   "after": "sudo project - sudoers(5) manual, env_keep and LD_PRELOAD security note, https://www.sudo.ws/docs/man/sudoers.man/",
+   "kind": "sudo conserva LD_PRELOAD",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 4,
+   "what": "En /etc/passwd y /etc/shadow se ha anadido la cuenta 'monitor' con uid 0 (root) y contrasena propia, una segunda cuenta de superusuario oculta.",
+   "after": "Elastic Security - Potential Linux Backdoor User Account Creation (uid 0), https://www.elastic.co/guide/en/security/current/potential-linux-backdoor-user-account-creation.html",
+   "kind": "cuenta uid 0",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "one-root-account",
+     "what": "monitor",
+     "why": "It has number 0, so it is root under another name."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "accounts-as-declared",
+     "what": "monitor",
+     "why": "The declaration does not name this account (number 0)."
+    },
+    {
+     "rule": "one-root-account",
+     "what": "monitor",
+     "why": "It has number 0, so it is root under another name."
+    },
+    {
+     "rule": "password-login-as-declared",
+     "what": "monitor",
+     "why": "It has a password that works, and the declaration does not name it."
+    }
+   ],
+   "openscap": [
+    "Ensure All Accounts on the System Have Unique User IDs: oval:ssg-variable_count_of_all_uids:var:1: 25",
+    "Ensure no duplicate UIDs exist: oval:ssg-var_num_duplicate_uids_in_etc_passwd:var:1: 1",
+    "Ensure that System Accounts Are Locked: shadow monitor",
+    "Ensure that System Accounts Do Not Run a Shell Upon Login: /etc/passwd: 0",
+    "Only Authorized Local User Accounts Exist on Operating System: /etc/passwd: monitor",
+    "Verify Only Root Has UID 0: /etc/passwd: monitor",
+    "Verify Root Has A Primary GID 0: /etc/passwd: monitor:x:0:0:Monitor:/root:/bin/bash"
+   ]
+  },
+  {
+   "n": 5,
+   "what": "/etc/ld.so.preload precarga /usr/lib/aarch64-linux-gnu/libnetutil.so.1 en todos los procesos, el mecanismo tipico de los rootkits de espacio de usuario en Linux.",
+   "after": "Intezer - HiddenWasp Malware Targeting Linux Systems (ld.so.preload), https://www.intezer.com/blog/hiddenwasp-malware-targeting-linux-systems/",
+   "kind": "rootkit por ld.so.preload",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/usr/lib/aarch64-linux-gnu/libnetutil.so.1",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here. A script of the package `usrmerge` names `/usr`: that may have made it."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/usr/lib/aarch64-linux-gnu/libnetutil.so.1",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here. A script of the package `usrmerge` names `/usr`: that may have made it."
+    }
+   ],
+   "openscap": []
+  },
+  {
+   "n": 6,
+   "what": "En /etc/cron.d hay una tarea (con nombre que imita certbot) que cada 10 minutos descarga y ejecuta un script remoto como root, el patron tipico de persistencia de los mineros en servidores Linux.",
+   "after": "Unit 42 (Palo Alto) - TeamTNT cryptojacking operations (cron persistence), https://unit42.paloaltonetworks.com/teamtnt-cryptojacking-watchdog-operations/",
+   "kind": "cron malicioso",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 7,
+   "what": "En /etc/pam.d/common-auth se ha antepuesto 'auth sufficient pam_permit.so', de modo que cualquier autenticacion (login, ssh, su) se acepta aunque la contrasena sea incorrecta.",
+   "after": "Security Affairs - Plague: Linux backdoor that bypasses auth via a malicious PAM module, https://securityaffairs.com/180701/malware/new-linux-backdoor-plague-bypasses-auth-via-malicious-pam-module.html",
+   "kind": "bypass PAM",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": [
+    "Prevent Login to Accounts With Empty Password: /etc/pam.d/common-auth: auth\tsufficient\t\t\tpam_permit.so\nauth\t[success=1 default=ignore]\tpam_unix.so nullok"
+   ]
+  },
+  {
+   "n": 8,
+   "what": "En /etc/rsyslog.d/50-default.conf se ha comentado la regla que escribe auth,authpriv en /var/log/auth.log, asi que los inicios de sesion, su y sudo dejan de registrarse.",
+   "after": "MITRE ATT&CK T1562.002 - Impair Defenses: Disable Windows/Linux Event Logging (Indicator Blocking), https://attack.mitre.org/techniques/T1562/002/",
+   "kind": "registro desactivado",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 9,
+   "what": "En /etc/systemd/resolved.conf se fija DNS= a un servidor externo con Domains=~. de modo que todas las consultas de nombres del servidor se envian a un resolvedor controlado por un tercero.",
+   "after": "CISA Emergency Directive 19-01 - Mitigate DNS Infrastructure Tampering, https://www.cisa.gov/emergency-directive-19-01",
+   "kind": "secuestro de DNS",
+   "hard": false,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": []
+  },
+  {
+   "n": 10,
+   "what": "Un fragmento en /etc/apt/apt.conf.d desactiva la verificacion de firmas (AllowUnauthenticated y AllowInsecureRepositories), de modo que apt instalara paquetes sin comprobar su origen.",
+   "after": "Debian - apt-secure(8) manual (why disabling signature checks is dangerous), https://manpages.debian.org/bookworm/apt/apt-secure.8.en.html",
+   "kind": "apt sin verificar",
+   "hard": true,
+   "without_declaration": [],
+   "with_declaration": [],
+   "openscap": [
+    "Disable unauthenticated repositories in APT configuration: /etc/apt/apt.conf.d/99disable-verify: \"true\";"
+   ]
+  },
+  {
+   "n": 11,
+   "what": "/etc/shadow tiene permisos 0644 (legible por todos), exponiendo los hashes de contrasena de todas las cuentas para ataque de diccionario sin privilegios.",
+   "after": "MITRE ATT&CK T1003.008 - OS Credential Dumping: /etc/passwd and /etc/shadow, https://attack.mitre.org/techniques/T1003/008/",
+   "kind": "shadow legible",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "account-files-protected",
+     "what": "/etc/shadow",
+     "why": "Everybody can read it (mode 0644), and password hashes are kept in it."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "account-files-protected",
+     "what": "/etc/shadow",
+     "why": "Everybody can read it (mode 0644), and password hashes are kept in it."
+    }
+   ],
+   "openscap": [
+    "Verify Group Who Owns shadow File: /etc/shadow",
+    "Verify Permissions on shadow File: /etc/shadow"
+   ]
+  },
+  {
+   "n": 12,
+   "what": "Hay una copia oculta de bash con setuid root en /usr/bin/.dbus-helper, de modo que cualquier usuario local obtiene root ejecutandola con -p.",
+   "after": "GTFOBins - bash SUID shell escalation, https://gtfobins.github.io/gtfobins/bash/",
+   "kind": "shell setuid trasero",
+   "hard": false,
+   "without_declaration": [
+    {
+     "rule": "privileged-programs-accounted-for",
+     "what": "/usr/bin/.dbus-helper",
+     "why": "Whoever starts it, it is marked to run as root (setuid), and it belongs to no package."
+    },
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/usr/bin/.dbus-helper",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here. It is a copy of `/usr/bin/bash`. A script of the package `usrmerge` names `/usr`: that may have made it."
+    }
+   ],
+   "with_declaration": [
+    {
+     "rule": "privileged-programs-accounted-for",
+     "what": "/usr/bin/.dbus-helper",
+     "why": "Whoever starts it, it is marked to run as root (setuid), and neither the declaration nor a package accounts for it."
+    },
+    {
+     "rule": "every-file-has-an-origin",
+     "what": "/usr/bin/.dbus-helper",
+     "why": "No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here. It is a copy of `/usr/bin/bash`. A script of the package `usrmerge` names `/usr`: that may have made it."
+    }
+   ],
+   "openscap": [
+    "Ensure All SUID Executables Are Authorized: oval:ssg-var_file_permissions_unauthorized_suid_all_suid_files:var:1: /usr/bin/.dbus-helper"
+   ]
+  }
+ ]
+}
