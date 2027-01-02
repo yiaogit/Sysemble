@@ -138,8 +138,11 @@ def look(content, root, out):
             if instead.stdout.readline() != b"ready\n":
                 sys.exit("beside-openscap: no process stands in for the system")
             # Its list of mounts is there for this one program, and gone with it.
+            # It cannot write to the system either: it makes a package database
+            # where there is none, and that is there for whoever looks next.
             ended = subprocess.run(
                 ["unshare", "--mount", "sh", "-c",
+                 'mount --rbind "$2" "$2" && mount -o remount,bind,ro "$2" && '
                  'mount -t tmpfs -o size=64k tmpfs "$2/proc" && : >"$2/proc/mounts" && mount --bind "/proc/$1/mounts" "$2/proc/mounts" || exit 9\n'
                  'shift 2; exec "$@"', "-", str(instead.pid), root,
                  "timeout", str(LONGEST), "oscap", "xccdf", "eval", "--skip-validation", "--profile", "(all)", "--oval-results",
