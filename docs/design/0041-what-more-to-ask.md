@@ -105,7 +105,7 @@ SCAP Security Guide 0.1.83 里四份内容的并集，1,760 条，每条归到�
   1. **sudo**，照[它的手册](https://www.sudo.ws/docs/man/sudoers.man/)的次序：后写的盖过先写的；`@includedir` 里名字带点或以 `~` 结尾的不读；别名；`NOPASSWD:` 一直管到 `PASSWD:`；`Defaults !authenticate`；`exempt_group`；组换成组里的人。`ALL ALL=(ALL) ALL`（谁都行）也算。
   2. **doas**，照[它的手册](https://man.openbsd.org/doas.conf)：`nopass`；最后一条对得上的算；没有写命令就是什么都行。
   3. **等于 root 的组**：`docker`（[它自己的文档这样写](https://docs.docker.com/engine/install/linux-postinstall/)）、`incus-admin`（[同样](https://linuxcontainers.org/incus/docs/main/installing/)）、`lxd`、`disk`（盘上的 udev 规则把整块盘的设备文件给了它时）。组里有人，并且那个服务在盘上，才报。
-  4. **登录模块**里让 `su`、`sudo` 不问口令的那一行（`pam_wheel.so trust` 之类）。
+  4. **登录模块**里让 `su`、`sudo` 不问口令的那一行（`pam_wheel.so trust` 之类）；还有排在问口令前面、谁都放行的那一行（`auth sufficient pam_permit.so`），那样什么口令都进得去，[外人放的第 `ubuntu 7` 处](../experiments/2027-01-02-free-mistakes-practice.md)就是它。
 
   只放几条命令的，三种情形照样报：那个程序叫它做什么它就做什么（已经有一张表）；这个账户改得了那个程序、它所在的目录或它读的设置；参数里有 `*`（连空格和斜杠都算）。别的只在附注里列出“谁不用口令可以跑哪几条”。
 - **没有答案**：规则写在别的机器上（LDAP）；被包含的文件读不出来。polkit 的规则是一段程序，不算它的结果，附注写明没有读。
@@ -172,7 +172,7 @@ SCAP Security Guide 0.1.83 里四份内容的并集，1,760 条，每条归到�
 - **问**：开机和定时跑的脚本里，没有看到一处把网上取来的东西不验就拿去跑。
 - **坏了会怎样**：谁能改那个网址上的文件，谁就是所有机器的 root。[CVE-2026-92092](https://access.redhat.com/security/cve/CVE-2026-92092)：安装用的容器，启动脚本照设置里的网址取来脚本就跑，厂家评为“重要”。练习时 DietPi 每次开机、每天都这样做一遍。
 - **谁要求**：NIST SI-7(15)、CM-14、SI-7；IEC 62443-4-2 CR 3.4；CIS 2.7；EN 304 626 MI-SUVI。
-- **怎样答**：读脚本的那一部分已经把它拆成一条条命令，也记着哪些文件是取来的。要加的是认出“取来”和“跑”之间的几种连法：取的命令直接接给外壳；`eval "$(curl …)"`；取来的文件被 `source`、加上执行权限再跑、盖到一个程序上、写进闪存；`git pull` 以后跑里面的。中间有一步真的核对（`gpg --verify`、`openssl dgst -verify`、`minisign`、`usign`……），就不算。和程序从同一个地方取来的校验数，不算核对。
+- **怎样答**：读脚本的那一部分已经把它拆成一条条命令，也记着哪些文件是取来的。要加的是认出“取来”和“跑”之间的几种连法：取的命令直接接给外壳；`eval "$(curl …)"`；取来的文件被 `source`、加上执行权限再跑、盖到一个程序上、写进闪存；`git pull` 以后跑里面的。中间有一步真的核对（`gpg --verify`、`openssl dgst -verify`、`minisign`、`usign`……），就不算。**网上送来的字当命令跑，也归这里**：取地址的程序把对面给的名字、域名放进变量（`$hostname`、`$domain`……），脚本再把它接进 `sh -c`、`eval`；两个系统上外人都放过这一种（`azud 4`、`vega 9`），两边都没有认出。和程序从同一个地方取来的校验数，不算核对。
 - **没有答案**：文件名、网址要等跑起来才知道，又确实接到了“跑”上。小树上试过，现在这种写法已经让两条别的规则没有答案；有了这一条，那句“读不懂”就变成一个毛病。编译好的程序自己去取，看不见，标题只说脚本。
 - **怎样埋**：每种连法一处，放进抽签抽到的一个开机脚本和一个定时任务。
 - **误报**：取来的是数据（天气、时间、名单）不算，只看有没有走到“跑”。走软件包管理器的归 3.6。只有填了网址才会取的，写明“只在……时”。用 https 又核对证书的低一级：认得出对面是谁，认不出东西是谁做的。
@@ -243,7 +243,7 @@ SCAP Security Guide 0.1.83 里四份内容的并集，1,760 条，每条归到�
 
 ## 4. 已有的行里该补的（`rows-to-mend`）
 
-不是新种类，是现在的行看得不全。前六处和 `shared-directories-safe` 那一处在小树上试过，确实没有报；别的是读规则的代码看到的。
+不是新种类，是现在的行看得不全。前六处、`shared-directories-safe` 和 `library-paths-safe` 两处试过，确实没有报；别的是读规则的代码看到的。
 
 | 哪一行 | 现在 | 该补 |
 | --- | --- | --- |
@@ -256,6 +256,7 @@ SCAP Security Guide 0.1.83 里四份内容的并集，1,760 条，每条归到�
 | `password-hash-strong` | 只看已经有的口令 | 以后设的口令用哪种散列，写在 `login.defs`、登录模块、`libuser.conf` 里 |
 | `shared-directories-safe` | 看粘滞位，不看主人 | 主人是普通账户的，他删得掉里面别人的文件 |
 | `kernel-runtime-settings` | 没有管 `ip_unprivileged_port_start` | 设成 0，谁都能占 22 号端口，冒充 SSH |
+| `library-paths-safe` | 看 `/etc/ld.so.preload` 谁能改、里面点的库放的地方安不安全，不说那个库从哪里来 | 里面的库没有来历，就在这一条里报，写明“每个程序都会先加载它”（`ubuntu 5`：只有“没有人认领的文件”报了那个库，看不出它在做什么） |
 | `every-file-has-an-origin` | `/etc` 里没有包认领的设置片段不看 | 会以 root 生效的几种（`sudoers.d`、单元的片段、udev 规则、登录模块）算进来 |
 
 ## 5. 故意没有收的（`left-out`）
