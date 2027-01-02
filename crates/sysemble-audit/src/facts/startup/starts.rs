@@ -9,8 +9,8 @@
 //! stands in it, and its commands are among all the others.
 
 use super::systemd::Conditions;
-use super::{is_wrapped, shell, Started, Startup};
-use crate::text::{sentence, shown};
+use super::{are_names, is_wrapped, shell, Started, Startup};
+use crate::text::{counted, listed, sentence, shown};
 use crate::tree::{name, split};
 
 /// Commands that speak of a program without starting it.
@@ -252,6 +252,63 @@ fn in_words(all: &[String]) -> String {
 }
 
 impl Startup {
+    /// What the start comes to and nobody can look at here, in a sentence: commands
+    /// of which only the running system knows the program, `"$tool" start`, and
+    /// files that a shell is given to go through, `. "$dir/more"`. A program in a
+    /// directory that is not known has its name all the same: `$dir/tool`.
+    pub fn without_a_name(&self) -> Option<String> {
+        const GO_THROUGH: [&str; 8] = [
+            ".",
+            "source",
+            "sh",
+            "ash",
+            "bash",
+            "dash",
+            "ksh",
+            "run-parts",
+        ];
+        let is_open = |word: &[u8]| word.contains(&shell::MARK);
+        let has_none = |one: &&Started| {
+            let words = one.with_marks();
+            let named = words.iter().zip(are_names(words));
+            // `nice -n 5 x`, `timeout 30 x`
+            let is_a_number = |word: &[u8]| word.iter().all(u8::is_ascii_digit);
+            let mut own = named
+                .filter(|(word, is_a_name)| !is_a_name && !is_wrapped(word) && !is_a_number(word));
+            let Some((program, _)) = own.next() else {
+                return false;
+            };
+            // What stands in `sh -c "…"` is among the commands by itself.
+            let is_a_text = words
+                .iter()
+                .any(|word| word.starts_with(b"-") && word.ends_with(b"c"));
+            let goes_through = GO_THROUGH.iter().any(|own| own.as_bytes() == name(program));
+            let of_a_file = goes_through && !is_a_text;
+            let of_none = one.program.is_none() && is_open(name(program));
+            of_none || of_a_file && own.next().is_some_and(|(file, _)| is_open(file))
+        };
+        let on_the_way = self.started.iter().filter(|one| one.when.on_the_way_up());
+        let called = on_the_way.filter(|one| !one.uncalled);
+        let mut all: Vec<String> = Vec::new();
+        for one in called.filter(has_none) {
+            let says = format!("{}` in `{}", shown(&one.line()), shown(&one.by));
+            if !all.contains(&says) {
+                all.push(says);
+            }
+        }
+        let (whose, those) = match all.len() {
+            0 => return None,
+            1 => ("whose name is", "that starts"),
+            _ => ("whose names are", "those start"),
+        };
+        Some(format!(
+            "the start comes to {} {whose} only known once the system runs, and what {those} was \
+             not looked at: {}",
+            counted(all.len(), "command or file", "commands or files"),
+            listed(&all, 3)
+        ))
+    }
+
     /// Whether a file that is started is a script which was read, and has the name
     /// of a program only because it starts that one: `/etc/init.d/x`. Where
     /// programs lie a script is one of them.

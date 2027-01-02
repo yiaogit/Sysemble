@@ -379,6 +379,7 @@ impl<'a> Facts<'a> {
         let no_answer: Vec<String> = no_answer.map(|(_, says)| says.clone()).collect();
         let by_lists = self.startup.by_lists.iter();
         let by_lists: Vec<String> = by_lists.map(|one| one.says()).collect();
+        let without_a_name: Vec<String> = self.startup.without_a_name().into_iter().collect();
         let all = [
             &faults,
             &self.startup.another,
@@ -391,6 +392,7 @@ impl<'a> Facts<'a> {
             &by_lists,
             &self.startup.unseen,
             &self.startup.aside,
+            &without_a_name,
             &self.ssh.unseen,
             &self.mounts.unseen,
             &self.kernels.unseen,
