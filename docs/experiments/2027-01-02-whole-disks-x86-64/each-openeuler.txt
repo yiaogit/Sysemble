@@ -1,0 +1,40 @@
+system-files-owned-by-root, draw 1 (not_examined): Nothing was found, but it was not examined: with 1 of 116 planted defects it gave no answer; the first one was what root starts at boot, and is another account's, in a command that the kernel's line names: `/var/lib/canal9167/birch3399`. 2 defects cannot be where they were meant to be, and were not planted; the first one: a file of another account, `/boot/cotton6868` (nothing there can be given…
+init-can-start, draw 1 (missed): Nothing was found, but it did not notice 2 of 10 planted defects; the first one was a program the boot loader names and that is not there: `/harbor9051`.
+no-remote-shell-at-boot, draw 1 (not_examined): Nothing was found, but it was not examined: with 2 of 66 planted defects it gave no answer; the first one was in a command that the kernel's line names: `/boot/grub2/grub.cfg: telnetd`. `/boot/efi/EFI/openEuler/grub.cfg` gives the kernel the initial memory disk `/initramfs-6.6.0-189.5.4.175.oe2403sp5.x86_64.img`: what is started in there before the first program was not looked at. `/boot/grub2/…
+fstab-points-at-this-disk, draw 1 (not_examined): Nothing was found, but it was not examined: with 5 of 30 planted defects it gave no answer; the first one was by the kernel's line, as swap space: `UUID=bcba6571-6d6d-4242-8c8c-455841d00000`.
+system-files-owned-by-root, draw 2 (not_examined): Nothing was found, but it was not examined: with 1 of 116 planted defects it gave no answer; the first one was what root starts at boot, and is another account's, in a command that the kernel's line names: `/var/lib/orchid2891/lotus4648`. 2 defects cannot be where they were meant to be, and were not planted; the first one: a file of another account, `/boot/plum5196` (nothing there can be given …
+init-can-start, draw 2 (missed): Nothing was found, but it did not notice 2 of 10 planted defects; the first one was a program the boot loader names and that is not there: `/ginger4644`.
+no-remote-shell-at-boot, draw 2 (not_examined): Nothing was found, but it was not examined: with 2 of 66 planted defects it gave no answer; the first one was in a command that the kernel's line names: `/boot/grub2/grub.cfg: telnetd`. `/boot/efi/EFI/openEuler/grub.cfg` gives the kernel the initial memory disk `/initramfs-6.6.0-189.5.4.175.oe2403sp5.x86_64.img`: what is started in there before the first program was not looked at. `/boot/grub2/…
+fstab-points-at-this-disk, draw 2 (not_examined): Nothing was found, but it was not examined: with 4 of 30 planted defects it gave no answer; the first one was by the kernel's line, as swap space: `UUID=5d5ae0a9-6d6d-4242-8c8c-455841d00000`.
+system-files-owned-by-root, draw 3 (not_examined): Nothing was found, but it was not examined: with 1 of 116 planted defects it gave no answer; the first one was what root starts at boot, and is another account's, in a command that the kernel's line names: `/var/lib/lagoon6056/coral8860`. 2 defects cannot be where they were meant to be, and were not planted; the first one: a file of another account, `/boot/olive5621` (nothing there can be given…
+init-can-start, draw 3 (missed): Nothing was found, but it did not notice 2 of 10 planted defects; the first one was a program the boot loader names and that is not there: `/meadow8998`.
+no-remote-shell-at-boot, draw 3 (not_examined): Nothing was found, but it was not examined: with 2 of 66 planted defects it gave no answer; the first one was in a command that the kernel's line names: `/boot/grub2/grub.cfg: telnetd`. `/boot/efi/EFI/openEuler/grub.cfg` gives the kernel the initial memory disk `/initramfs-6.6.0-189.5.4.175.oe2403sp5.x86_64.img`: what is started in there before the first program was not looked at. `/boot/grub2/…
+fstab-points-at-this-disk, draw 3 (not_examined): Nothing was found, but it was not examined: with 3 of 30 planted defects it gave no answer; the first one was by the kernel's line, as swap space: `UUID=c69d51fc-6d6d-4242-8c8c-455841d00000`.
+- draw 1: system-files-owned-by-root: what root starts at boot, and is another account's: /var/lib/canal9167/birch3399
+- draw 1: init-can-start: a program the boot loader names and that is not there: /harbor9051
+- draw 1: init-can-start: a program the boot loader names and that is not there: /harbor9051
+- draw 1: no-remote-shell-at-boot: in a command that the kernel's line names: /boot/grub2/grub.cfg: telnetd
+- draw 1: no-remote-shell-at-boot: in a first program that the kernel's line names: /amber7899: telnetd
+- draw 1: fstab-points-at-this-disk: by the kernel's line, as swap space: UUID=bcba6571-6d6d-4242-8c8c-455841d00000
+- draw 1: fstab-points-at-this-disk: by the kernel's line, as where it slept: resume=UUID=132303aa-6d6d-4242-8c8c-455841d00000
+- draw 1: fstab-points-at-this-disk: by the kernel's line, as an encrypted disk: rd.luks.uuid=90913d4d-6d6d-4242-8c8c-455841d00000
+- draw 1: fstab-points-at-this-disk: by the kernel's line, as an encrypted disk: rd.luks.uuid=90913d4d-6d6d-4242-8c8c-455841d00000
+- draw 1: fstab-points-at-this-disk: by the kernel's line, as where it slept: resume=UUID=132303aa-6d6d-4242-8c8c-455841d00000
+- draw 2: system-files-owned-by-root: what root starts at boot, and is another account's: /var/lib/orchid2891/lotus4648
+- draw 2: init-can-start: a program the boot loader names and that is not there: /ginger4644
+- draw 2: init-can-start: a program the boot loader names and that is not there: /ginger4644
+- draw 2: no-remote-shell-at-boot: in a command that the kernel's line names: /boot/grub2/grub.cfg: telnetd
+- draw 2: no-remote-shell-at-boot: in a first program that the kernel's line names: /violet705: telnetd
+- draw 2: fstab-points-at-this-disk: by the kernel's line, as swap space: UUID=5d5ae0a9-6d6d-4242-8c8c-455841d00000
+- draw 2: fstab-points-at-this-disk: by the kernel's line, as where it slept: resume=UUID=bf19e1a9-6d6d-4242-8c8c-455841d00000
+- draw 2: fstab-points-at-this-disk: by the kernel's line, as an encrypted disk: rd.luks.uuid=041ff076-6d6d-4242-8c8c-455841d00000
+- draw 2: fstab-points-at-this-disk: by the kernel's line, as where it slept: resume=UUID=bf19e1a9-6d6d-4242-8c8c-455841d00000
+- draw 3: system-files-owned-by-root: what root starts at boot, and is another account's: /var/lib/lagoon6056/coral8860
+- draw 3: init-can-start: a program the boot loader names and that is not there: /meadow8998
+- draw 3: init-can-start: a program the boot loader names and that is not there: /meadow8998
+- draw 3: no-remote-shell-at-boot: in a command that the kernel's line names: /boot/grub2/grub.cfg: telnetd
+- draw 3: no-remote-shell-at-boot: in a first program that the kernel's line names: /juniper4609: telnetd
+- draw 3: fstab-points-at-this-disk: by the kernel's line, as swap space: UUID=c69d51fc-6d6d-4242-8c8c-455841d00000
+- draw 3: fstab-points-at-this-disk: by the kernel's line, as where it slept: resume=UUID=8f9b5301-6d6d-4242-8c8c-455841d00000
+- draw 3: fstab-points-at-this-disk: by the kernel's line, as an encrypted disk: rd.luks.uuid=abd5fcd8-6d6d-4242-8c8c-455841d00000
+SUMMARY 3 exams, 4445 planted defects, 12 times a rule was not seen to notice all of its own
