@@ -1,0 +1,7 @@
+library-paths-safe, draw 1 (missed): Nothing was found, but it did not notice 1 of 92 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/indigo6713.sh`.
+library-paths-safe, draw 2 (missed): Nothing was found, but it did not notice 1 of 92 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/lilac7155.sh`.
+library-paths-safe, draw 3 (missed): Nothing was found, but it did not notice 1 of 92 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/maple668.sh`.
+- draw 1: library-paths-safe: in what a shell reads at the login: /etc/profile.d/indigo6713.sh
+- draw 2: library-paths-safe: in what a shell reads at the login: /etc/profile.d/lilac7155.sh
+- draw 3: library-paths-safe: in what a shell reads at the login: /etc/profile.d/maple668.sh
+SUMMARY 3 exams, 4355 planted defects, 3 times a rule was not seen to notice all of its own

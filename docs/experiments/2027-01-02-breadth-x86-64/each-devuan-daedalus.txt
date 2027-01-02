@@ -1,0 +1,7 @@
+library-paths-safe, draw 1 (missed): Nothing was found, but it did not notice 1 of 91 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/jasper8146.sh`.
+library-paths-safe, draw 2 (missed): Nothing was found, but it did not notice 1 of 91 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/otter5953.sh`.
+library-paths-safe, draw 3 (missed): Nothing was found, but it did not notice 1 of 91 planted defects; the first one was in what a shell reads at the login: `/etc/profile.d/jasper6315.sh`.
+- draw 1: library-paths-safe: in what a shell reads at the login: /etc/profile.d/jasper8146.sh
+- draw 2: library-paths-safe: in what a shell reads at the login: /etc/profile.d/otter5953.sh
+- draw 3: library-paths-safe: in what a shell reads at the login: /etc/profile.d/jasper6315.sh
+SUMMARY 3 exams, 4317 planted defects, 3 times a rule was not seen to notice all of its own
