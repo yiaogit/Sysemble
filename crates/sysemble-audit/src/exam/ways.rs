@@ -389,9 +389,15 @@ impl Examiner<'_> {
         let plans = fitting.map(|one| {
             let (_, what, start) = self.about(&one.how, one.what, "", draw);
             let free = Arc::clone(&free);
+            let lines = one.how.files.iter().map(|(.., says)| *says);
+            let keys: Vec<&str> = lines.flat_map(super::hardened::keys_in).collect();
+            let untold = self.untold(&keys);
             let put = move |soil: &super::soil::Soil| {
                 match one.rule {
-                    TOLD => super::hardened::a_kernel(soil)?,
+                    TOLD => {
+                        super::hardened::a_kernel(soil)?;
+                        untold(soil)?;
+                    }
                     DRIVERS => free(soil)?,
                     _ => {}
                 }
@@ -513,9 +519,10 @@ impl Examiner<'_> {
                 // they are shown.
                 let is_shown = files().any(|(.., says)| says.contains(" none bind"));
                 let is_open = !self.fstab_has("/srv") && !self.is_mounted_elsewhere("/srv");
+                let is_last = is_in("BOOT") && self.is_mounted_first(way.what);
                 (!is_shown || is_open)
                     && self.is_itself(way.what)
-                    && !self.is_mounted_elsewhere(way.what)
+                    && (is_last || !self.is_mounted_elsewhere(way.what))
                     && !(comes_last && self.fstab_has(way.what))
             }
             // Where root may log in with a password this is as declared.

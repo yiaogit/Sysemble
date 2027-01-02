@@ -622,7 +622,7 @@ pub(crate) const PLANTED: &[Planted] = &[
     by(MOUNTS, "/usr/lib/systemd/system/tmp.mount", &["in a unit that mounts", "in a file dropped in beside a unit that mounts"]),
     by(MOUNTS, "home.mount、var.mount", &["in a unit where the administrator keeps his", "in a unit that mounts when somebody goes there"]),
     by(MOUNTS, "/boot/grub/grub.cfg", &["by the kernel's line, as one mount more", "by the kernel's line, in memory"]),
-    by(MOUNTS, "/etc/init.d/*、/lib/preinit/*", &["by a command at boot"]),
+    by(MOUNTS, "/etc/init.d/*、/lib/preinit/*", &["by a command at boot", "in the command of a script that mounts it"]),
     by(MOUNTS, "/etc/config/fstab", &["in OpenWrt's own list of mounts"]),
     by(MOUNTS, "绑定挂载", &["as another directory"]),
     by(MOUNTS, "只写了一部分的", &["in the list of mounts"]),
@@ -928,7 +928,8 @@ mod tests {
 
     use super::super::answer::{noticed, Of, RealPaths, Written};
     use super::super::fixtures::{
-        kinds_and_paths, not_noticed, systems, with_local_libraries, with_musl,
+        kinds_and_paths, not_noticed, systems, with_a_script_of_its_own, with_local_libraries,
+        with_musl,
     };
     use super::super::gaps;
     use super::super::ground::Ground;
@@ -1312,6 +1313,7 @@ mod tests {
         all.push(("with every source of accounts", with_all_sources()));
         all.push(("musl", with_musl()));
         all.push(("with libraries of its own", with_local_libraries()));
+        all.push(("with a script of its own", with_a_script_of_its_own()));
         let mut wrong = Vec::new();
         for rule in super::super::RULES {
             let rows = || PLANTED.iter().filter(|one| one.rule == rule.id);

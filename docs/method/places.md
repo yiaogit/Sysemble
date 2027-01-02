@@ -749,7 +749,7 @@
 | home.mount、var.mount、var-tmp.mount、srv.mount、boot.mount、run-lock.mount 等单元，含 .automount | 同上 | 埋了：“in a unit where the administrator keeps his”、“in a unit that mounts when somebody goes there” |
 | systemd-gpt-auto-generator 自己挂的 /home、/srv、/var、/var/tmp、/boot、/efi | 哪个文件里都没有写，按分区类型就挂上了：最容易漏 | 没有埋，还没有做到：有的系统照分区表里写的用途自己去挂，哪个文件里都没有写：规则还没有学会看分区表，也还没有说。 |
 | /boot/grub/grub.cfg、/boot/grub2/grub.cfg、/boot/grub2/grubenv（kernelopts=）、/boot/loader/entries/\*.conf、/efi/loader/entries/\*.conf、/boot/firmware/cmdline.txt、/boot/limine/limine.conf、/boot/extlinux/extlinux.conf、/boot/syslinux/\*.cfg、/boot/uEnv.txt、/etc/kernel/cmdline、\*.efi 里的 .cmdline、\*.efi.extra.d/\*.addon.efi、/loader/addons/\*.addon.efi | systemd.mount-extra=、rootflags=、mount.usrflags=、systemd.volatile= | 埋了一部分：“by the kernel's line, as one mount more”、“by the kernel's line, in memory”。没有埋的：rootflags= 和 mount.usrflags= 说的是根和 /usr，这两处不在表里。 |
-| /etc/init.d/\*、/lib/preinit/\*、/etc/rc.local、/etc/local.d/\*、/etc/inittab 里的 mount | mount -t tmpfs tmpfs /tmp，没有 -o nosuid,nodev | 埋了：“by a command at boot” |
+| /etc/init.d/\*、/lib/preinit/\*、/etc/rc.local、/etc/local.d/\*、/etc/inittab 里的 mount | mount -t tmpfs tmpfs /tmp，没有 -o nosuid,nodev | 埋了：“by a command at boot”、“in the command of a script that mounts it” |
 | 第一个程序自己挂的 | 选项编在程序里，哪个文件都看不到 | 没有埋，盘上看不出来：选项编在程序里，盘上哪个文件都没有写。 |
 | ESP 或 /boot 上的 /loader/credentials/\*.cred、/EFI/Linux/\*.efi.extra.d/\*.cred；/etc/credstore/\*、/usr/lib/credstore/\* | 凭据 fstab.extra 里的挂载 | 没有埋，不算错：/etc/credstore 里的，要服务自己写明才拿得到（systemd 的说明书，System and Service Credentials 一页）；开机时把它们变成单元、变成挂载的那几个程序，拿的是启动分区或固件交进来的。启动分区上的 .cred 是加密的，盘上读不出里面写了什么。规则见到就回答“没有答案”，写出是哪个文件。 |
 | /etc/config/fstab | OpenWrt 的挂载表 | 埋了：“in OpenWrt's own list of mounts” |

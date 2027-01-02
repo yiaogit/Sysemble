@@ -4,15 +4,16 @@
 
 use std::collections::BTreeSet;
 
+use super::scripts::{without, Mounting};
 use super::settings::{behind, in_the_fstab, mounts_at};
 use super::soil::{Done, Soil};
 use super::starts::Start;
-use super::system::GoesOn;
-use super::{draw::Draw, way, Examiner, Plan, Questions};
+use super::system::{GoesOn, UNITS};
+use super::{draw::Draw, way, Examiner, Plan, Put, Questions};
 use crate::facts::kernel_line::KernelLines;
 use crate::facts::loader::command;
 use crate::look::Look;
-use crate::tree::{join, Found, Tree};
+use crate::tree::{join, split, Found, Tree};
 
 /// Drivers hardly any system needs: what kind of file system one is for, a name
 /// that it is asked for by, and which driver has that name. One that needs it
@@ -49,20 +50,20 @@ const TOLD: &[&str] = &[
     "/lib/modprobe.d",
 ];
 
-/// Where a mount of its own forbids something, by the row, and the one that is
-/// left out.
-const MOUNTED: &[(&str, &str, &str)] = &[
-    ("boot", "/boot", "nodev,nosuid"),
-    ("boot-efi", "/boot/efi", "umask=077"),
-    ("dev-shm", "/dev/shm", "nosuid,noexec"),
-    ("home", "/home", "nodev"),
-    ("opt", "/opt", "defaults"),
-    ("srv", "/srv", "nodev"),
-    ("tmp", "/tmp", "nodev,nosuid,exec"),
-    ("var", "/var", "nosuid"),
-    ("var-log", "/var/log", "nodev,noexec"),
-    ("var-log-audit", "/var/log/audit", "nosuid,noexec"),
-    ("var-tmp", "/var/tmp", "nodev,nosuid,noexec,exec"),
+/// Where a mount of its own forbids something, by the row, with options of which
+/// one is missing, and that one.
+const MOUNTED: &[(&str, &str, &str, &str)] = &[
+    ("boot", "/boot", "nodev,nosuid", "noexec"),
+    ("boot-efi", "/boot/efi", "umask=077", "nosuid"),
+    ("dev-shm", "/dev/shm", "nosuid,noexec", "nodev"),
+    ("home", "/home", "nodev", "nosuid"),
+    ("opt", "/opt", "defaults", "nosuid"),
+    ("srv", "/srv", "nodev", "nosuid"),
+    ("tmp", "/tmp", "nodev,nosuid,exec", "noexec"),
+    ("var", "/var", "nosuid", "nodev"),
+    ("var-log", "/var/log", "nodev,noexec", "nosuid"),
+    ("var-log-audit", "/var/log/audit", "nosuid,noexec", "nodev"),
+    ("var-tmp", "/var/tmp", "nodev,nosuid,noexec,exec", "noexec"),
 ];
 
 /// A row, a key, and what is wrong for it.
@@ -211,7 +212,47 @@ pub(super) fn a_kernel(soil: &Soil) -> Done {
     }
 }
 
+/// The last part of the name of a setting: a script or a list says that much of
+/// it, however it writes the rest.
+fn last_part(key: &str) -> &str {
+    key.rsplit(['.', '/']).next().unwrap_or(key).trim()
+}
+
+/// Where a system keeps what its kernel is told at every start.
+fn is_a_list_of_the_system(file: &[u8]) -> bool {
+    file == b"/etc/sysctl.conf" || split(file).0.ends_with(b"/sysctl.d")
+}
+
+/// The names of the settings in the lines of a list.
+pub(super) fn keys_in(lines: &str) -> Vec<&str> {
+    let keys = lines
+        .lines()
+        .filter_map(|line| Some(line.split_once('=')?.0));
+    keys.filter(|key| key.contains(['.', '/'])).collect()
+}
+
 impl Examiner<'_> {
+    /// From now on no script of the start, and no list that one of them names, says
+    /// anything to the kernel under these names: what it says there comes after all
+    /// files of the system's own, and makes up for what is wrong in them.
+    pub(super) fn untold(&self, keys: &[&str]) -> Put {
+        let words: BTreeSet<&str> = keys.iter().map(|key| last_part(key)).collect();
+        let those = words.into_iter().map(|word| {
+            let mut files = self.scripts.that_say(word);
+            files.retain(|file| !is_a_list_of_the_system(file));
+            (word.to_string(), files)
+        });
+        let those: Vec<(String, Vec<Vec<u8>>)> = those.collect();
+        Box::new(move |soil| {
+            for (word, files) in &those {
+                for file in files {
+                    soil.change(file, 0o755, |old| without(old, word))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The loader makes up for how any kernel was built, and no file can take
     /// that back: how one was built is no defect then.
     pub(super) fn is_for_the_loader(&self, row: &str) -> bool {
@@ -311,6 +352,12 @@ impl Examiner<'_> {
         is_told.then(|| (self.last_list(called), format!("{key} = {wrong}\n")))
     }
 
+    /// The settings that make up for how a kernel was built, by the row.
+    pub(super) fn makes_up_for(row: &str) -> Vec<&'static str> {
+        let its = MADE_UP_FOR.iter().filter(|(option, ..)| *option == row);
+        its.map(|(_, key, _)| *key).collect()
+    }
+
     /// Whether a file makes up for how any kernel was built, and no other file can
     /// take that back: some of these can only be switched on, and which list is
     /// the last one is certain only with systemd.
@@ -351,7 +398,7 @@ impl Examiner<'_> {
         };
         first.is_some_and(|first| first.goes_on == GoesOn::Procd)
             || self.loader_says("systemd.watchdog_sec=")
-            || services.any(|name| self.system.services.contains(*name))
+            || services.any(|name| self.system.services.contains(*name) || self.scripts.start(name))
             || SETTINGS.iter().any(|place| {
                 let parts = format!("{place}/system.conf.d");
                 let names = self.tree.list(parts.as_bytes());
@@ -363,7 +410,9 @@ impl Examiner<'_> {
     /// Whether the system itself keeps every driver out: then only a part of the
     /// kernel itself is a defect.
     pub(super) fn lets_no_driver_in(&self) -> bool {
-        self.a_list_says("modules_disabled")
+        let by_a_script = ["modules_disabled", "kernel/modprobe", "kernel.modprobe"];
+        by_a_script.iter().any(|word| self.scripts.speak_of(word))
+            || self.a_list_says("modules_disabled")
             || self.a_list_says("modprobe")
             || self.loader_says("nomodule")
             || self.loader_says("sysctl.")
@@ -455,7 +504,10 @@ impl Examiner<'_> {
     fn a_program_passes_on(&self, kind: &str) -> bool {
         let runs = |called: &[&str]| {
             let mut called = called.iter();
-            called.any(|one| self.system.services.contains(*one))
+            called.any(|one| {
+                let is_a_program = one.ends_with('d') && self.scripts.start(one);
+                self.system.services.contains(*one) || is_a_program
+            })
         };
         let any_says = |place: &str, words: &[&str]| {
             let names = self.tree.list(place.as_bytes()).into_iter();
@@ -534,6 +586,7 @@ impl Examiner<'_> {
             "redirects"
                 if key.starts_with("net.ipv6.")
                     && (self.a_program_passes_on("ipv6")
+                        || self.scripts.speak_of("disable_ipv6")
                         || self.a_list_says("disable_ipv6")
                         || self.loader_says("ipv6.disable=")) =>
             {
@@ -573,10 +626,12 @@ impl Examiner<'_> {
         let (told_wrong, left_out) = self.told_wrong();
         let ways = told_wrong.iter().map(|&(row, key, value)| {
             let list = list.clone();
+            let lines = format!("{key} = {value}\n");
+            let untold = self.untold(&keys_in(&lines));
             let put = move |soil: &Soil| {
                 a_kernel(soil)?;
-                let line = format!("{key} = {value}\n");
-                soil.change(list.as_bytes(), 0o644, |old| behind(old, &line))
+                untold(soil)?;
+                soil.change(list.as_bytes(), 0o644, |old| behind(old, &lines))
             };
             Plan {
                 row: Some(row),
@@ -607,8 +662,10 @@ impl Examiner<'_> {
                 let Some(start) = start(key, value, draw) else {
                     return;
                 };
+                let untold = self.untold(&[key]);
                 let put = move |soil: &Soil| {
                     a_kernel(soil)?;
+                    untold(soil)?;
                     start(soil)
                 };
                 plans.push(Plan {
@@ -675,8 +732,76 @@ impl Examiner<'_> {
     pub(super) fn is_mounted_elsewhere(&self, at: &str) -> bool {
         let unit = at.trim_start_matches('/').replace('/', "-");
         let unit = format!("/etc/systemd/system/{unit}.mount");
-        let by_a_script = self.mounted_by_scripts.contains(at) && !self.asks_the_fstab(at);
-        by_a_script || self.is_there(unit.as_bytes())
+        self.is_mounted_by_a_script(at) || self.is_there(unit.as_bytes())
+    }
+
+    /// Whether a command that is added to the start mounts something over what
+    /// scripts mount at a place: what an inittab starts besides comes when the
+    /// scripts are done that it waits for.
+    pub(super) fn is_mounted_first(&self, at: &str) -> bool {
+        let first = self.system.first.as_ref();
+        let by_an_inittab = [GoesOn::Busybox, GoesOn::SystemV, GoesOn::Procd];
+        let mut those = self.mounts.iter().filter(|one| one.at == at).peekable();
+        first.is_some_and(|first| by_an_inittab.contains(&first.goes_on))
+            && those.peek().is_some()
+            && those.all(|one| one.is_first)
+    }
+
+    fn is_mounted_by_a_script(&self, at: &str) -> bool {
+        let is_mounted = self.mounts.iter().any(|one| one.at == at);
+        (is_mounted || self.mounted_by_scripts.contains(at)) && !self.asks_the_fstab(at)
+    }
+
+    /// The same mistake where a script mounts something at a place: its own command
+    /// no longer has this option, where nothing else mounts anything there and that
+    /// one is run in any case; or else another command comes after the script and
+    /// mounts something over it. `None` where neither can be.
+    fn wrong_in_a_script(
+        &self,
+        (row, at, options, lacks): (&'static str, &'static str, &str, &'static str),
+        draw: &mut Draw,
+    ) -> Option<Plan> {
+        let those: Vec<&Mounting> = self.mounts.iter().filter(|one| one.at == at).collect();
+        let unit = format!("{}.mount", at.trim_start_matches('/').replace('/', "-"));
+        let mut units = UNITS.iter().map(|place| format!("{place}/{unit}"));
+        let first = self.system.first.as_ref();
+        let by_a_unit = first.is_some_and(|first| first.goes_on == GoesOn::Units)
+            && units.any(|unit| self.is_there(unit.as_bytes()));
+        if let ([one], false) = (&those[..], by_a_unit || self.fstab_has(at)) {
+            let kind = one.kind.as_deref().unwrap_or_default();
+            // FAT has no marks and no device files, whatever is said of it, and
+            // nobody adds a program to what is made once.
+            let is_none = ["squashfs", "erofs", "cramfs", "iso9660"].contains(&kind)
+                || ["vfat", "msdos", "exfat"].contains(&kind) && lacks != "noexec";
+            let has_it = one.options.iter().any(|own| own == lacks);
+            if one.is_sure && has_it && !is_none {
+                let (script, text) = (one.by.clone(), one.text.clone());
+                let instead = text.replace(lacks, lacks.trim_start_matches("no"));
+                let put = move |soil: &Soil| {
+                    soil.change(&script, 0o755, |old| {
+                        let old = String::from_utf8_lossy(&old).into_owned();
+                        old.replace(&text, &instead).into_bytes()
+                    })
+                };
+                return Some(Plan {
+                    row: Some(row),
+                    ..way(
+                        at,
+                        "in the command of a script that mounts it",
+                        Box::new(put),
+                    )
+                });
+            }
+        }
+        let mut programs = ["/bin/mount", "/usr/bin/mount", "/sbin/mount"].into_iter();
+        let program = programs.find(|path| self.is_there(path.as_bytes()));
+        let program = program.filter(|_| self.is_mounted_first(at))?;
+        let command = format!("{program} -t tmpfs -o {options} tmpfs {at}");
+        let (_, start) = self.at_boot(&command, draw)?;
+        Some(Plan {
+            row: Some(row),
+            ..way(at, "by a command at boot", start)
+        })
     }
 
     /// OpenRC mounts what belongs below `/dev` as the fstab says, and by words of
@@ -699,11 +824,11 @@ impl Examiner<'_> {
         has_it
     }
 
-    pub(super) fn mounted(&self) -> Questions {
-        let places = MOUNTED.iter().filter(|(_, at, _)| self.is_itself(at));
+    pub(super) fn mounted(&self, draw: &mut Draw) -> Questions {
+        let places = MOUNTED.iter().filter(|(_, at, ..)| self.is_itself(at));
         let (elsewhere, places): (Vec<_>, Vec<_>) =
-            places.partition(|(_, at, _)| self.is_mounted_elsewhere(at));
-        let ways = places.into_iter().map(|&(row, at, options)| {
+            places.partition(|(_, at, ..)| self.is_mounted_elsewhere(at));
+        let ways = places.into_iter().map(|&(row, at, options, _)| {
             let line = format!("tmpfs {at} tmpfs {options} 0 0\n");
             let put = move |soil: &Soil| {
                 soil.change(b"/etc/fstab", 0o644, |old| in_the_fstab(old, &line))
@@ -713,11 +838,25 @@ impl Examiner<'_> {
                 ..way(at, "in the list of mounts", Box::new(put))
             }
         });
-        let not_by_it = "not the fstab but something else says how it is mounted";
-        let left_out = elsewhere.iter().map(|(row, ..)| (*row, not_by_it));
+        let mut ways: Vec<Plan> = ways.collect();
+        let mut left_out = Vec::new();
+        for one in elsewhere {
+            let (row, at, ..) = *one;
+            let by_a_script = self.is_mounted_by_a_script(at);
+            match by_a_script
+                .then(|| self.wrong_in_a_script(*one, draw))
+                .flatten()
+            {
+                Some(plan) => ways.push(plan),
+                None => left_out.push((
+                    row,
+                    "not the fstab but something else says how it is mounted",
+                )),
+            }
+        }
         Questions {
-            left_out: left_out.collect(),
-            ..Questions::of_ways(ways.collect(), Vec::new())
+            left_out,
+            ..Questions::of_ways(ways, Vec::new())
         }
     }
 

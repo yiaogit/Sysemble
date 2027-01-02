@@ -277,6 +277,19 @@ pub(super) fn systems() -> Vec<(&'static str, Little)> {
     ]
 }
 
+/// One whose inittab names a script of its own, and that mounts something by itself.
+pub(super) fn with_a_script_of_its_own() -> Little {
+    let little = another("busybox");
+    little
+        .file(INITTAB, 0o644, "::sysinit:/usr/lib/box/begin\n")
+        .file(
+            "/usr/lib/box/begin",
+            0o755,
+            "#!/bin/sh\nmount -t tmpfs -o nosuid,nodev,noexec tmpfs /tmp\n",
+        );
+    little
+}
+
 /// The disk they are on.
 fn disk() -> (Vec<Partition>, Vec<PartitionId>) {
     let partition = Partition {

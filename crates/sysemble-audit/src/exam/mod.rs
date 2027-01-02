@@ -46,6 +46,7 @@ mod owners;
 mod places;
 mod programs;
 mod scope;
+mod scripts;
 mod secrets;
 mod sensitive;
 mod settings;
@@ -73,6 +74,7 @@ use self::answer::{noticed, Of, RealPaths, Written};
 use self::draw::Draw;
 use self::ground::Ground;
 use self::scope::Scope;
+use self::scripts::{Mounting, Scripts};
 use self::soil::{Done, Soil};
 use self::system::System;
 use crate::catalogue::{Rule, RULES};
@@ -238,8 +240,11 @@ struct Examiner<'a> {
     loader: Vec<String>,
     /// Where the disk is covered once the system runs.
     covered: Vec<Vec<u8>>,
-    /// Where scripts of the start mount something.
+    /// Where scripts that lie where those of a start are mount something in memory.
     mounted_by_scripts: BTreeSet<String>,
+    /// The scripts that the start comes to, wherever they lie, and what they mount.
+    scripts: Scripts,
+    mounts: Vec<Mounting>,
     /// Lists that a script of the start may go through, once somebody asked.
     lists: OnceLock<Vec<Vec<u8>>>,
 }
@@ -263,16 +268,20 @@ impl<'a> Examiner<'a> {
         before: &'a Of,
     ) -> Examiner<'a> {
         let loader = hardened::what_the_loader_says(tree, look);
+        let system = System::of(tree, look, ground);
+        let scripts = Scripts::of(tree, &system);
         Examiner {
             tree,
             look,
             ground,
             scope: Scope::of(tree, look, ground),
-            system: System::of(tree, look, ground),
+            system,
             drawn,
             before,
             covered: system::covered(tree, &loader),
             mounted_by_scripts: system::by_scripts(tree),
+            mounts: scripts.mounts(),
+            scripts,
             lists: OnceLock::new(),
             loader,
         }
@@ -315,7 +324,7 @@ impl<'a> Examiner<'a> {
             | "kernel-settings"
             | "fstab-points-at-this-disk" => self.about_settings(rule, &mut draw),
             "unneeded-drivers-kept-out" => self.drivers(&mut draw),
-            "mounts-restricted" => self.mounted(),
+            "mounts-restricted" => self.mounted(&mut draw),
             "kernel-runtime-settings" => self.runtime(&mut draw),
             "sensitive-files-protected" => self.not_everybodys(&mut draw),
             _ => self.about_files(rule, &mut draw),

@@ -1998,3 +1998,278 @@ fn what_cannot_be_on_a_fat_is_not_planted_there() {
         }
     }
 }
+
+/// A system with a kernel, and nothing wrong in what that is told, whose start
+/// comes to a script of its own with these lines: `by` says who names that one.
+fn with_a_script_named_by(by: &str, lines: &str) -> Little {
+    use crate::rules::tests::ways::{systemd, with_first};
+    const BEGIN: &str = "/usr/lib/box/begin";
+    let little = match by {
+        "a unit" => systemd(),
+        "a supervisor" => with_first("runit-init"),
+        "a script with a number" => with_first("sysvinit"),
+        "a script of a runlevel" => with_first("openrc-init"),
+        "a job" => with_first("upstart"),
+        "the settings of the first program" => with_first("finit"),
+        "a service by its command" => with_first("dinit"),
+        _ => good(),
+    };
+    little.tools();
+    match by {
+        "an inittab" => {
+            let inittab = format!("::sysinit:{BEGIN}\n::respawn:/bin/httpd -f -u www\n");
+            little.file("/etc/inittab", 0o644, inittab);
+        }
+        "the first script of an inittab" => {
+            little.file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{BEGIN}\n"));
+        }
+        "the first program" => {
+            let init = format!("#!/bin/sh\n. {BEGIN}\nexec /bin/httpd -f -u www\n");
+            little
+                .remove("/sbin/init")
+                .remove("/etc/inittab")
+                .file("/sbin/init", 0o755, init);
+        }
+        "a unit" => {
+            let unit = format!("[Service]\nType=oneshot\nExecStart={BEGIN}\n");
+            little
+                .file("/etc/systemd/system/box.service", 0o644, unit)
+                .link(
+                    "/etc/systemd/system/multi-user.target.wants/box.service",
+                    "../box.service",
+                );
+        }
+        "a supervisor" => {
+            little
+                .file("/etc/runit/1", 0o755, format!("#!/bin/sh\n{BEGIN}\n"))
+                .file(
+                    "/etc/runit/2",
+                    0o755,
+                    "#!/bin/sh\nexec runsvdir -P /etc/service\n",
+                )
+                .file(
+                    "/etc/service/a/run",
+                    0o755,
+                    "#!/bin/sh\nexec /bin/httpd -f\n",
+                );
+        }
+        "a script with a number" => {
+            let inittab = "id:3:initdefault:\nl3:3:wait:/etc/init.d/rc 3\n";
+            let script = format!("#!/bin/sh\ncase \"$1\" in\nstart) {BEGIN};;\nesac\n");
+            little
+                .file("/etc/inittab", 0o644, inittab)
+                .file("/etc/init.d/rc", 0o755, "#!/bin/sh\ntrue\n")
+                .file("/etc/init.d/box", 0o755, script)
+                .link("/etc/rc3.d/S20box", "../init.d/box");
+        }
+        "a script of a runlevel" => {
+            let script = format!("#!/sbin/openrc-run\nstart() {{\n\t{BEGIN}\n}}\n");
+            little
+                .file("/etc/init.d/box", 0o755, script)
+                .link("/etc/runlevels/default/box", "/etc/init.d/box");
+        }
+        "a job" => {
+            let job = format!("start on startup\ntask\nexec {BEGIN}\n");
+            little.file("/etc/init/box.conf", 0o644, job);
+        }
+        "the settings of the first program" => {
+            little.file(
+                "/etc/finit.conf",
+                0o644,
+                format!("run [S] {BEGIN} -- box\n"),
+            );
+        }
+        "a service by its command" => {
+            little
+                .file(
+                    "/etc/dinit.d/boot",
+                    0o644,
+                    "type = internal\nwaits-for = box\n",
+                )
+                .file(
+                    "/etc/dinit.d/box",
+                    0o644,
+                    format!("type = scripted\ncommand = {BEGIN}\n"),
+                );
+        }
+        other => panic!("{other}"),
+    }
+    let config = tables::protected("6.12.1", X86_64, false);
+    little
+        .file(BEGIN, 0o755, format!("#!/bin/sh\n{lines}\n"))
+        .file(
+            "/usr/lib/box/kernel.conf",
+            0o644,
+            "# what the kernel is told\nkernel.dmesg_restrict = 1\nkernel.panic_on_oops=1\n\
+             kernel.kexec_load_disabled=1\nkernel.unprivileged_bpf_disabled=1\n\
+             kernel.kptr_restrict=2\nkernel.perf_event_paranoid=3\n",
+        )
+        .file(
+            "/boot/vmlinuz-6.12.1",
+            0o644,
+            crate::facts::kernel::make("6.12.1"),
+        )
+        .file("/boot/config-6.12.1", 0o644, config)
+        .file(
+            "/lib/modules/6.12.1/kernel/a.ko",
+            0o644,
+            "\x7fELF\0vermagic=6.12.1 SMP \0",
+        );
+    little
+}
+
+const ALL_THAT_NAME_ONE: [&str; 10] = [
+    "an inittab",
+    "the first script of an inittab",
+    "the first program",
+    "a unit",
+    "a supervisor",
+    "a script with a number",
+    "a script of a runlevel",
+    "a job",
+    "the settings of the first program",
+    "a service by its command",
+];
+
+/// Who tells the kernel something by himself, with a function for it, in a loop, by
+/// a list of his own: that comes after all that the files of the system say, and
+/// makes up for how the kernel was built.
+#[test]
+fn what_a_script_tells_the_kernel_is_taken_out_before_something_is_wrong() {
+    const RULES_ABOUT: [&str; 2] = ["kernel-settings", "kernel-runtime-settings"];
+    const BY_A_FUNCTION: &str =
+        "p() { [ -e \"/proc/sys/$1\" ] && echo \"$2\" > \"/proc/sys/$1\"; }\n\
+         p kernel/dmesg_restrict 1\np kernel/kexec_load_disabled 1\n\
+         p kernel/unprivileged_bpf_disabled 1\np kernel/kptr_restrict 2\n\
+         p kernel/perf_event_paranoid 3\np kernel/panic_on_oops 1\np fs/suid_dumpable 0\n\
+         p net/ipv4/conf/default/rp_filter 1\np net/ipv4/conf/all/accept_source_route 0\n\
+         p net/ipv4/conf/default/accept_source_route 0";
+    let others = [
+        "for one in dmesg_restrict=1 kexec_load_disabled=1 unprivileged_bpf_disabled=1 \
+         panic_on_oops=1 kptr_restrict=2; do\n\techo ${one#*=} > /proc/sys/kernel/${one%=*}\ndone",
+        "sysctl -w kernel.dmesg_restrict=1 kernel.panic_on_oops=1\n\
+         echo 1 | tee /proc/sys/kernel/kexec_load_disabled > /dev/null\n\
+         printf '1\\n' > /proc/sys/kernel/unprivileged_bpf_disabled",
+        "sysctl -q -p /usr/lib/box/kernel.conf",
+    ];
+    let each = ALL_THAT_NAME_ONE.map(|by| (by, BY_A_FUNCTION));
+    for (by, lines) in each
+        .into_iter()
+        .chain(others.map(|one| ("an inittab", one)))
+    {
+        let little = with_a_script_named_by(by, lines);
+        let (seen, _) = examined_about(&RULES_ABOUT, &little, None);
+        for id in RULES_ABOUT {
+            let (rule, note) = exam_of(&seen, id);
+            assert_eq!(rule.exam, Exam::Noticed, "{by}: {lines}: {id}: {note}");
+            assert!(!note.contains("makes up for it"), "{by}: {lines}: {note}");
+        }
+    }
+}
+
+/// What a script mounts by itself is mounted as it says, whatever stands in the
+/// fstab: what is wrong there has to be wrong in the script, or to come after it.
+#[test]
+fn what_a_script_mounts_is_wrong_in_the_script() {
+    const RULE: &str = "mounts-restricted";
+    const IN_IT: &str = "in the command of a script that mounts it";
+    const AFTER_IT: &str = "by a command at boot";
+    const ELSEWHERE: &str = "not the fstab but something else says how it is mounted";
+    const TMP: &str = "mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp";
+    const IN_A_LOOP: &str =
+        "for at in /tmp /var/tmp; do mount -t tmpfs -o nosuid,nodev,noexec tmpfs $at; done";
+    // The first five run it each time. What the others are told decides whether they
+    // do, and that is not followed here.
+    let (sure, perhaps) = ALL_THAT_NAME_ONE.split_at(5);
+    let sure = sure.iter().map(|by| (*by, TMP, IN_IT));
+    let each = sure.chain(perhaps.iter().map(|by| (*by, TMP, "")));
+    let others = [
+        // Another kind, another place, and as somebody else writes it.
+        ("an inittab", "mount LABEL=data /srv -o nosuid,nodev", IN_IT),
+        (
+            "an inittab",
+            "busybox mount -o nosuid,nodev -t ext4 \"$(cat /run/x)\" /home",
+            AFTER_IT,
+        ),
+        ("an inittab", IN_A_LOOP, AFTER_IT),
+        (
+            "the first script of an inittab",
+            "OPTS=nosuid,nodev,noexec\nAT=/var/log\nmount -t tmpfs -o $OPTS logs $AT",
+            AFTER_IT,
+        ),
+        (
+            "an inittab",
+            "put() {\n\tmkdir -p $2\n\tmount -t tmpfs -o nosuid,nodev,noexec $1 $2\n}\nput x /tmp",
+            AFTER_IT,
+        ),
+        ("an inittab", "mount -a -T /usr/lib/box/mounts", AFTER_IT),
+        // What goes again leaves the word to the fstab.
+        (
+            "an inittab",
+            "if mount \"/dev/$(cat /run/x)\" /srv; then cp /srv/x /run/x; umount /srv; fi",
+            "in the list of mounts",
+        ),
+        // Nothing comes after these in any case.
+        ("the first program", IN_A_LOOP, ""),
+        ("a unit", IN_A_LOOP, ""),
+    ];
+    for (by, lines, shape) in each.chain(others) {
+        let little = with_a_script_named_by(by, lines);
+        little.file(
+            "/usr/lib/box/mounts",
+            0o644,
+            "box /tmp tmpfs nosuid,nodev,noexec 0 0\n",
+        );
+        let (seen, _) = examined_about(&[RULE], &little, None);
+        let (rule, note) = exam_of(&seen, RULE);
+        assert_eq!(rule.exam, Exam::Noticed, "{by}: {lines}: {note}");
+        let has = |shape: &str| rule.shapes.iter().any(|own| own == shape);
+        assert_eq!(has(IN_IT), shape == IN_IT, "{by}: {lines}: {rule:?}");
+        assert!(
+            shape != AFTER_IT || has(AFTER_IT),
+            "{by}: {lines}: {rule:?}"
+        );
+        assert_eq!(
+            note.contains(ELSEWHERE),
+            shape.is_empty(),
+            "{by}: {lines}: {note}"
+        );
+    }
+}
+
+/// The start is read by its scripts for other rules, too: where the settings of a
+/// server are, whether somebody starts a machine again that stands still, whether
+/// a driver can come in at all, and what of the disk is covered by then.
+#[test]
+fn what_else_a_script_of_the_start_decides_is_known() {
+    for (rule, lines) in [
+        (
+            "ssh-server-settings",
+            "/usr/sbin/sshd -f /usr/lib/box/sshd_config",
+        ),
+        ("kernel-settings", "watchdog -t 5 /dev/watchdog"),
+        (
+            "unneeded-drivers-kept-out",
+            "echo 1 > /proc/sys/kernel/modules_disabled",
+        ),
+        (
+            "login-keys-as-declared",
+            "mount -t tmpfs -o nosuid,nodev,mode=755 own /srv",
+        ),
+    ] {
+        for by in ALL_THAT_NAME_ONE {
+            let little = with_a_script_named_by(by, lines);
+            little
+                .file("/usr/sbin/sshd", 0o755, server("9.9p1"))
+                .file(
+                    "/usr/lib/box/sshd_config",
+                    0o600,
+                    "PasswordAuthentication no\n",
+                )
+                .file("/usr/sbin/watchdog", 0o755, linked().bytes());
+            let (seen, _) = examined_about(&[rule], &little, Some(&declared()));
+            let (rule, note) = exam_of(&seen, rule);
+            assert_eq!(rule.exam, Exam::Noticed, "{by}: {lines}: {note}");
+        }
+    }
+}

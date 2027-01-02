@@ -198,7 +198,9 @@ impl Examiner<'_> {
             Found::There(text) => Some(text),
             _ => None,
         };
-        files.iter().filter_map(read).collect()
+        // And what the start comes to from there, wherever it lies.
+        let more = self.scripts.texts().map(|text| text.as_bytes().to_vec());
+        files.iter().filter_map(read).chain(more).collect()
     }
 
     /// What stands in the file with the server's options, which units and
