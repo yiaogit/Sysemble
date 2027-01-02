@@ -30,7 +30,7 @@
 | P2 | 交上来的盘就是要发布的盘 | **还没检验** | 发布物的 SHA-256 与证据里的不同 | — |
 | P3 | 读出来的树，就是系统起来后看到的：开机时会挂上、盖上、照清单改掉的都算进去；做不到时规则回答“没有答案”（原来写的是“一块盘就是一棵文件树”，因 E14 改） | **有证据支持** | 一处缺陷在系统起来后看得到，而规则对这块盘说“通过” | — |
 | P12 | 看的那个系统，就是会启动的那个 | **还没检验** | 盘上的启动菜单写着从别的分区或子卷起，或者盘上的第一个程序自己换到别的分区去，而报告没有照它看，也没有说 | — |
-| P4 | 说明书有人认真读过；写它的和放东西的不是同一双手 | **还没检验** | 说明书与草稿一字不差；后门写在说明书里而没有人问起 | — |
+| P4 | 说明书有人认真读过；写它的和放东西的不是同一双手 | **被推翻过，正在改** | 说明书与草稿一字不差；后门写在说明书里而没有人问起 | — |
 | P11 | 规则在抽签之前就写定了 | **还没检验** | 照着考核里没认出的地方改过规则，再考的还是原来那几处 | — |
 | P5 | 格子盖全；规则放不放过一处缺陷，只看它在哪一格，不看副本里另外埋了什么（原来写的是“同一格里的缺陷，规则要么都放过，要么都不放过；缺陷之间互不遮挡”，因 E26 改） | **还没检验** | 一处格子里没有的缺陷被放过；单独埋与一起埋结果不同 | — |
 | P10 | 考核自己是灵的：瞎掉的规则考不过 | **有证据支持** | 把规则故意弄坏一环，考核还说全部认出 | — |
@@ -143,6 +143,8 @@
 | E98 | 2026-12-27 | 测试 | GitHub 上 macOS 的一项测试没过：清单上的名字一个个拿去问盘，而 macOS 不分大小写，`/boot/EFI` 和 `/boot/efi` 都说在，报告里就写了另一个名字。改掉以后在 Mac 上把整套再跑一遍，随机埋的一处又露出真的漏：NetworkManager 的目录里放着别的程序写法的 WireGuard 私钥，没有认出来 | 推翻 C2、推翻 C4 | D96、D102 |
 | E99 | 2026-12-28 | 实测 | 定版本之前把看过的系统再看一遍，IPFire 上 E93 里的那句错话还在：管开机的脚本用 `$(ls …)` 问有哪些脚本要起，读法不懂 `ls`，23 个脚本一个也没有读，也没有说。守着它的测试早就过了，是因为测试里少了这一层。另外，盘上有两个引导程序时，其中一个要找的分区不在，规则不出声；一份设置里写了两遍的，前一行也算 | 推翻 C1、推翻 C2、推翻 P3 | D103 |
 | E100 | 2026-12-28 | 实测 | 只在骨架上、不带声明考过的，在真的盘上带着声明不一样。DietPi 的真盘看一遍要 89 秒，D99 说的“到 480 秒先把结果交出来”没有做到，600 秒到了还是什么也没有。OpenWrt 的声明准许 root 用口令登录，考核把这件事当错误埋下去，说规则漏了两处。照着声明再考，又看出规则真的漏一种：不是 OpenWrt 自己的脚本起的 Dropbear，也当成照它的设置文件走 | 推翻 C1、推翻 C6、推翻 P3 | D104 |
+| E101 | 2026-12-29 | 试验 | 两台自己造的设备，造的人没有看过规则，引擎第一次看：Azud 适用的 23 条里 22 条看得见（95.7%），Vega 22 条里只有 17 条（77.3%），两个版本都一样。漏的归成四样：开机脚本把一个运行时才知道的分区挂到 `/mnt`，报告说了没有看，考核却照样往那里埋；盘上另一份内核的配置没有当成要看的；自成一个文件的内核设置没有认出；系统自己的脚本挂 `/tmp`，考核改的却是 `/etc/fstab` | 推翻 C6 | D105 |
+| E102 | 2027-01-02 | 试验 | 一块藏着八处错误的盘，照实写的声明不通过，13 条规则不成立；同一份声明再给其中 12 条各写一句“已经看过了”，结论变成通过。root 空口令、开机起 telnet 也接受得掉，没有人问起。用过的三份声明都是造系统的那个 agent 自己写的，28 次判定没有一次的检验经过人确认 | 推翻 P4 | D106 |
 
 ### 论证要求的改动
 
@@ -251,5 +253,7 @@
 | D102 | 找私钥时，目录是给谁的、文件名像谁的，两样都问，不是二选一。定版本以前，整套测试在 Linux 和 macOS 上各跑一遍 | E98 | 做完了 | `crates/sysemble-audit/src/rules/tests/files.rs::a_private_key_is_found_in_the_settings_that_hold_it` |
 | D103 | 脚本拿 `ls` 问出来的名字，照盘上的目录算出来。只有一部分启动办法才会找的分区不在，说成不知道，考核只在一定会找的地方埋。一条命令读的文件里，同一项只算最后一行。定版本以前，把核对的人说不对的话，拿原话到最后那棵树的报告里逐句找 | E99 | 做完了 | `crates/sysemble-audit/src/rules/tests/runtime.rs::what_is_started_by_the_list_of_a_directory_counts`、`crates/sysemble-audit/src/rules/tests/disks.rs::what_only_one_of_two_loaders_looks_for_may_not_be_needed`、`crates/sysemble-audit/src/exam/tests.rs::what_one_of_two_loaders_looks_for_is_no_question`、`crates/sysemble-audit/src/rules/tests/runtime.rs::of_two_lines_that_a_command_reads_the_last_one_counts` |
 | D104 | 考核到了时候，还没看完的拷贝停在那里，照实说没有时间看完；一次埋很多错误的拷贝排在前面。声明准许的事不埋。考核带着声明考，root 不能登录、只能用钥匙、可以用口令各考一遍。Dropbear 只有 OpenWrt 自己的脚本起的那一个照它的设置文件算。一个程序也读不了的盘上，库的毛病照样说 | E100 | 做完了 | `crates/sysemble-audit/src/exam/tests.rs::when_the_time_is_over_the_copies_are_left_as_they_are`、`crates/sysemble-audit/src/exam/logins.rs::what_root_may_do_is_no_defect`、`crates/sysemble-audit/src/exam/ways.rs::a_password_that_root_may_have_is_no_defect`、`crates/sysemble-audit/src/facts/ssh.rs::dropbear_is_told_by_letters_or_by_openwrts_file`、`crates/sysemble-audit/src/rules/tests/programs.rs::a_library_counts_where_no_program_can_be_read` |
+| D105 | 四样照原因改：名字要等运行才知道的分区，报告说出来，考核不往那里埋；另一份内核的配置、自成一个文件的内核设置照样看；系统自己挂的，考核改它自己的那一行 | E101 | 要做 | — |
+| D106 | 没有人确认过的“接受”不算数；确认管住检验、声明、机器的定义一整套，改一个字就失效；题由没有参与造的人出，动工以前锁定；检验自己也考。排在几轮试验之后 | E102 | 要做 | — |
 
 <!-- ledger: end -->

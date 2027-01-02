@@ -91,7 +91,7 @@ claims:
     kind: premise
     says: 说明书有人认真读过；写它的和放东西的不是同一双手
     refuted_by: 说明书与草稿一字不差；后门写在说明书里而没有人问起
-    status: open
+    status: reworked
   - id: P11
     kind: premise
     says: 规则在抽签之前就写定了
@@ -825,6 +825,20 @@ evidence:
     where: docs/experiments/2026-12-26-generality-mend.md
     bears_on: [{id: C1, says: refutes}, {id: C6, says: refutes}, {id: P3, says: refutes}]
     answered_by: [D104]
+  - id: E101
+    date: 2026-12-29
+    kind: experiment
+    what: 两台自己造的设备，造的人没有看过规则，引擎第一次看：Azud 适用的 23 条里 22 条看得见（95.7%），Vega 22 条里只有 17 条（77.3%），两个版本都一样。漏的归成四样：开机脚本把一个运行时才知道的分区挂到 `/mnt`，报告说了没有看，考核却照样往那里埋；盘上另一份内核的配置没有当成要看的；自成一个文件的内核设置没有认出；系统自己的脚本挂 `/tmp`，考核改的却是 `/etc/fstab`
+    where: docs/experiments/2026-12-29-built-with-and-without.md
+    bears_on: [{id: C6, says: refutes}]
+    answered_by: [D105]
+  - id: E102
+    date: 2027-01-02
+    kind: experiment
+    what: 一块藏着八处错误的盘，照实写的声明不通过，13 条规则不成立；同一份声明再给其中 12 条各写一句“已经看过了”，结论变成通过。root 空口令、开机起 telnet 也接受得掉，没有人问起。用过的三份声明都是造系统的那个 agent 自己写的，28 次判定没有一次的检验经过人确认
+    where: docs/experiments/2027-01-02-who-writes-the-check.md
+    bears_on: [{id: P4, says: refutes}]
+    answered_by: [D106]
 
 changes:
   - id: D1
@@ -1438,3 +1452,13 @@ changes:
     status: done
     where: crates/sysemble-audit/src/exam
     shown_by: [crates/sysemble-audit/src/exam/tests.rs::when_the_time_is_over_the_copies_are_left_as_they_are, crates/sysemble-audit/src/exam/logins.rs::what_root_may_do_is_no_defect, crates/sysemble-audit/src/exam/ways.rs::a_password_that_root_may_have_is_no_defect, crates/sysemble-audit/src/facts/ssh.rs::dropbear_is_told_by_letters_or_by_openwrts_file, crates/sysemble-audit/src/rules/tests/programs.rs::a_library_counts_where_no_program_can_be_read]
+  - id: D105
+    because: [E101]
+    what: 四样照原因改：名字要等运行才知道的分区，报告说出来，考核不往那里埋；另一份内核的配置、自成一个文件的内核设置照样看；系统自己挂的，考核改它自己的那一行
+    status: planned
+    where: docs/plan/generality-test.md
+  - id: D106
+    because: [E102]
+    what: 没有人确认过的“接受”不算数；确认管住检验、声明、机器的定义一整套，改一个字就失效；题由没有参与造的人出，动工以前锁定；检验自己也考。排在几轮试验之后
+    status: planned
+    where: docs/plan/after-0.1.0.md
