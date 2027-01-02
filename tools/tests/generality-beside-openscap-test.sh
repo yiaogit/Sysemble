@@ -71,15 +71,35 @@ expect("a test that wants nothing there names all it found", faults["d:open"] ==
 expect("a definition that goes by others has what they have, and ends", faults["d:both"] == {"/etc/shadow", "/etc/group: x::0:"}, faults)
 expect("what passes names nothing, and so does what is not there", faults["d:fine"] == set() and faults["d:missing"] == set(), faults)
 
+# An item with many values has them in any order, and each is a thing of its own.
+many = lambda *values: beside.what_is(ET.fromstring('<i:variable_item xmlns:i="i" id="4"><i:var_ref>v:all</i:var_ref>%s</i:variable_item>' % "".join("<i:value>%s</i:value>" % one for one in values)))
+expect("many values are the same in any order", many("/a", "/b", "/c") == many("/c", "/a", "/b"), many("/a", "/b"))
+expect("and one more of them is one thing more", many("/a", "/b", "/c") - many("/b", "/a") == {"v:all: /c"}, many("/a", "/b", "/c"))
+
+# What the list of mounts is given from the fstab of the system.
+write("""# <what> <where> <kind> <options>
+UUID=1 / ext4 defaults,ro 0 1
+tmpfs /tmp tmpfs nosuid,nodev,size=10%,mode=1777 0 0
+/dev/sdb1 /media/usb vfat noauto,user 0 0
+UUID=2 none swap sw 0 0
+  UUID=3 /data ext4 rw,noexec,data=journal
+""", "root", "etc", "fstab")
+expect("of an fstab: where, the kind, and the options a list of mounts has",
+       list(beside.fstab_of(os.path.join(place, "root"))) == [("/", "ext4", ["ro"]), ("/tmp", "tmpfs", ["nosuid", "nodev"]), ("/data", "ext4", ["noexec"])],
+       list(beside.fstab_of(os.path.join(place, "root"))))
+expect("a system without one has none", list(beside.fstab_of(place)) == [])
+
 # What is new.
 fail = lambda *what: {"result": "fail", "with": list(what)}
 passes = {"result": "pass", "with": []}
 before = {"a": passes, "b": fail("/one"), "c": fail("/one"), "d": {"result": "notapplicable", "with": []}, "e": fail("/one"), "f": passes}
 after = {"a": fail("/new"), "b": fail("/one"), "c": fail("/one", "/two"), "d": fail(), "e": fail(), "f": passes, "g": fail("/x")}
-new = dict(beside.new_in(before, after))
+found = beside.new_in(before, after)
+new = {rule: says for rule, says, _ in found}
 expect("a rule that fails now and did not before says something new", "a" in new and "said `pass` before" in new["a"], new)
 expect("one that failed before and says the same does not", "b" not in new and "e" not in new and "f" not in new, new)
 expect("one that names one thing more does", "/two" in new["c"], new)
+expect("and what it named before is not among the new things", {rule: things for rule, _, things in found}["c"] == ["/two"], found)
 expect("one that did not apply before, and one that was not there, do", "notapplicable" in new["d"] and "nothing" in new["g"], new)
 
 # Put together for a system.
@@ -91,6 +111,7 @@ code, said = run("join", place, "sys")
 joined = {one["n"]: one for one in json.load(open(os.path.join(place, "sys", "openscap.json")))}
 expect("noticed when any rule of any content says something new", code == 0 and [joined[n]["seen"] for n in (1, 2, 3)] == [True, False, True], said)
 expect("and who says it is written down", joined[1]["by"][0].startswith("two: a "), joined)
+expect("with what it found fault with, for somebody to read", joined[1]["said"] == [{"title": "a", "with": "/new"}], joined)
 expect("those about no rule of ours are counted by themselves", "noticed 1 of 2\n" in said and "1 of 1 about no rule of ours" in said, said)
 os.remove(os.path.join(place, "sys", "openscap", "2.two.json"))
 code, said = run("join", place, "sys")

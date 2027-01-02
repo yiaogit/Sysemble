@@ -19,6 +19,10 @@
 
 **2027-01-02 更正。** 12-29 只试了 Debian 和 Ubuntu 的内容就写了“四处”。换成同一版里给 RHEL 9 的那一份强行跑，两台上都多认出一处：藏起来的提权程序（`file_permissions_unauthorized_suid`）。所以**现成的规则最多认得出八处里的五处**，不是四处；telnet、少一个库的程序、写死的私钥仍然没有认出。以后都用 `tools/generality/beside-openscap.sh`，两份内容都跑，任何一条规则说出新的话就算认出。
 
+同一天又换成 1.4.6 和 0.1.83（12-26 用的版本），三份内容（RHEL 9、Ubuntu 22.04、OpenEmbedded）都强行跑，还是这五处。跑的时候发现量它的工具对它不公平，已经改了：
+- 1.4.6 先从 `/proc/mounts` 问有哪些盘；看一个没有开机的系统时没有这份清单，它就把“整块盘找一遍”的规则全部说成“通过”，其实没有找。读盘机本来就给它这份清单，`beside-openscap.py` 没有给，现在给了。0.1.71 的规则不这样问，所以上面 12-29 的数不受影响。
+- 一条规则列出的东西，次序每次不同，原来只记了最后一个，同一块盘跑两次就会“说出新的话”。现在全部记下，同一块盘每份内容跑三次，没有一句不同。
+
 **说明不了的**：错误是我们挑的，规则也是我们写的，八比五不是谁比谁好多少。给它另写规则，提权程序和 telnet 它也认得出（[AU 契约](../plan/AU-contract.md)第 1 节试过）。在它认得的服务器上，它有几百条正式的要求、官方的认证和漏洞名单，我们都没有。
 
-逐条的数在 [`results.json`](2026-12-29-beside-openscap-own-systems/results.json)，补跑的在 [`two-contents.json`](2026-12-29-beside-openscap-own-systems/two-contents.json)。
+逐条的数在 [`results.json`](2026-12-29-beside-openscap-own-systems/results.json)，补跑的在 [`two-contents.json`](2026-12-29-beside-openscap-own-systems/two-contents.json)，新版本的在 [`newest-version.json`](2026-12-29-beside-openscap-own-systems/newest-version.json)。

@@ -1,0 +1,9 @@
+{
+  "system": "ubuntu",
+  "version": "26.04 20261212",
+  "arch": "x86_64",
+  "url": "https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img",
+  "download_sha256": "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0",
+  "disk_sha256": "4fe49f5310884ee76f19caa52be23701a108fb1bf6673bacf9eac44532c1b470",
+  "disk_bytes": 3758096384
+}
