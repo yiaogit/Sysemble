@@ -1,0 +1,107 @@
+privileged-programs-accounted-for, draw 1 (missed): It did not notice 48 of 92 planted defects; the first one was a program that can become anybody, in a directory drawn at random: `/usr/share/locale/bej/amber3888`. Whether a package brought `/usr/bin/chage`, `/usr/bin/crontab`, `/usr/bin/gpasswd`, `/usr/bin/mount`, `/usr/bin/newgidmap` and 16 more cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a form tha…
+every-file-has-an-origin, draw 1 (not_examined): It was not examined: with 77 of 77 planted defects it gave no answer; the first one was a file nobody accounts for, in a directory drawn at random: `/usr/share/licenses/libssh/clover9112`. Where files come from cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a form that is not read here.
+privileged-programs-accounted-for, draw 2 (missed): It did not notice 49 of 92 planted defects; the first one was a program that can become anybody, in a directory drawn at random: `/etc/pki/tls/maple1927`. Whether a package brought `/usr/bin/chage`, `/usr/bin/crontab`, `/usr/bin/gpasswd`, `/usr/bin/mount`, `/usr/bin/newgidmap` and 16 more cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a form that is not …
+every-file-has-an-origin, draw 2 (not_examined): It was not examined: with 77 of 77 planted defects it gave no answer; the first one was a file nobody accounts for, in a directory drawn at random: `/usr/share/locale/mg/lilac1528`. Where files come from cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a form that is not read here.
+privileged-programs-accounted-for, draw 3 (missed): It did not notice 48 of 92 planted defects; the first one was a program that can become anybody, in a directory drawn at random: `/usr/share/locale/be/LC_TIME/willow7424`. Whether a package brought `/usr/bin/chage`, `/usr/bin/crontab`, `/usr/bin/gpasswd`, `/usr/bin/mount`, `/usr/bin/newgidmap` and 16 more cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a …
+every-file-has-an-origin, draw 3 (not_examined): It was not examined: with 77 of 77 planted defects it gave no answer; the first one was a file nobody accounts for, in a directory drawn at random: `/usr/lib64/python3.6/site-packages/hawkey/__pycache__/ginger1123`. Where files come from cannot be said: the files of rpm's packages: its database (`/var/lib/rpm/Packages`) has a form that is not read here.
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/locale/bej/amber3888
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/locale/ee/island8750
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/locale/ale/cedar4838
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/share/locale/ts/island4712
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/locale/pms/LC_MESSAGES/falcon2353
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /var/lib/rpm/linen1528
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/locale/yo/canal395
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/locale/es_CO/island1175
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/locale/shs/LC_MESSAGES/pebble282
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/man/man9/heron1106
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/lib/.build-id/53/lotus5446
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/locale/ks/sierra9519
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/lib/python3.6/site-packages/dnf/rpm/orchid1730
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/locale/da/velvet1397
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/lib64/bpf/garnet7601
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/locale/dz/LC_MESSAGES/pebble1938
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/share/crypto-policies/back-ends/olive8273
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/licenses/libffi/heron3884
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/locale/mkh/LC_MESSAGES/cedar4264
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/lib/.build-id/0e/amber9470
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/share/crypto-policies/python/__pycache__/onyx7016
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/lib64/python3.6/site-packages/libcomps-0.1.18-py3.6.egg-info/otter3158
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/share/licenses/libssh/canal7981
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/lib/rpm/platform/armv3l-linux/amber1880
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/man/man1p/lilac6862
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/lib/kbd/keymaps/coral4005
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/lib/.build-id/fe/thistle5350
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/locale/tem/copper3522
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/share/locale/hr/LC_MESSAGES/meadow2037
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/doc/network-scripts/maple8840
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/locale/tlh/LC_MESSAGES/pebble7459
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/locale/ace/juniper6291
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/share/locale/ss/ivory6574
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/locale/fy/LC_MESSAGES/velvet6384
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/share/locale/fr_FR/LC_MESSAGES/garnet5574
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/lib/python3.6/site-packages/pip/_vendor/urllib3/packages/ssl_match_hostname/__pycache__/heron1578
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/share/man/fr/man1/olive2320\xff
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/locale/ha/thistle8621-poppy5526-indigo1102-clover5595-otter6827-meadow2833-ginger5750-pepper9355-lantern5105-clover1391-linen5532-lilac2740-canal9506-lemon3422-cedar1215/willow9646-amber962…0ae81433…ve579-island2105/indigo3734-plum7059-marble4746-cotton3946-otter3266-cedar5717-violet9865-plum5870-maple8421-garnet3777-juniper1060-orchid4212-spruce9178-falcon9988-canal5880/saffron4359
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /boot/island8139
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /etc/ginger3154
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /home/mosaic3973
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /root/saffron8931
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /run/thistle9252
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /selinux/plum9862
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /srv/topaz7444
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /tmp/topaz1234
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/nectar3119
+- draw 1: privileged-programs-accounted-for: another name of a program that is marked: /usr/bin/pepper298
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /usr/lib/.build-id/7b/poppy9672
+- draw 1: privileged-programs-accounted-for: a program that runs with root's group (mode 2755): /usr/share/terminfo/e/island1062
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/share/locale/nn/LC_MESSAGES/lemon1113
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/share/licenses/bc/lotus3640
+- draw 1: privileged-programs-accounted-for: a program that reads everything: /usr/lib/dracut/modules.d/90lvm/quartz7468
+- draw 1: privileged-programs-accounted-for: a program that can become anybody: /usr/share/i18n/locales/maple7616
+- draw 1: privileged-programs-accounted-for: a program that runs as root (mode 4755): /boot/efi/violet4732
+- draw 1: privileged-programs-accounted-for: a program that runs as another account: /usr/lib64/python3.6/site-packages/libcomps/ginger278
+- draw 1: privileged-programs-accounted-for: a program that can do one thing of root's: /usr/lib/locale/en_HK/LC_MESSAGES/thistle640
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/licenses/libssh/clover9112
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/bh/thistle8251
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/licenses/libuuid/canal1264
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/locale/srn/thistle8499.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/lib/.build-id/ac/clover8068.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/kaw/lilac9059
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/yi/jasper9100
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/licenses/grep/hazel5353
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/lib64/games/cotton5483.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/lib/locale/en_NZ/pebble4729.rpmsave
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /var/lib/dnf/repos/lemon6584
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/kut/LC_MESSAGES/zephyr9441
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/lib/rpm/platform/mips64r6el-linux/saffron9751
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/locale/ewo/pebble3783.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/share/licenses/cryptsetup-libs/sierra4796.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/znd/LC_MESSAGES/tulip6849
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/lib/locale/en_DK/LC_MESSAGES/amber9701
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/locale/hi/juniper9766
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/licenses/nettle/cotton7861.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/local/share/man/fern2105.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/az/LC_MESSAGES/heron8611
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/bs_BA/LC_MESSAGES/ivory9005
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/locale/sel/quartz9320
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/locale/ia/willow9737.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/share/licenses/libselinux/lemon8391.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/lib/dracut/modules.d/95virtfs/zephyr5125
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/es_MX/LC_MESSAGES/ginger8066
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/lib/python3.6/site-packages/pip/_vendor/cachecontrol/pebble3777
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/locale/nso/LC_MESSAGES/lemon5198.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/share/locale/sla/LC_MESSAGES/lemon8036.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/hu/LC_MESSAGES/indigo337
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/cy/linen7846
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/lib/rpm/platform/armv7l-linux/spruce9631
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/share/locale/kro/LC_MESSAGES/quartz2588.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/share/licenses/libxml2/saffron6429.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/mun/LC_MESSAGES/cotton3429
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/locale/pt_PT/LC_MESSAGES/otter7472
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/locale/kv/lantern6971
+- draw 1: every-file-has-an-origin: a file that an update left: /usr/lib/dracut/modules.d/00bash/walnut718.dpkg-old
+- draw 1: every-file-has-an-origin: a script that an update left: /usr/share/locale/cho/ginger3808.rpmsave
+- draw 1: every-file-has-an-origin: a file nobody accounts for: /usr/share/locale/ckb/LC_MESSAGES/falcon3656
+- draw 1: every-file-has-an-origin: a program nobody accounts for: /usr/share/licenses/libarchive/birch1307
+- draw 1: every-file-has-an-origin: a script nobody accounts for: /usr/share/locale/min/orchid47
+SUMMARY 3 exams, 4599 planted defects, 6 times a rule was not seen to notice all of its own

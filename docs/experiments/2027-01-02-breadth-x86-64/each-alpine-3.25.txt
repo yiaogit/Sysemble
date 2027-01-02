@@ -1,0 +1,10 @@
+no-remote-shell-at-boot, draw 1 (missed): Nothing was found, but it did not notice 2 of 30 planted defects; the first one was in root's own list of cron: `/etc/crontabs/root: telnetd`. 4 scripts were not read that only other scripts start which are not run each time, a function that nobody is seen to call or somebody who logs in among them: the first one is `/etc/init.d/fsck`. Looked for were 34 programs by their names, such as `telnet…
+no-remote-shell-at-boot, draw 2 (missed): Nothing was found, but it did not notice 2 of 30 planted defects; the first one was in root's own list of cron: `/etc/crontabs/root: telnetd`. 4 scripts were not read that only other scripts start which are not run each time, a function that nobody is seen to call or somebody who logs in among them: the first one is `/etc/init.d/fsck`. Looked for were 34 programs by their names, such as `telnet…
+no-remote-shell-at-boot, draw 3 (missed): Nothing was found, but it did not notice 2 of 30 planted defects; the first one was in root's own list of cron: `/etc/crontabs/root: telnetd`. 4 scripts were not read that only other scripts start which are not run each time, a function that nobody is seen to call or somebody who logs in among them: the first one is `/etc/init.d/fsck`. Looked for were 34 programs by their names, such as `telnet…
+- draw 1: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+- draw 1: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+- draw 2: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+- draw 2: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+- draw 3: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+- draw 3: no-remote-shell-at-boot: in root's own list of cron: /etc/crontabs/root: telnetd
+SUMMARY 3 exams, 4636 planted defects, 3 times a rule was not seen to notice all of its own
