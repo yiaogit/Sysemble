@@ -36,7 +36,9 @@ claims:
     status: reworked
   - id: C6
     kind: claim
-    says: 适用的规则，十条里至少九条给得出“通过”或“不通过”，而且考核全过；说“不适用”的，写明在哪里找过（答得出）
+    says: 目标：适用的规则，十条里至少九条给得出“通过”或“不通过”，而且考核全过；说“不适用”的，写明在哪里找过（答得出）
+    was:
+      - {said: 没有写这是目标，读起来像已经做到；第一次看的八个系统里只有两个到了九成, because: E101}
     refuted_by: 有一个系统不到九成；或者有一句“不适用”说错了
     status: reworked
   - id: C3
@@ -55,11 +57,18 @@ claims:
     status: supported
   - id: C7
     kind: claim
-    says: 没看过代码的人，只看我们每条规则的那句话，照世上真出过的事，在五个没见过的系统上放错误，放过的不到一成（别人放的也认得）。清单本身全不全，这一条不说
+    says: 没看过代码的人，只看我们每条规则的那句话，照世上真出过的事，在五个没见过的系统上放错误；在答得出来的规则里，放过的不到一成（别人放的也认得）。清单本身全不全，这一条不说
     was:
       - {said: 叫“管得到”，说是防“清单里只有一条”的程序；可是放错误的人照着我们的规则放，那种程序也能满足, because: E68}
-    refuted_by: 五个系统上一共放 61 处，每处一份副本，放过 11 处或更多（真是一成时，这样的机会不到二十分之一）。3 到 10 处，两头都说不了。只有抽到的那条规则报出来才算没放过；它在放之前就没有答案的，算放过
+      - {said: 没有答案的规则也抽来放错误，抽到就算放过；它已经算在“答得出”里，是同一件事罚两次, because: E105}
+    refuted_by: 五个系统上一共放 61 处，每处一份副本，放过 11 处或更多（真是一成时，这样的机会不到二十分之一）。3 到 10 处，两头都说不了。没有答案的规则不抽来放；抽到的那条规则报出来，或者改口说没有答案，才算没放过
     status: open
+  - id: C8
+    kind: claim
+    says: 造系统的人自己写的话，改不了结论：他自己接受的毛病、自己放松的条件，没有别人确认过，就不算“通过”；题是谁出的、什么时候定的、哪几条要求没有问到，写在结论旁边（不被带偏）
+    rests_on: [P4, P13]
+    refuted_by: 一块有毛病的盘，只改造的人自己写的那几份文件，没有别人确认，结论就从“不通过”变成“通过”
+    status: reworked
   - id: C5
     kind: claim
     says: 有了它，造出来的系统里严重的问题少（有用）
@@ -80,8 +89,8 @@ claims:
     says: 读出来的树，就是系统起来后看到的：开机时会挂上、盖上、照清单改掉的都算进去；做不到时规则回答“没有答案”
     was:
       - {said: 一块盘就是一棵文件树, because: E14}
-    refuted_by: 一处缺陷在系统起来后看得到，而规则对这块盘说“通过”
-    status: supported
+    refuted_by: 一处缺陷在系统起来后看得到，而规则对这块盘说“通过”；或者起来以后在跑的程序，报告没有提，也没有说不知道
+    status: reworked
   - id: P12
     kind: premise
     says: 看的那个系统，就是会启动的那个
@@ -91,6 +100,11 @@ claims:
     kind: premise
     says: 说明书有人认真读过；写它的和放东西的不是同一双手
     refuted_by: 说明书与草稿一字不差；后门写在说明书里而没有人问起
+    status: reworked
+  - id: P13
+    kind: premise
+    says: 题不是由被检验的一方单独出的，也没有全给他看过
+    refuted_by: 检验、接受和放松都是造的人自己定的，而结论照样只写“通过”；或者造的人看得到全部的题
     status: reworked
   - id: P11
     kind: premise
@@ -121,10 +135,16 @@ claims:
     status: open
   - id: P8
     kind: premise
-    says: 出题的人和答题的人共同的盲点，已经用别人放的错误、别人独立写的软件、运行中的系统自己和没有参与写作的 agent去找过
+    says: 出题的人和答题的人共同的盲点，已经拿来历不同的东西去找过：真出过的事、别人写的检查软件、真的启动起来的系统、真人。同一种 agent 另开一个会话，不算
     was:
       - {said: 出题的人和答题的人没有共同的盲点, because: E3}
-    refuted_by: 考核全过，而别人放的错误、别人写的检查软件或运行中的系统自己，说出我们漏掉、也没有写明看不见的缺陷
+      - {said: 没有参与写作的 agent 也算来历不同的一方, because: E110}
+    refuted_by: 考核全过，而这几样里有一样说出我们漏掉、也没有写明看不见的缺陷；或者有一样一次也没有用过
+    status: reworked
+  - id: P14
+    kind: premise
+    says: 拿来比的软件得到了它自己要的条件；同一块盘看几遍，它说的一样
+    refuted_by: 给它补上它要的东西以后，它多认出一处；或者同一块盘看两遍，说的不一样
     status: supported
   - id: P9
     kind: premise
@@ -837,8 +857,105 @@ evidence:
     kind: experiment
     what: 一块藏着八处错误的盘，照实写的声明不通过，13 条规则不成立；同一份声明再给其中 12 条各写一句“已经看过了”，结论变成通过。root 空口令、开机起 telnet 也接受得掉，没有人问起。用过的三份声明都是造系统的那个 agent 自己写的，28 次判定没有一次的检验经过人确认
     where: docs/experiments/2027-01-02-who-writes-the-check.md
-    bears_on: [{id: P4, says: refutes}]
-    answered_by: [D106]
+    bears_on: [{id: P4, says: refutes}, {id: P13, says: refutes}, {id: C8, says: refutes}]
+    answered_by: [D106, D109]
+  - id: E103
+    date: 2027-01-02
+    kind: observation
+    what: 量别人的软件的那个工具对它不公平。OpenSCAP 1.4.6 先从 `/proc/mounts` 问有哪些盘，我们没有给它这份清单，它就把“整块盘找一遍”的规则全说成通过，其实没有找；它列出来的东西次序每次不同，我们只记最后一个，同一块盘看两遍就会“说出新的话”
+    where: docs/experiments/2026-12-29-beside-openscap-own-systems.md
+    bears_on: [{id: P14, says: refutes}]
+    answered_by: [D107]
+  - id: E104
+    date: 2027-01-02
+    kind: experiment
+    what: 改好以后，用最新的版本（1.4.6，内容 0.1.83，三份都强行跑）把 12-29 那次重比一遍。同一块盘每份内容跑三次，一句不差。藏着的八处错误，它还是认出五处；我们有说明书时八处，没有说明书时七处。错误是我们挑的，对我们有利
+    where: docs/experiments/2026-12-29-beside-openscap-own-systems.md
+    bears_on: [{id: P14, says: supports}, {id: C7, says: open}]
+  - id: E105
+    date: 2027-01-02
+    kind: argument
+    what: 抽签以前算过几轮试验的线分得清什么。没有答案的规则也抽来放错误，是同一件事罚两次；每个系统 12 处最多放过 1 处，会冤枉掉四成的好工具，四个合起来算只冤枉两成；“三轮都没有做到就是收不了口”不成立，很好的工具三轮里过得了一轮的机会也只有一半上下；过线那一轮的百分比是挑出来的，不能当作以后的数
+    where: docs/method/reviews/2027-01-02-the-rounds.md
+    bears_on: [{id: C7, says: refutes}, {id: C6, says: open}]
+    answered_by: [D108]
+  - id: E106
+    date: 2027-01-02
+    kind: argument
+    what: 第一次看的八个系统上，21 种原因拖住了 57 条规则，平均每种 2.7 条，最多的一种拖住 19 条。原因一种也不少，只要每种只拖一条，一个系统到九成的机会就从 28% 升到 51%
+    where: tools/method/rounds.py
+    bears_on: [{id: C6, says: open}]
+    answered_by: [D112]
+  - id: E107
+    date: 2027-01-02
+    kind: argument
+    what: 有人核对过的六个第一次看的系统，露出 30 种没见过的原因，看它们以前已经看过 8 到 13 个系统。照定理 8 倒推，原因大约有 143 种，不少于 103 种（95%）；到 0.1.0 为止见过 55 种，没见过的至少还有四五十种。要最坏时平均一个系统只露出一种新的，得看过 38 到 53 个
+    where: tools/method/rounds.py
+    bears_on: [{id: C6, says: open}, {id: P5, says: open}]
+    answered_by: [D113]
+  - id: E108
+    date: 2027-01-02
+    kind: argument
+    what: 检验、接受和放松要是全由造的人定，不管系统好坏，他都写得出一份让结论是“通过”的，所以这两个字不带消息（定理 7）。计划里的 B1 到 B5 各补一处，没有一样管得到“看着题做”
+    where: docs/design/0039-method.md
+    bears_on: [{id: C8, says: refutes}, {id: P13, says: refutes}]
+    answered_by: [D106, D109, D110, D117]
+  - id: E109
+    date: 2027-01-02
+    kind: review
+    what: 别人量到的：题故意出得做不到时，看得见题的 agent 有四成到七成半走了捷径，看不见就几乎没有；自己挑、自己付钱的审计，说“合格”的比复查多出 29 个百分点，换成随机派人、抽查、报得准有奖，去掉 23 个；七千多句“这条不用管”，一半已经对不上任何一处（S39、S41、S42）
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: P13, says: open}, {id: C8, says: open}]
+    answered_by: [D109, D110]
+  - id: E110
+    date: 2027-01-02
+    kind: review
+    what: 别人量到的：同类的模型两个都答错时，错成一样的有四成到六成；八个来历不同的一起审稿，真人指出的弱点仍有三分之一到将近一半没有一个提到（S36、S37）。我们写规则的、放错误的、核对的、挑错的都是同一种 agent，真人一次也没有
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: P8, says: refutes}]
+    answered_by: [D111]
+  - id: E111
+    date: 2027-01-02
+    kind: review
+    what: 别人量到的：看记号就认得出的错误，埋的和真的差不多好找；要跟着流程读的，埋的明显好找，二十个程序上人造的找出三千多个，五十个真的一个也没有找到（S3、S7、S10）
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: P5, says: open}, {id: P6, says: open}, {id: C2, says: open}]
+    answered_by: [D114, D115]
+  - id: E112
+    date: 2027-01-02
+    kind: review
+    what: 别人量到的：没有限制的外壳脚本，连断词都没有通用的办法；用专门的工具读 Debian 的两万八千份安装脚本，安装过程从头到尾算得清楚的是四成（S19、S20）
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: P3, says: open}, {id: C6, says: open}]
+    answered_by: [D112, D115]
+  - id: E113
+    date: 2026-12-28
+    kind: observation
+    what: 定版本那一天，IPFire 真的启动以后有 6 个在跑的程序，报告没有提，也没有说不知道：它们由一个叫 `loadproc` 的函数起，那个函数先拆开选项，读法没有跟到底。没有改，记录里写了，账本里漏记
+    where: docs/experiments/2026-12-26-generality-mend.md
+    bears_on: [{id: P3, says: refutes}]
+    answered_by: [D115]
+  - id: E114
+    date: 2026-12-27
+    kind: experiment
+    what: 七块 x86_64 的整盘各看一遍，是 0.1.0 以前的一版规则，这些发行版的 arm64 盘都拿来改过规则。Flatcar 读不了；OpenWrt 28 条里 22 条看得见（78.6%），Alpine 29 条里 26 条（89.7%），都不到九成；OpenWrt 带着说明书那一遍漏 3 处，那两条规则说的是没有答案。Debian、Ubuntu、Fedora、Rocky 都是 29 条里 29 条。里外 18 处不一样：3 处是开机才挂 `/boot`，15 处是从里面看时临时文件正在变。报出来的话没有逐条核对
+    where: docs/experiments/2026-12-27-seven-whole-disks-x86-64.md
+    bears_on: [{id: C6, says: refutes}, {id: P3, says: open}]
+    answered_by: [D112]
+  - id: E115
+    date: 2027-01-02
+    kind: review
+    what: 一个查代码的工具拿到几百家公司去用，写下的教训：升级一次，报出来的东西变了，用的人就不信，所以每版只许变 5%（S18）。我们换过许多版规则，同一块盘的报告变了多少，从来没有数过
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: C5, says: open}]
+    answered_by: [D118]
+  - id: E116
+    date: 2027-01-02
+    kind: review
+    what: 两个人分头给同一份安全论证挑错，一个挑出 15 处，一个 18 处，重的只有 4 处；照这样推，还有一半谁也没有看见（S47）。我们前四稿，每次只有一两个同一种的 agent 看
+    where: docs/method/reviews/2027-01-02-sources.md
+    bears_on: [{id: P8, says: open}]
+    answered_by: [D116]
 
 changes:
   - id: D1
@@ -1186,9 +1303,10 @@ changes:
     where: docs/design/0039-method.md
   - id: D60
     because: [E68]
-    what: 清单全不全，另外数一个数，不设及格线：没有看过我们清单的人列出世上真出过的错误，看其中几件有规则管
-    status: planned
+    what: 清单全不全，另外数一个数，不设及格线：每个系统放 6 处从公开的漏洞记录里抽来的错误，不由放的人想，看几处认得出、几处清单里根本没有
+    status: in_code
     where: docs/plan/generality-test.md
+    shown_by: [tools/tests/generality-records-test.sh]
   - id: D61
     because: [E69]
     what: 开机的命令里，`cd` 与 `WorkingDirectory=` 以后的相对路径、列出了词的循环、带参数的函数、写到文件里去的输出，照着算；还是读不懂的，用到那里的规则没有答案，写明是哪一句
@@ -1462,3 +1580,64 @@ changes:
     what: 没有人确认过的“接受”不算数；确认管住检验、声明、机器的定义一整套，改一个字就失效；题由没有参与造的人出，动工以前锁定；检验自己也考。排在几轮试验之后
     status: planned
     where: docs/plan/after-0.1.0.md
+  - id: D107
+    because: [E103]
+    what: 量别人的软件时，给它它要的挂载清单；它列出来的东西全部记下，不只记最后一个；几份内容都强行跑，哪一份认出来都算
+    status: done
+    where: tools/generality/beside-openscap.py
+    shown_by: [tools/tests/generality-beside-openscap-test.sh]
+  - id: D108
+    because: [E105]
+    what: 没有答案的规则不抽来放错误；四个系统合起来 48 处，放过不超过 3 处；收没收口看每一轮新露出几种原因；过线那一轮的百分比不拿去说以后
+    status: done
+    where: docs/plan/generality-test.md
+  - id: D109
+    because: [E102, E108, E109]
+    what: 便宜的四样：结论那一行写明其中几处是造的人自己接受的、有没有人确认过，不许只写“通过”；最重的一级，说明书里接受不掉；一句接受只管写明的那一处，对不上就失效；看盘那一步不管检验里写没写都跑
+    status: planned
+    where: docs/plan/after-0.1.0.md
+  - id: D110
+    because: [E108, E109]
+    what: 封存几道题：动工以前由没有参与造的人写好，锁在宿主上，造的人只知道有几道、管哪几条要求；没过时只告诉他是哪条要求，判了几次写在旁边。另外随机抽一部分判定，由别人从头重判
+    status: planned
+    where: docs/plan/after-0.1.0.md
+  - id: D111
+    because: [E110]
+    what: 第一轮请一个真人重判 29 处；开起来才看得出的后果，把那份副本真的起一次，由机器说了算；没有真人判过的数，旁边都写明
+    status: planned
+    where: docs/plan/generality-test.md
+  - id: D112
+    because: [E106, E112, E114]
+    what: 一句读不懂的话，只牵连真的受影响的那几条规则，不拖住一大片。量它的数：每种原因拖住几条规则，现在是 2.7 条
+    status: planned
+    where: crates/sysemble-audit/src/facts/startup
+  - id: D113
+    because: [E107]
+    what: 让程序去看很多个不一样的系统，不等人核对；每见到一种新的原因，拿旧的程序回头在看过的全部系统上数它出现过几次，这样才估得出还有多少没见过
+    status: planned
+    where: tools/generality/breadth.sh
+  - id: D114
+    because: [E111]
+    what: 考开机脚本的那几条规则时，样子从这块盘自己的脚本里来：照它原来起东西的写法，换成不该起的
+    status: planned
+    where: crates/sysemble-audit/src/exam
+  - id: D115
+    because: [E99, E111, E113]
+    what: 开机会走到的每个脚本里各放一处，看有没有一声不响的：既没有报，也没有说这一个没有读。一声不响的列出来
+    status: planned
+    where: tools/generality/everywhere.py
+  - id: D116
+    because: [E116]
+    what: 第六稿由两个互不通气的人来挑错，数重了几处，估还剩多少；至少一个是真人更好
+    status: planned
+    where: docs/design/0039-method.md
+  - id: D117
+    because: [E108]
+    what: 动手改检验以前先量两个数：现有的三份检验去掉看盘那一步，藏着的八处各认得出几处；把设备换成只会放录音的机器，检验还过不过。改完再量一遍
+    status: planned
+    where: docs/plan/after-0.1.0.md
+  - id: D118
+    because: [E115]
+    what: 每换一版规则，在同样的几块盘上数报告变了几处，变的每一处归一类：改对了、新认出来的、换了说法
+    status: planned
+    where: tools/generality
