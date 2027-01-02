@@ -20,6 +20,7 @@ jobs:
       - name: The ledger between the argument and the software
         run: |
           python tools/method/ledger.py check
+          python tools/method/rounds.py check
           bash tools/tests/method-ledger-test.sh
           bash tools/tests/generality-summary-test.sh
           bash tools/tests/generality-compare-test.sh
@@ -30,6 +31,7 @@ jobs:
           bash tools/tests/generality-everywhere-test.sh
           bash tools/tests/generality-ready-made-test.sh
           bash tools/tests/generality-beside-openscap-test.sh
+          bash tools/tests/generality-records-test.sh
           bash tools/tests/same-answers-test.sh
           bash tools/tests/audit-crosscheck-test.sh
           bash tools/tests/audit-upstream-test.sh
