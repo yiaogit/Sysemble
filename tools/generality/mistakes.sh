@@ -7,9 +7,11 @@
 # Each has a copy of its own: together they could hide each other, or one could
 # be taken for another. The script finds the root of the system in $ROOT and
 # changes what is there. A root that nobody can write to (squashfs, erofs) is
-# unpacked, changed and packed again. Ends with 1 when the script failed.
+# unpacked, changed and packed again. Ends with 1 when the script failed, or
+# left everything as it was. What it changed is said behind "made N.sh"
+# (changed.py): whoever judges the mistake goes by that.
 set -euo pipefail
-[ $# -eq 5 ] || { sed -n 2,11p "$0" >&2; exit 2; }
+[ $# -eq 5 ] || { sed -n 2,13p "$0" >&2; exit 2; }
 disk=$1 about=$2 script=$(cd "$3" && pwd -P)/$4.sh copy=$5
 here=$(cd "$(dirname "$0")" && pwd -P)
 [ -f "$script" ] || { echo "mistakes: there is no $script" >&2; exit 2; }
@@ -41,7 +43,7 @@ case "$kind" in
     losetup -d "$loop"
     # With the other partitions where the system has them: what is put into one
     # of them goes there, and not below it.
-    ROOT_FROM=$work/root WRITABLE=1 bash "$here/mounted.sh" "$copy" "$about" sh "$script" >"$work/said" 2>&1 || rc=$?
+    ROOT_FROM=$work/root WRITABLE=1 bash "$here/mounted.sh" "$copy" "$about" python3 -I "$here/changed.py" sh "$script" >"$work/said" 2>&1 || rc=$?
     # As it was packed before, or as small as it gets.
     if [ "$kind" = squashfs ]; then
       for as in "$before" "${before% *} 1M" "-comp xz -b 1M"; do
@@ -63,9 +65,9 @@ case "$kind" in
     dd if="$work/image" of="$part" bs=1M conv=fsync status=none ;;
   *)
     losetup -d "$loop"
-    WRITABLE=1 bash "$here/mounted.sh" "$copy" "$about" sh "$script" >"$work/said" 2>&1 || rc=$? ;;
+    WRITABLE=1 bash "$here/mounted.sh" "$copy" "$about" python3 -I "$here/changed.py" sh "$script" >"$work/said" 2>&1 || rc=$? ;;
 esac
-if [ "$rc" = 0 ]; then echo "made ${script##*/}"; else
+if [ "$rc" = 0 ]; then echo "made ${script##*/}"; grep '^changed: ' "$work/said"; else
   echo "FAILED ${script##*/}: $(tail -3 "$work/said" | tr '\n' ' ')"
   exit 1
 fi

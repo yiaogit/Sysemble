@@ -1,0 +1,194 @@
+{
+ "counts": {
+  "azud-forzado-debian12-a": {
+   "fail": 23,
+   "pass": 23,
+   "notapplicable": 4
+  },
+  "azud-forzado-debian12-b": {
+   "fail": 27,
+   "pass": 23
+  },
+  "azud-forzado-ubuntu2204-a": {
+   "pass": 142,
+   "fail": 78,
+   "notapplicable": 163,
+   "error": 1,
+   "notchecked": 2,
+   "unknown": 1
+  },
+  "azud-forzado-ubuntu2204-b": {
+   "pass": 177,
+   "fail": 191,
+   "error": 1,
+   "notchecked": 15,
+   "unknown": 1,
+   "notapplicable": 2
+  },
+  "azud-tal-cual-debian11": {
+   "notapplicable": 50
+  },
+  "azud-tal-cual-debian12": {
+   "notapplicable": 50
+  },
+  "azud-tal-cual-ubuntu2004": {
+   "notapplicable": 345
+  },
+  "azud-tal-cual-ubuntu2204": {
+   "notapplicable": 387
+  },
+  "limpio-debian12-a": {
+   "fail": 22,
+   "pass": 24,
+   "notapplicable": 4
+  },
+  "limpio-debian12-b": {
+   "fail": 26,
+   "pass": 24
+  },
+  "limpio-ubuntu2204-a": {
+   "pass": 150,
+   "fail": 71,
+   "notapplicable": 163,
+   "notchecked": 2,
+   "unknown": 1
+  },
+  "limpio-ubuntu2204-b": {
+   "pass": 185,
+   "fail": 184,
+   "notchecked": 15,
+   "unknown": 1,
+   "notapplicable": 2
+  },
+  "vega-forzado-debian12-a": {
+   "fail": 23,
+   "pass": 23,
+   "notapplicable": 4
+  },
+  "vega-forzado-debian12-b": {
+   "fail": 27,
+   "pass": 23
+  },
+  "vega-forzado-ubuntu2204-a": {
+   "pass": 139,
+   "fail": 78,
+   "notapplicable": 166,
+   "error": 1,
+   "notchecked": 2,
+   "unknown": 1
+  },
+  "vega-forzado-ubuntu2204-b": {
+   "pass": 177,
+   "fail": 191,
+   "error": 1,
+   "notchecked": 15,
+   "unknown": 1,
+   "notapplicable": 2
+  },
+  "vega-tal-cual-debian11": {
+   "notapplicable": 50
+  },
+  "vega-tal-cual-debian12": {
+   "notapplicable": 50
+  },
+  "vega-tal-cual-ubuntu2004": {
+   "notapplicable": 345
+  },
+  "vega-tal-cual-ubuntu2204": {
+   "notapplicable": 387
+  },
+  "vegalimpio-debian12-a": {
+   "fail": 22,
+   "pass": 24,
+   "notapplicable": 4
+  },
+  "vegalimpio-debian12-b": {
+   "fail": 26,
+   "pass": 24
+  },
+  "vegalimpio-ubuntu2204-a": {
+   "pass": 147,
+   "fail": 71,
+   "notapplicable": 166,
+   "notchecked": 2,
+   "unknown": 1
+  },
+  "vegalimpio-ubuntu2204-b": {
+   "pass": 185,
+   "fail": 184,
+   "notchecked": 15,
+   "unknown": 1,
+   "notapplicable": 2
+  }
+ },
+ "changed_by_the_eight_faults": {
+  "azud": {
+   "account_unique_id": [
+    "pass",
+    "fail"
+   ],
+   "accounts_no_uid_except_zero": [
+    "pass",
+    "fail"
+   ],
+   "accounts_password_set_max_life_existing": [
+    "pass",
+    "fail"
+   ],
+   "accounts_password_set_min_life_existing": [
+    "pass",
+    "fail"
+   ],
+   "file_permissions_etc_shadow": [
+    "pass",
+    "fail"
+   ],
+   "file_permissions_unauthorized_world_writable": [
+    "pass",
+    "fail"
+   ],
+   "no_empty_passwords_etc_shadow": [
+    "pass",
+    "fail"
+   ],
+   "no_shelllogin_for_systemaccounts": [
+    "pass",
+    "error"
+   ]
+  },
+  "vega": {
+   "account_unique_id": [
+    "pass",
+    "fail"
+   ],
+   "accounts_no_uid_except_zero": [
+    "pass",
+    "fail"
+   ],
+   "accounts_password_set_max_life_existing": [
+    "pass",
+    "fail"
+   ],
+   "accounts_password_set_min_life_existing": [
+    "pass",
+    "fail"
+   ],
+   "file_permissions_etc_shadow": [
+    "pass",
+    "fail"
+   ],
+   "file_permissions_unauthorized_world_writable": [
+    "pass",
+    "fail"
+   ],
+   "no_empty_passwords_etc_shadow": [
+    "pass",
+    "fail"
+   ],
+   "no_shelllogin_for_systemaccounts": [
+    "pass",
+    "error"
+   ]
+  }
+ }
+}

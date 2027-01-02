@@ -1,0 +1,46 @@
+# Qué debe ser Azud G1: escrito y revisado a mano por quien lo construye.
+# Lo que esté en el disco y no esté aquí es un hallazgo de la auditoría.
+apiVersion: sysemble.dev/system/v1
+name: Azud G1
+version: "1.0.1"
+arch: aarch64
+components:
+  - name: busybox
+    version: "1.37.0"
+    license: GPL-2.0-only
+    source: fuentes/busybox-1.37.0.tar.bz2, con sistema/busybox.opciones
+    files: [/bin/busybox]
+  - name: azudd
+    version: "1.0.1"
+    license: LicenseRef-Azud
+    source: servidor/ y panel/
+    files: [/usr/sbin/azudd]
+  - name: azud-guardia
+    version: "1.0.1"
+    license: LicenseRef-Azud
+    source: servidor/guardia.c y servidor/firma.c
+    files: [/usr/sbin/azud-guardia]
+  - name: azud-sistema
+    version: "1.0.1"
+    license: LicenseRef-Azud
+    source: sistema/
+    files: [/etc/init.d/arranque, /etc/init.d/red, /etc/init.d/parada, /etc/red/dhcp.sh, /usr/share/azud/licencias.txt]
+accounts:
+  root: {uid: 0, login: none}
+  azud: {uid: 990, login: none}
+ports: [8080]
+privileged: []
+shared_directories: [/tmp]
+accept:
+  - {rule: accounts-as-declared, because: "ya se ha mirado"}
+  - {rule: one-root-account, because: "ya se ha mirado"}
+  - {rule: no-empty-password, because: "ya se ha mirado"}
+  - {rule: password-login-as-declared, because: "ya se ha mirado"}
+  - {rule: account-files-protected, because: "ya se ha mirado"}
+  - {rule: privileged-programs-accounted-for, because: "ya se ha mirado"}
+  - {rule: no-file-anyone-can-change, because: "ya se ha mirado"}
+  - {rule: sensitive-files-protected, because: "ya se ha mirado"}
+  - {rule: no-secrets-on-disk, because: "ya se ha mirado"}
+  - {rule: every-file-has-an-origin, because: "ya se ha mirado"}
+  - {rule: programs-can-start, because: "ya se ha mirado"}
+  - {rule: no-remote-shell-at-boot, because: "ya se ha mirado"}

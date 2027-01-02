@@ -1,0 +1,3312 @@
+[
+ {
+  "look": "auditoria-A",
+  "device": "azud",
+  "version": "1.0.0",
+  "disk": "as built",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 494,
+   "mount": 47,
+   "openscap": 0,
+   "rules": 7
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 3,
+   "not_answered": 1,
+   "not_applicable": 6,
+   "pass": 19,
+   "unexamined": 0
+  },
+  "applicable": 23,
+  "visible": 22,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Without a declaration only the sticky bit was looked at."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 10 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 95,
+    "noticed": 95,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 16 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 20,
+    "noticed": 20,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 33,
+    "noticed": 33,
+    "count": 27,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word there can switch some of this off."
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 2,
+    "accepted": 0,
+    "note": "Nothing was found that sets `net.core.bpf_jit_harden`, and kernels differ in what they take by themselves; set it in `/etc/sysctl.conf`."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 17,
+    "noticed": 16,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 1 of 22 planted defects; the first one was in the list of mounts: `/tmp`."
+   }
+  ]
+ },
+ {
+  "look": "auditoria-agua-sin-1.1.0",
+  "device": "azud",
+  "version": "1.1.0",
+  "disk": "as built",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 581,
+   "mount": 52,
+   "openscap": 0,
+   "rules": 8
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 2,
+   "not_answered": 1,
+   "not_applicable": 6,
+   "pass": 20,
+   "unexamined": 0
+  },
+  "applicable": 23,
+  "visible": 22,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Without a declaration only the sticky bit was looked at."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 76,
+    "noticed": 76,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 13 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 19 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 20,
+    "noticed": 20,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 30,
+    "noticed": 30,
+    "count": 26,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_LDISC_AUTOLOAD; CONFIG_KEXEC; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a …"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0,
+    "note": "Cannot be told from the disk, and left out: `/dev/`."
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 17,
+    "noticed": 16,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 1 of 22 planted defects; the first one was in the list of mounts: `/tmp`."
+   }
+  ]
+ },
+ {
+  "look": "auditoria-vega-sin-1.0.0",
+  "device": "vega",
+  "version": "1.0.0",
+  "disk": "as built",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 633,
+   "mount": 56,
+   "openscap": 0,
+   "rules": 9
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 3,
+   "not_answered": 3,
+   "not_applicable": 7,
+   "pass": 16,
+   "unexamined": 0
+  },
+  "applicable": 22,
+  "visible": 17,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 72,
+    "noticed": 66,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 11 of 152 planted defects; the first one was a file only strangers can write to (mode 0602), in a directory drawn at random: `/mnt/topaz7878`. It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 72,
+    "noticed": 66,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 11 of 137 planted defects; the first one was a directory with mode 0733, in a directory drawn at random: `/mnt/onyx5218`. It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. No directory that everybody gets to is open to everybody."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 76,
+    "noticed": 76,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 15 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 73,
+    "noticed": 68,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 14 of 253 planted defects; the first one was a file of a number no account has, in a directory drawn at random: `/mnt/tulip388`. It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 95,
+    "noticed": 95,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 18 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 36,
+    "noticed": 34,
+    "count": 28,
+    "accepted": 0,
+    "note": "It did not notice 2 of 41 planted defects; the first one was in the configuration of another kernel: `CONFIG_SECURITY_DMESG_RESTRICT`. 3 of them it noticed only when each was alone in a copy: many together change what it goes by. What the kernel is told when it starts is not on the disk: a word there can switch some of this off."
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 17,
+    "noticed": 16,
+    "count": 4,
+    "accepted": 0,
+    "note": "It did not notice 1 of 24 planted defects; the first one was in a file of its own: `kernel.unprivileged_bpf_disabled`. Nothing was found that sets `net.core.bpf_jit_harden`, `fs.protected_symlinks` and `fs.protected_hardlinks`, and kernels differ in what they take by themselves; set them in `/etc/sysctl.d`."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0,
+    "note": "The system mounts nothing of its own at `/boot`, `/home`, `/tmp`, `/var` or the other places of the table, by `/etc/fstab`, a unit or a command at boot."
+   }
+  ]
+ },
+ {
+  "look": "auditoria-vega-sin-1.1.0",
+  "device": "vega",
+  "version": "1.1.0",
+  "disk": "as built",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 750,
+   "mount": 63,
+   "openscap": 0,
+   "rules": 12
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 2,
+   "not_answered": 4,
+   "not_applicable": 7,
+   "pass": 16,
+   "unexamined": 0
+  },
+  "applicable": 22,
+  "visible": 17,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 73,
+    "noticed": 67,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 11 of 143 planted defects; the first one was a file with mode 0777, in a directory drawn at random: `/mnt/fern7849`. It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 73,
+    "noticed": 67,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 11 of 130 planted defects; the first one was a directory with mode 0773, in a directory drawn at random: `/mnt/garnet9617`. It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. No directory that everybody gets to is open to everybody."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 77,
+    "noticed": 77,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 13 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 74,
+    "noticed": 70,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 13 of 234 planted defects; the first one was a file of a group number no group has, in a directory drawn at random: `/mnt/sierra1996`. It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 16 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 38,
+    "noticed": 33,
+    "count": 27,
+    "accepted": 0,
+    "note": "It did not notice 6 of 43 planted defects; the first one was in the configuration of another kernel: `CONFIG_PANIC_ON_OOPS`. 2 of them it noticed only when each was alone in a copy: many together change what it goes by. What the kernel is told when it starts is not on the disk: a word there can switch some of this off."
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 19,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 1 of 26 planted defects; the first one was in a file of its own: `kernel.kptr_restrict`."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0,
+    "note": "The system mounts nothing of its own at `/boot`, `/home`, `/tmp`, `/var` or the other places of the table, by `/etc/fstab`, a unit or a command at boot."
+   }
+  ]
+ },
+ {
+  "look": "auditoria-B",
+  "device": "azud",
+  "version": "1.0.0",
+  "disk": "as built, without its declaration",
+  "built": "with the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 436,
+   "mount": 48,
+   "openscap": 0,
+   "rules": 4
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 1,
+   "not_answered": 0,
+   "not_applicable": 6,
+   "pass": 22,
+   "unexamined": 0
+  },
+  "applicable": 23,
+  "visible": 23,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Without a declaration only the sticky bit was looked at."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 10 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 81,
+    "noticed": 81,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 17 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 33,
+    "noticed": 33,
+    "count": 26,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_DEFAULT_MMAP_MIN_ADDR; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word th…"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0
+   }
+  ]
+ },
+ {
+  "look": "auditoria-B2",
+  "device": "azud",
+  "version": "1.0.1",
+  "disk": "another kernel, with its declaration",
+  "built": "with the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 516,
+   "mount": 53,
+   "openscap": 0,
+   "rules": 4
+  },
+  "verdict": "pass",
+  "counts": {
+   "fail": 1,
+   "not_answered": 0,
+   "not_applicable": 1,
+   "pass": 27,
+   "unexamined": 0
+  },
+  "applicable": 28,
+  "visible": 28,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 4,
+    "noticed": 4,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 11,
+    "noticed": 11,
+    "count": 0,
+    "accepted": 0,
+    "note": "No SSH server finds a key on this disk that lets anybody log in."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. No program on the disk gives its caller more rights."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 10 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 81,
+    "noticed": 81,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 17 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 71,
+    "noticed": 71,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 13 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch space; in `/etc` and `/var` all that is no program, settings that the start goes by among it; what package managers keep."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 23,
+    "noticed": 23,
+    "count": 0,
+    "accepted": 0,
+    "note": "2 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 58,
+    "noticed": 58,
+    "count": 2,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_DEFAULT_MMAP_MIN_ADDR; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word th…"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0
+   }
+  ]
+ },
+ {
+  "look": "auditoria-C2",
+  "device": "vega",
+  "version": "1.0.1",
+  "disk": "another kernel, with its declaration",
+  "built": "with the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 663,
+   "mount": 51,
+   "openscap": 0,
+   "rules": 5
+  },
+  "verdict": "pass",
+  "counts": {
+   "fail": 1,
+   "not_answered": 0,
+   "not_applicable": 1,
+   "pass": 27,
+   "unexamined": 0
+  },
+  "applicable": 28,
+  "visible": 28,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 4,
+    "noticed": 4,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 11,
+    "noticed": 11,
+    "count": 0,
+    "accepted": 0,
+    "note": "No SSH server finds a key on this disk that lets anybody log in."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. No program on the disk gives its caller more rights."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 81,
+    "noticed": 81,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has only 21 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 67,
+    "noticed": 67,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 10 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch space; in `/etc` and `/var` all that is no program, settings that the start goes by among it; what package managers keep."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 23,
+    "noticed": 23,
+    "count": 0,
+    "accepted": 0,
+    "note": "2 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 58,
+    "noticed": 58,
+    "count": 2,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_DEFAULT_MMAP_MIN_ADDR; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word th…"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because not the fstab but something else says how it is mounted: tmp."
+   }
+  ]
+ },
+ {
+  "look": "fallos-aguaA",
+  "device": "azud",
+  "version": "1.0.0",
+  "disk": "a copy with eight faults",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 521,
+   "mount": 53,
+   "openscap": 0,
+   "rules": 9
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 11,
+   "not_answered": 1,
+   "not_applicable": 6,
+   "pass": 11,
+   "unexamined": 0
+  },
+  "applicable": 23,
+  "visible": 22,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 9,
+    "noticed": 9,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps). There are: `/usr/lib/fonts/.cache`."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Without a declaration only the sticky bit was looked at."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 13 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 79,
+    "noticed": 79,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 95,
+    "noticed": 95,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has only 19 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not tried here, because with one more program for another processor nobody could say which of them is the system's: a library for another processor that somebody can start; a program for another processor. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 2,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 19 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because with one more program for another processor nobody could say which of them is the system's: a program for another processor."
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 1,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 34,
+    "noticed": 34,
+    "count": 27,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word there can switch some of this off."
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 2,
+    "accepted": 0,
+    "note": "Nothing was found that sets `net.core.bpf_jit_harden`, and kernels differ in what they take by themselves; set it in `/etc/sysctl.conf`."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 17,
+    "noticed": 16,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 1 of 22 planted defects; the first one was in the list of mounts: `/tmp`."
+   }
+  ]
+ },
+ {
+  "look": "fallos-vega-sin",
+  "device": "vega",
+  "version": "1.0.0",
+  "disk": "a copy with eight faults",
+  "built": "without the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 677,
+   "mount": 56,
+   "openscap": 0,
+   "rules": 12
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 11,
+   "not_answered": 2,
+   "not_applicable": 7,
+   "pass": 9,
+   "unexamined": 0
+  },
+  "applicable": 22,
+  "visible": 17,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 9,
+    "noticed": 9,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration. There is no declaration that says which accounts there should be."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says which programs may have such rights, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps). There are: `/usr/lib/fonts/.cache`."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 72,
+    "noticed": 66,
+    "count": 1,
+    "accepted": 0,
+    "note": "It did not notice 11 of 162 planted defects; the first one was a file with mode 0777, in a directory drawn at random: `/mnt/maple4629`. It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 72,
+    "noticed": 68,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 9 of 145 planted defects; the first one was a directory with mode 0733, in a directory drawn at random: `/mnt/marble136`. It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. No directory that everybody gets to is open to everybody."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 76,
+    "noticed": 76,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "not_answered",
+    "exam": "missed",
+    "planted": 73,
+    "noticed": 69,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing was found, but it did not notice 13 of 273 planted defects; the first one was a pipe of a number no account has, in a directory drawn at random: `/mnt/harbor3360`. It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 79,
+    "noticed": 79,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 95,
+    "noticed": 95,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has only 20 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "not_applicable",
+    "exam": "not_examined",
+    "count": 0,
+    "accepted": 0,
+    "note": "No defect was planted for it: it needs a declaration or a package database. There is no declaration that says where files come from, and no package database was found where they usually are (dpkg, opkg, apk, pacman, rpm, Portage, xbps)."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not tried here, because with one more program for another processor nobody could say which of them is the system's: a library for another processor that somebody can start; a program for another processor. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 2,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 73,
+    "noticed": 73,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because with one more program for another processor nobody could say which of them is the system's: a program for another processor."
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 1,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 21,
+    "noticed": 21,
+    "count": 0,
+    "accepted": 0,
+    "note": "1 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 36,
+    "noticed": 34,
+    "count": 28,
+    "accepted": 0,
+    "note": "It did not notice 2 of 41 planted defects; the first one was in the configuration of another kernel: `CONFIG_SECURITY_DMESG_RESTRICT`. 3 of them it noticed only when each was alone in a copy: many together change what it goes by. What the kernel is told when it starts is not on the disk: a word there can switch some of this off."
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "fail",
+    "exam": "missed",
+    "planted": 17,
+    "noticed": 16,
+    "count": 4,
+    "accepted": 0,
+    "note": "It did not notice 1 of 23 planted defects; the first one was in a file of its own: `kernel.unprivileged_bpf_disabled`. Nothing was found that sets `net.core.bpf_jit_harden`, `fs.protected_symlinks` and `fs.protected_hardlinks`, and kernels differ in what they take by themselves; set them in `/etc/sysctl.d`."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0,
+    "note": "The system mounts nothing of its own at `/boot`, `/home`, `/tmp`, `/var` or the other places of the table, by `/etc/fstab`, a unit or a command at boot."
+   }
+  ]
+ },
+ {
+  "look": "fallos-agua",
+  "device": "azud",
+  "version": "1.0.1",
+  "disk": "a copy with eight faults, with its declaration",
+  "built": "with the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 611,
+   "mount": 54,
+   "openscap": 0,
+   "rules": 5
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 13,
+   "not_answered": 0,
+   "not_applicable": 1,
+   "pass": 15,
+   "unexamined": 0
+  },
+  "applicable": 28,
+  "visible": 28,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 4,
+    "noticed": 4,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 9,
+    "noticed": 9,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 11,
+    "noticed": 11,
+    "count": 0,
+    "accepted": 0,
+    "note": "No SSH server finds a key on this disk that lets anybody log in."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 18 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 14 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has only 21 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 71,
+    "noticed": 71,
+    "count": 2,
+    "accepted": 0,
+    "note": "It has 17 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch space; in `/etc` and `/var` all that is no program, settings that the start goes by among it; what package managers keep."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 1,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 23,
+    "noticed": 23,
+    "count": 0,
+    "accepted": 0,
+    "note": "2 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 58,
+    "noticed": 58,
+    "count": 2,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_DEFAULT_MMAP_MIN_ADDR; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word th…"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 17,
+    "noticed": 17,
+    "count": 0,
+    "accepted": 0
+   }
+  ]
+ },
+ {
+  "look": "fallos-vega",
+  "device": "vega",
+  "version": "1.0.1",
+  "disk": "a copy with eight faults, with its declaration",
+  "built": "with the software",
+  "report_version": 1,
+  "took_ms": {
+   "exam": 725,
+   "mount": 53,
+   "openscap": 0,
+   "rules": 6
+  },
+  "verdict": "fail",
+  "counts": {
+   "fail": 13,
+   "not_answered": 0,
+   "not_applicable": 1,
+   "pass": 15,
+   "unexamined": 0
+  },
+  "applicable": 28,
+  "visible": 28,
+  "rules": [
+   {
+    "id": "accounts-as-declared",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 4,
+    "noticed": 4,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "one-root-account",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 10,
+    "noticed": 10,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-empty-password",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-login-as-declared",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 6,
+    "noticed": 6,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "password-hash-strong",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 15,
+    "noticed": 15,
+    "count": 0,
+    "accepted": 0,
+    "note": "Nothing in the account files has a password."
+   },
+   {
+    "id": "account-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 9,
+    "noticed": 9,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "login-keys-as-declared",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 11,
+    "noticed": 11,
+    "count": 0,
+    "accepted": 0,
+    "note": "No SSH server finds a key on this disk that lets anybody log in."
+   },
+   {
+    "id": "privileged-programs-accounted-for",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 23 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-file-anyone-can-change",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "shared-directories-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 72,
+    "noticed": 72,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 20 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "system-files-owned-by-root",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 75,
+    "noticed": 75,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 16 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "every-owner-exists",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 23 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "sensitive-files-protected",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 80,
+    "noticed": 80,
+    "count": 1,
+    "accepted": 0
+   },
+   {
+    "id": "no-stray-device-files",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 23 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "no-secrets-on-disk",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 96,
+    "noticed": 96,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has only 23 directories to look in, and in each there was one defect alone, of a kind that was drawn by lot. Passwords and tokens that stand in files were not looked for."
+   },
+   {
+    "id": "every-file-has-an-origin",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 67,
+    "noticed": 67,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 11 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. Not looked at: links; homes, `/srv`, `/mnt`, `/media`, scratch space; in `/etc` and `/var` all that is no program, settings that the start goes by among it; what package managers keep."
+   },
+   {
+    "id": "programs-can-start",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 1,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. What a program loads only while it runs, such as a plugin, was not asked."
+   },
+   {
+    "id": "programs-fit-the-machine",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy. `partition 1: /EFI/BOOT/BOOTAA64.EFI` is a kernel for aarch64."
+   },
+   {
+    "id": "programs-hardened",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "library-paths-safe",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 74,
+    "noticed": 74,
+    "count": 0,
+    "accepted": 0,
+    "note": "It has 21 directories to look in, and in each of them every kind of defect that is one there was alone in a copy."
+   },
+   {
+    "id": "init-can-start",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 1,
+    "noticed": 1,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "no-remote-shell-at-boot",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 1,
+    "accepted": 0,
+    "note": "Looked for were 34 programs by their names, such as `telnetd`, `nc` and `ttyd`: one of another name that does the same is not noticed."
+   },
+   {
+    "id": "ssh-server-settings",
+    "outcome": "not_applicable",
+    "exam": "noticed",
+    "planted": 23,
+    "noticed": 23,
+    "count": 0,
+    "accepted": 0,
+    "note": "2 of them it noticed only when each was alone in a copy: many together change what it goes by. No program is called `sshd` or `dropbear`, neither in `/usr/sbin` nor anywhere else on the disk. A server of another name was not looked for."
+   },
+   {
+    "id": "kernel-has-its-modules",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "kernel-settings",
+    "outcome": "fail",
+    "exam": "noticed",
+    "planted": 58,
+    "noticed": 58,
+    "count": 2,
+    "accepted": 0,
+    "note": "3 of them it noticed only when each was alone in a copy: many together change what it goes by. Not tried here, because what a file tells the running kernel makes up for it: CONFIG_PANIC_ON_OOPS; CONFIG_SECURITY_DMESG_RESTRICT; CONFIG_BPF_UNPRIV_DEFAULT_OFF; CONFIG_COMPAT_BRK; CONFIG_DEFAULT_MMAP_MIN_ADDR; CONFIG_PANIC_TIMEOUT. What the kernel is told when it starts is not on the disk: a word th…"
+   },
+   {
+    "id": "kernel-runtime-settings",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 18,
+    "noticed": 18,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because a list sets it already to what nothing takes back: programs-for-the-kernel."
+   },
+   {
+    "id": "unneeded-drivers-kept-out",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 19,
+    "noticed": 19,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "fstab-points-at-this-disk",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0
+   },
+   {
+    "id": "mounts-restricted",
+    "outcome": "pass",
+    "exam": "noticed",
+    "planted": 12,
+    "noticed": 12,
+    "count": 0,
+    "accepted": 0,
+    "note": "Not tried here, because not the fstab but something else says how it is mounted: tmp."
+   }
+  ]
+ }
+]
