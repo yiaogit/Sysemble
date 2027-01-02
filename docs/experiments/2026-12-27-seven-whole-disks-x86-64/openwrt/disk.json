@@ -1,0 +1,9 @@
+{
+  "system": "openwrt",
+  "version": "25.12.7",
+  "arch": "x86_64",
+  "url": "https://downloads.openwrt.org/releases/25.12.7/targets/x86/64/openwrt-25.12.7-x86-64-generic-squashfs-combined-efi.img.gz",
+  "download_sha256": "8369dc90aa70cc2b6c8af5001535b74ee6687d0e4bd47c194999b6a71253fb10",
+  "disk_sha256": "8d00c3da7e434a028738aceb2eecfbcfec325a42de9c14d16275d28984cb000b",
+  "disk_bytes": 126123520
+}

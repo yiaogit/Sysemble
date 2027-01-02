@@ -1,0 +1,9 @@
+{
+  "system": "flatcar",
+  "version": "4757.2.6",
+  "arch": "x86_64",
+  "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.6/flatcar_production_qemu_uefi_image.img",
+  "download_sha256": "fb4d14d0ed5b36b81763aff59d8769ea7a78eea9c40b216524a08d60c7de885b",
+  "disk_sha256": "630dbd2fc27b722a7b30a046fca06ef953026ff14fe81fee40c3aae5aee6116b",
+  "disk_bytes": 13212057600
+}

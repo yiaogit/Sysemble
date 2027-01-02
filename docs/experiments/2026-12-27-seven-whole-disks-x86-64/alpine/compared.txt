@@ -1,0 +1,28 @@
+| What | The same | Said | Shown twice | Ours | Made by the start | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| what the rules say | 26 | 0 | 0 | 4 | 5 | 0 |
+| what the kernel is told | 1 | 0 | 0 | 0 | 0 | 0 |
+| the first program | 1 | 0 | 0 | 0 | 0 | 0 |
+| processes that run | 16 | 0 | 0 | 1 | 0 | 0 |
+| where things are mounted | 2 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/passwd | 21 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/group | 40 | 0 | 0 | 0 | 0 | 0 |
+| which accounts have a password | 21 | 0 | 0 | 0 | 0 | 0 |
+| accounts without a password | 0 | 0 | 0 | 0 | 0 | 0 |
+| rights of directories and lists of accounts | 10 | 0 | 0 | 0 | 0 | 0 |
+| programs with more rights | 9 | 0 | 0 | 0 | 0 | 0 |
+| settings of the running kernel | 14 | 0 | 0 | 0 | 0 | 0 |
+| settings of the SSH server | 3 | 0 | 0 | 0 | 0 | 0 |
+
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ecdsa_key: A private SSH key: whoever has a copy of the image has it.
+- ours: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ed25519_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_mldsa44_ed25519_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_rsa_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/udev/rules.d/70-persistent-net.rules: The network card of one machine by its address: on every copy of the image the card is another one, and does not get the name that the settings of the network go by.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/dhcpcd/duid: The number by which this machine asks for its addresses: every copy of the image would ask for the same ones.
+- ours: what the rules say: every-file-has-an-origin: only inside:  /etc/local.d/inside.start: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- ours: what the rules say: every-file-has-an-origin: only inside:  /run/inside/inside.sh: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- ours: what the rules say: every-file-has-an-origin: only inside:  /var/tmp/look: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- ours: processes that run: /etc/local.d/inside.start (no unit, 1 of it): /bin/sh /etc/local.d/inside.start 
+
+SUMMARY 164 the same, 0 other

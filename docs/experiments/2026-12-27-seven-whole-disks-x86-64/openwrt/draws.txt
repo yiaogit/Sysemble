@@ -1,0 +1,1 @@
+SUMMARY 2 exams, 3074 planted defects, 0 times a rule was not seen to notice all of its own
