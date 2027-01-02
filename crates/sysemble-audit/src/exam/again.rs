@@ -23,7 +23,7 @@ use crate::facts::packages::Packages;
 use crate::facts::startup::Startup;
 use crate::facts::{changed_at_start, contents, Facts, Slow};
 use crate::look::{Kept, Look};
-use crate::report::RuleResult;
+use crate::report::{Partition, RuleResult};
 use crate::tree::{split, walk_again, Known, Touched, Tree};
 
 pub(super) struct Again<'a> {
@@ -63,6 +63,11 @@ impl<'a> Again<'a> {
             numbers,
             names,
         }
+    }
+
+    /// Those of the disk that is looked at, as far as they are known.
+    pub fn partitions(&self) -> &'a [Partition] {
+        self.look.partitions
     }
 
     /// What this rule says of a copy in which nothing but this was touched.

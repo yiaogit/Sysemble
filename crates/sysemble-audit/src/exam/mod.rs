@@ -654,7 +654,7 @@ fn ask_about<C: Fresh>(
 /// The same, in this copy.
 fn ask_in(copy: &Tree, rule: &Rule, choices: &[Choice], before: &Of, again: &Again<'_>) -> Came {
     let mut came = Came::default();
-    let soil = Soil::of(copy);
+    let soil = Soil::on(copy, again.partitions());
     let mut there: Vec<&Arc<Plan>> = Vec::new();
     for choice in choices {
         let mut why = None;
@@ -964,7 +964,7 @@ pub(crate) fn plant_for_published(
     // What is wrong already has to be noticed by them as well.
     let before = Of::default();
     let examiner = Examiner::of(tree, look, &ground, &drawn, &before);
-    let soil = Soil::of(copy);
+    let soil = Soil::on(copy, look.partitions);
     let mut have_to = Vec::new();
     let choices = RULES.iter().flat_map(|rule| examiner.ask(rule.id).many);
     let more = examiner.for_published_only().into_iter();

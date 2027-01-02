@@ -1880,3 +1880,121 @@ fn a_program_that_is_all_commands_is_no_marked_tool() {
         assert_eq!(is_marked, is_one, "{called}");
     }
 }
+
+/// The same as [`examined_about`] for a disk with a FAT on its first partition,
+/// which was put at this place for the look, or nowhere.
+fn examined_beside_a_fat(
+    rules: &[&'static str],
+    little: &Little,
+    system: Option<&SystemDeclaration>,
+    at: Option<&str>,
+) -> Seen {
+    let part = |number, kind: &str, at: Option<&str>| crate::report::Partition {
+        number,
+        bytes: 1 << 20,
+        filesystem: Some(kind.to_string()),
+        label: None,
+        mounted_at: at.map(str::to_string),
+    };
+    let partitions = [part(1, "vfat", at), part(2, "ext4", Some("/"))];
+    let root = little.path("/");
+    let look = Look {
+        partitions: &partitions,
+        ..look_of(&root, system)
+    };
+    *little.tree.given.about.lock().unwrap() = rules.to_vec();
+    let mut seen = look_at(&little.tree, &look, StartSoFar::default());
+    let fresh = || Ok(little.copy());
+    examine(&little.tree, &look, &mut seen, &named("0"), &fresh).unwrap();
+    little.tree.given.about.lock().unwrap().clear();
+    seen
+}
+
+/// A system whose inittab names a start script of its own, with these lines.
+fn with_a_start_of_its_own(lines: &str) -> Little {
+    let little = good();
+    little.tools();
+    little
+        .file(
+            "/etc/inittab",
+            0o644,
+            "::sysinit:/usr/lib/box/begin\n::respawn:/bin/httpd -f -u www\n",
+        )
+        .file(
+            "/usr/lib/box/begin",
+            0o755,
+            format!("#!/bin/sh\nmount -t proc proc /proc\n{lines}\n"),
+        )
+        .remove("/etc/init.d/rcS");
+    little
+}
+
+const ABOUT_RIGHTS: [&str; 3] = [
+    "no-file-anyone-can-change",
+    "shared-directories-safe",
+    "every-owner-exists",
+];
+
+/// What was mounted for a while changes nothing about the files in that place, and
+/// each that is wrong is noticed.
+#[test]
+fn a_place_where_something_was_mounted_for_a_while_is_looked_at() {
+    let little = with_a_start_of_its_own(
+        "for u in /sys/class/block/*/uevent; do\n\
+         if mount -t vfat -o ro \"/dev/$(basename ${u%/uevent})\" /mnt 2>/dev/null; then\n\
+         cp /mnt/x /run/x\numount /mnt\nfi\ndone",
+    );
+    little.dir("/mnt", 0o755);
+    let seen = examined_beside_a_fat(&ABOUT_RIGHTS, &little, None, None);
+    for id in ABOUT_RIGHTS {
+        let (rule, note) = exam_of(&seen, id);
+        assert_eq!(
+            (rule.outcome, rule.exam),
+            (Outcome::Pass, Exam::Noticed),
+            "{note}"
+        );
+    }
+}
+
+/// On a FAT every file has the rights that its mount gives to all, whoever mounts
+/// it: one that everybody can change is none that can be there.
+#[test]
+fn what_cannot_be_on_a_fat_is_not_planted_there() {
+    let by_a_script = with_a_start_of_its_own("mount -t vfat /dev/sda1 /data/fat");
+    let by_a_unit = crate::rules::tests::ways::systemd();
+    by_a_unit
+        .file(
+            "/etc/systemd/system/data-fat.mount",
+            0o644,
+            "[Mount]\nWhat=/dev/sda1\nWhere=/data/fat\nType=vfat\n",
+        )
+        .link(
+            "/etc/systemd/system/multi-user.target.wants/data-fat.mount",
+            "../data-fat.mount",
+        );
+    let by_the_fstab = good();
+    by_the_fstab.file(
+        "/etc/fstab",
+        0o644,
+        "/dev/sda1 /data/fat vfat defaults 0 2\n",
+    );
+    for (how, little) in [
+        ("a script", &by_a_script),
+        ("a unit", &by_a_unit),
+        ("the fstab", &by_the_fstab),
+    ] {
+        little.dir("/data/fat/x", 0o755);
+        let seen = examined_beside_a_fat(&ABOUT_RIGHTS, little, None, Some("/data/fat"));
+        for id in ABOUT_RIGHTS {
+            let (rule, note) = exam_of(&seen, id);
+            assert_eq!(rule.exam, Exam::Noticed, "by {how}: {id}: {note}");
+        }
+        // What lies under one that is not on this disk has the rights it has.
+        let seen = examined_beside_a_fat(&ABOUT_RIGHTS, little, None, None);
+        for id in ABOUT_RIGHTS {
+            let (rule, note) = exam_of(&seen, id);
+            assert_eq!(rule.exam, Exam::Noticed, "by {how}: {id}: {note}");
+            assert!(!note.contains("cannot be"), "by {how}: {id}: {note}");
+        }
+    }
+}
