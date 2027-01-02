@@ -26,6 +26,7 @@ jobs:
           bash tools/tests/generality-compare-test.sh
           bash tools/tests/generality-judging-test.sh
           bash tools/tests/generality-lot-test.sh
+          bash tools/tests/generality-breadth-test.sh
           bash tools/tests/generality-outsider-test.sh
           bash tools/tests/generality-run-test.sh
           bash tools/tests/generality-everywhere-test.sh

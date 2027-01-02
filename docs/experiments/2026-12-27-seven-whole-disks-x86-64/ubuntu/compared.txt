@@ -1,0 +1,25 @@
+| What | The same | Said | Shown twice | Ours | Made by the start | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| what the rules say | 24 | 0 | 0 | 1 | 5 | 0 |
+| what the kernel is told | 1 | 0 | 0 | 0 | 0 | 0 |
+| the first program | 1 | 0 | 0 | 0 | 0 | 0 |
+| processes that run | 19 | 0 | 0 | 0 | 0 | 0 |
+| services that systemd started | 58 | 0 | 0 | 0 | 0 | 0 |
+| where things are mounted | 3 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/passwd | 31 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/group | 62 | 0 | 0 | 0 | 0 | 0 |
+| which accounts have a password | 31 | 0 | 0 | 0 | 0 | 0 |
+| accounts without a password | 0 | 0 | 0 | 0 | 0 | 0 |
+| rights of directories and lists of accounts | 11 | 0 | 0 | 0 | 0 | 0 |
+| programs with more rights | 21 | 0 | 0 | 0 | 0 | 0 |
+| settings of the running kernel | 15 | 0 | 0 | 0 | 0 | 0 |
+| settings of the SSH server | 14 | 0 | 0 | 0 | 0 | 0 |
+
+- new: what the rules say: sensitive-files-protected: only inside: name-lookup /run/systemd/resolve/stub-resolv.conf: `systemd-resolve` can change it (mode 0644). Whoever can leads programs that ask for a machine by its name to one of his.
+- new: what the rules say: no-stray-device-files: only inside:  /run/systemd/inaccessible/blk: It is the block device 0:0, outside of `/dev`.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/machine-id: The number this machine is known by: every copy of the image would have the same one.
+- ours: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ed25519_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/systemd/random-seed: The stored start of its random numbers: every copy of the image would begin with the same one.
+- new: what the rules say: every-file-has-an-origin: only inside:  /snap/README: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+
+SUMMARY 291 the same, 0 other

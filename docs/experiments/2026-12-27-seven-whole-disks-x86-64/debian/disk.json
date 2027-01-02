@@ -1,0 +1,9 @@
+{
+  "system": "debian",
+  "version": "13 20261217-2695",
+  "arch": "x86_64",
+  "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2",
+  "download_sha256": "439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369",
+  "disk_sha256": "4d07d43bd486c62fe899812e001eebe3940f78e2349df9261984cb81880669db",
+  "disk_bytes": 3221225472
+}

@@ -1,0 +1,33 @@
+| What | The same | Said | Shown twice | Ours | Made by the start | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| what the rules say | 23 | 0 | 0 | 1 | 7 | 2 |
+| what the kernel is told | 1 | 0 | 0 | 0 | 0 | 0 |
+| the first program | 1 | 0 | 0 | 0 | 0 | 0 |
+| processes that run | 15 | 0 | 0 | 0 | 3 | 0 |
+| services that systemd started | 41 | 0 | 0 | 0 | 0 | 0 |
+| where things are mounted | 5 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/passwd | 25 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/group | 45 | 0 | 0 | 0 | 0 | 0 |
+| which accounts have a password | 25 | 0 | 0 | 0 | 0 | 0 |
+| accounts without a password | 0 | 0 | 0 | 0 | 0 | 0 |
+| rights of directories and lists of accounts | 10 | 0 | 0 | 0 | 1 | 0 |
+| programs with more rights | 14 | 0 | 0 | 0 | 0 | 0 |
+| settings of the running kernel | 13 | 0 | 0 | 0 | 0 | 0 |
+| settings of the SSH server | 14 | 0 | 0 | 0 | 0 | 0 |
+
+- OTHER: what the rules say: shared-directories-safe: pass outside, not_answered inside
+- OTHER: what the rules say: every-owner-exists: pass outside, not_answered inside
+- new: what the rules say: sensitive-files-protected: only inside: name-lookup /run/systemd/resolve/stub-resolv.conf: `systemd-resolve` can change it (mode 0644). Whoever can leads programs that ask for a machine by its name to one of his.
+- new: what the rules say: no-stray-device-files: only inside:  /run/systemd/inaccessible/blk: It is the block device 0:0, outside of `/dev`.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/machine-id: The number this machine is known by: every copy of the image would have the same one.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ecdsa_key: A private SSH key: whoever has a copy of the image has it.
+- ours: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ed25519_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_rsa_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/NetworkManager/secret_key: The key this machine makes its network addresses from: every copy of the image would have the same one.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/systemd/random-seed: The stored start of its random numbers: every copy of the image would begin with the same one.
+- new: processes that run: /usr/lib/systemd/systemd-userwork (systemd-userdbd.service, 3 of it): systemd-userwork: waiting... , started by /usr/lib/systemd/systemd-userdbd, which the report names
+- new: processes that run: /usr/bin/dbus-broker (dbus-broker.service, 1 of it): dbus-broker --log 10 --controller 9 --machine-id 52696c4331ac4e0c9142d36db8c937c, started by /usr/bin/dbus-broker-launch, which the report names
+- new: processes that run: /usr/bin/login (kmsconvt@.service, 1 of it): /bin/login -p , started by /usr/bin/kmscon, which the report names
+- new: rights of directories and lists of accounts: /: outside ('drwxr-xr-x', '0', '0'), inside ('dr-xr-xr-x', '0', '0')
+
+SUMMARY 232 the same, 2 other

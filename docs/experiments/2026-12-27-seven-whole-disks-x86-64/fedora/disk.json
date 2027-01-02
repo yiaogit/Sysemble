@@ -1,0 +1,9 @@
+{
+  "system": "fedora",
+  "version": "45-1.4",
+  "arch": "x86_64",
+  "url": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+  "download_sha256": "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+  "disk_sha256": "08f25fd5401669b02139d11fa06b1f9cba215bb541159f3440bc395d0a4950d5",
+  "disk_bytes": 5368709120
+}

@@ -1,0 +1,41 @@
+| What | The same | Said | Shown twice | Ours | Made by the start | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| what the rules say | 25 | 1 | 4 | 0 | 13 | 1 |
+| what the kernel is told | 1 | 0 | 0 | 0 | 0 | 0 |
+| the first program | 1 | 0 | 0 | 0 | 0 | 0 |
+| processes that run | 15 | 0 | 0 | 0 | 0 | 0 |
+| where things are mounted | 2 | 0 | 0 | 0 | 0 | 2 |
+| lines of /etc/passwd | 9 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/group | 15 | 0 | 0 | 0 | 0 | 0 |
+| which accounts have a password | 9 | 0 | 0 | 0 | 0 | 0 |
+| accounts without a password | 1 | 0 | 0 | 0 | 0 | 0 |
+| rights of directories and lists of accounts | 6 | 0 | 0 | 0 | 3 | 0 |
+| programs with more rights | 0 | 0 | 0 | 0 | 0 | 0 |
+| settings of the running kernel | 11 | 0 | 0 | 0 | 0 | 0 |
+
+- said: what the rules say: password-hash-strong: not_answered outside, pass inside
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/dropbear/dropbear_ecdsa_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/dropbear/dropbear_ed25519_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/dropbear/dropbear_rsa_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/uhttpd.key: A private key (DER): whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/urandom.seed: The stored start of its random numbers: every copy of the image would begin with the same one.
+- twice: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/dropbear/dropbear_ecdsa_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- twice: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/dropbear/dropbear_ed25519_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- twice: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/dropbear/dropbear_rsa_host_key: The private key of an SSH server (Dropbear): whoever has a copy of the image has it.
+- twice: what the rules say: no-secrets-on-disk: only inside:  /overlay/upper/etc/uhttpd.key: A private key (DER): whoever has a copy of the image has it.
+- OTHER: what the rules say: every-file-has-an-origin: only inside:  /boot/vmlinuz: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/board.json: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/config/attendedsysupgrade: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/config/network: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/config/system: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/dropbear/: No component of the declaration and no package accounts for any of the 3 files below it: `dropbear_ecdsa_host_key`, `dropbear_ed25519_host_key` and `dropbear_rsa_host_key`.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/uhttpd.crt: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/uhttpd.key: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- new: what the rules say: every-file-has-an-origin: only inside:  /overlay/upper/etc/urandom.seed: No component of the declaration and no package accounts for it: somebody put it there, or a tool made it that is not known here.
+- OTHER: where things are mounted: /boot: / of partition 1 inside, outside nothing
+- OTHER: where things are mounted: /boot: /boot of partition 1 inside, outside nothing
+- new: rights of directories and lists of accounts: /tmp: outside ('drwxr-xr-x', '0', '0'), inside ('drwxrwxrwt', '0', '0')
+- new: rights of directories and lists of accounts: /var: outside ('drwxr-xr-x', '0', '0'), inside ('drwxrwxrwt', '0', '0')
+- new: rights of directories and lists of accounts: /var/tmp: outside None, inside ('drwxr-xr-x', '0', '0')
+
+SUMMARY 95 the same, 3 other

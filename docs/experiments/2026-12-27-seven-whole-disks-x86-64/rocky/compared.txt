@@ -1,0 +1,42 @@
+| What | The same | Said | Shown twice | Ours | Made by the start | Other |
+| --- | --- | --- | --- | --- | --- | --- |
+| what the rules say | 18 | 0 | 0 | 1 | 6 | 13 |
+| what the kernel is told | 1 | 0 | 0 | 0 | 0 | 0 |
+| the first program | 1 | 0 | 0 | 0 | 0 | 0 |
+| processes that run | 25 | 0 | 0 | 0 | 3 | 0 |
+| services that systemd started | 44 | 0 | 0 | 0 | 0 | 0 |
+| where things are mounted | 4 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/passwd | 25 | 0 | 0 | 0 | 0 | 0 |
+| lines of /etc/group | 45 | 0 | 0 | 0 | 0 | 0 |
+| which accounts have a password | 25 | 0 | 0 | 0 | 0 | 0 |
+| accounts without a password | 0 | 0 | 0 | 0 | 0 | 0 |
+| rights of directories and lists of accounts | 11 | 0 | 0 | 0 | 0 | 0 |
+| programs with more rights | 19 | 0 | 0 | 0 | 0 | 0 |
+| settings of the running kernel | 14 | 0 | 0 | 0 | 0 | 0 |
+| settings of the SSH server | 14 | 0 | 0 | 0 | 0 | 0 |
+
+- OTHER: what the rules say: privileged-programs-accounted-for: pass outside, not_answered inside
+- OTHER: what the rules say: no-file-anyone-can-change: pass outside, not_answered inside
+- OTHER: what the rules say: shared-directories-safe: pass outside, not_answered inside
+- OTHER: what the rules say: system-files-owned-by-root: pass outside, not_answered inside
+- OTHER: what the rules say: every-owner-exists: pass outside, not_answered inside
+- new: what the rules say: no-stray-device-files: only inside:  /run/systemd/inaccessible/blk: It is the block device 0:0, outside of `/dev`.
+- OTHER: what the rules say: no-stray-device-files: only inside:  /var/tmp/dracut.dH2L5g1/initramfs/dev/console: It is the character device 5:1 (console), outside of `/dev`. It leads to no disk and to no memory.
+- OTHER: what the rules say: no-stray-device-files: only inside:  /var/tmp/dracut.dH2L5g1/initramfs/dev/kmsg: It is the character device 1:11, outside of `/dev`.
+- OTHER: what the rules say: no-stray-device-files: only inside:  /var/tmp/dracut.dH2L5g1/initramfs/dev/null: It is the character device 1:3 (null), outside of `/dev`. It leads to no disk and to no memory.
+- OTHER: what the rules say: no-stray-device-files: only inside:  /var/tmp/dracut.dH2L5g1/initramfs/dev/random: It is the character device 1:8 (random), outside of `/dev`. It leads to no disk and to no memory.
+- OTHER: what the rules say: no-stray-device-files: only inside:  /var/tmp/dracut.dH2L5g1/initramfs/dev/urandom: It is the character device 1:9 (urandom), outside of `/dev`. It leads to no disk and to no memory.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/machine-id: The number this machine is known by: every copy of the image would have the same one.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ecdsa_key: A private SSH key: whoever has a copy of the image has it.
+- ours: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_ed25519_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /etc/ssh/ssh_host_rsa_key: A private SSH key: whoever has a copy of the image has it.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/NetworkManager/secret_key: The key this machine makes its network addresses from: every copy of the image would have the same one.
+- new: what the rules say: no-secrets-on-disk: only inside:  /var/lib/systemd/random-seed: The stored start of its random numbers: every copy of the image would begin with the same one.
+- OTHER: what the rules say: programs-can-start: pass outside, not_answered inside
+- OTHER: what the rules say: programs-fit-the-machine: pass outside, not_answered inside
+- OTHER: what the rules say: library-paths-safe: pass outside, not_answered inside
+- new: processes that run: /usr/lib/systemd/systemd-userwork (systemd-userdbd.service, 3 of it): systemd-userwork: waiting... , started by /usr/lib/systemd/systemd-userdbd, which the report names
+- new: processes that run: /usr/sbin/sedispatch (auditd.service, 1 of it): /usr/sbin/sedispatch , started by /usr/sbin/auditd, which the report names
+- new: processes that run: /usr/bin/dbus-broker (dbus-broker.service, 1 of it): dbus-broker --log 4 --controller 9 --machine-id 43bc96d5a13644758e0e9237803ef24b, started by /usr/bin/dbus-broker-launch, which the report names
+
+SUMMARY 246 the same, 13 other

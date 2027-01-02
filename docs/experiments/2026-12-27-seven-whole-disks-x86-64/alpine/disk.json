@@ -1,0 +1,9 @@
+{
+  "system": "alpine",
+  "version": "3.25.1",
+  "arch": "x86_64",
+  "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2",
+  "download_sha256": "d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58",
+  "disk_sha256": "b14fe42f94326e838274626d9972231836e6914e4b2aa70f1a9fc0a69e8e3372",
+  "disk_bytes": 468713472
+}
