@@ -657,7 +657,7 @@ fn only_before(facts: &Facts, state: &State, still: impl Fn(&State) -> bool) -> 
     let over = facts.mounts.over(state.path);
     let in_memory = over.filter(|mount| {
         let kind = [&b"tmpfs"[..], b"ramfs"].contains(&&mount.kind[..]);
-        let is_sure = mount.only.is_none() && !mount.can_be_absent();
+        let is_sure = mount.hangs_on().is_none() && !mount.can_be_absent();
         kind && is_sure && mount.at != b"/"
     });
     if let Some(mount) = in_memory {

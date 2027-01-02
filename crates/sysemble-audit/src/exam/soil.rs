@@ -21,6 +21,7 @@ use std::os::unix::fs::{
 };
 
 use crate::facts::access;
+use crate::report::Partition;
 use crate::text::shown;
 use crate::tree::{split, within, Found, Touched, Tree};
 
@@ -41,7 +42,42 @@ struct ByTheTable {
     gid: u32,
 }
 
+const WITHOUT_RIGHTS: [&str; 3] = ["vfat", "msdos", "exfat"];
+
 impl ByTheTable {
+    /// Where such a file system is. Who knows which partitions were put where
+    /// knows it from there, whatever says that they are mounted; and a line of the
+    /// table for another one says nothing about what is here.
+    fn of(tree: &Tree, partitions: &[Partition]) -> Vec<ByTheTable> {
+        let told = ByTheTable::read(tree);
+        if partitions.is_empty() {
+            return told;
+        }
+        let real = |at: &[u8]| tree.directory(at).unwrap_or_else(|| at.to_vec());
+        let is_one = |part: &&Partition| {
+            let kind = part.filesystem.as_deref();
+            kind.is_some_and(|kind| WITHOUT_RIGHTS.contains(&kind))
+        };
+        let places = partitions.iter().filter(is_one);
+        let places = places.filter_map(|part| part.mounted_at.as_deref());
+        let one = |at: &str| {
+            let at = real(at.as_bytes());
+            let line = told.iter().rev().find(|line| real(&line.at) == at);
+            let (file, directory, uid, gid) = match line {
+                Some(line) => (line.file, line.directory, line.uid, line.gid),
+                None => (0o755, 0o755, 0, 0),
+            };
+            ByTheTable {
+                at,
+                file,
+                directory,
+                uid,
+                gid,
+            }
+        };
+        places.map(one).collect()
+    }
+
     fn read(tree: &Tree) -> Vec<ByTheTable> {
         let Found::There(fstab) = tree.read(b"/etc/fstab", 1 << 20) else {
             return Vec::new();
@@ -55,7 +91,7 @@ impl ByTheTable {
             };
             // Where the firmware looks there is no other kind.
             let of_the_firmware = ["/boot/efi", "/efi"].contains(&at) && kind == "auto";
-            if !of_the_firmware && !["vfat", "msdos", "exfat"].contains(&kind) {
+            if !of_the_firmware && !WITHOUT_RIGHTS.contains(&kind) {
                 return None;
             }
             let said = |name: &str, radix: u32, usual: u32| {
@@ -97,12 +133,19 @@ const NO_OWNERS: &str = "nothing there can be given to anybody";
 const NOT_KEPT: &str = "what was written there is not there";
 
 impl<'a> Soil<'a> {
-    pub fn of(tree: &'a Tree) -> Soil<'a> {
+    /// `partitions` are those of the disk that `tree` is a copy of, when they are
+    /// known.
+    pub fn on(tree: &'a Tree, partitions: &[Partition]) -> Soil<'a> {
         Soil {
             tree,
             touched: RefCell::default(),
-            by_the_table: ByTheTable::read(tree),
+            by_the_table: ByTheTable::of(tree, partitions),
         }
+    }
+
+    #[cfg(test)]
+    pub fn of(tree: &'a Tree) -> Soil<'a> {
+        Soil::on(tree, &[])
     }
 
     /// Every place at which something was written, as far as it was.

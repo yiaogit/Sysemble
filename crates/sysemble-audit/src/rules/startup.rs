@@ -305,6 +305,9 @@ pub(crate) fn no_remote_shell(facts: &Facts) -> Verdict {
     for says in &startup.elsewhere {
         verdict = verdict.noting(sentence(says));
     }
+    if let Some(says) = startup.without_a_name() {
+        verdict = verdict.noting(sentence(&says));
+    }
     let others = search.in_other_settings();
     if !others.is_empty() {
         verdict = verdict.noting(format!(

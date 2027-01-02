@@ -10,6 +10,7 @@ use super::startup::shell::MARK;
 use super::startup::systemd::{Unit, Units};
 use super::startup::{is_wrapped, waits_for_a_word, Init, Started, Startup, Way};
 use super::uci;
+use crate::report::Partition;
 use crate::text::shown;
 use crate::tree::{join, made_later, name, split, tell, within, Found, Tree};
 
@@ -24,6 +25,18 @@ pub(crate) struct Mount {
     pub by: Vec<u8>,
     /// Why it may not come to it: `only where …`, by a branch of the script.
     pub only: Option<Arc<str>>,
+    pub stays: Stays,
+}
+
+/// Whether what was mounted is still there once the system has started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Stays {
+    #[default]
+    Yes,
+    /// A command that comes later takes it away, but not each time.
+    Perhaps,
+    /// It does so each time: the place is what it was before.
+    No,
 }
 
 /// The rights and the owner of all files of one file system.
@@ -70,7 +83,15 @@ impl Mount {
 
     /// Whether it is mounted at each start.
     fn is_for_sure(&self) -> bool {
-        self.only.is_none() && !self.has("noauto")
+        self.hangs_on().is_none() && !self.has("noauto")
+    }
+
+    /// What has to be so for it to be there once the system has started: `only
+    /// where …`.
+    pub fn hangs_on(&self) -> Option<&str> {
+        let may_go = self.stays != Stays::Yes;
+        let only = self.only.as_deref();
+        only.or_else(|| may_go.then_some("only where it is not taken away again"))
     }
 
     /// The first of its options that only the running system knows.
@@ -88,8 +109,8 @@ impl Mount {
     /// The firmware reads no other kind where it looks for what to start.
     fn is_fat(&self) -> bool {
         let of_the_firmware = [&b"/boot/efi"[..], b"/efi"].contains(&&self.at[..]);
-        [&b"vfat"[..], b"msdos", b"exfat"].contains(&&self.kind[..])
-            || of_the_firmware && self.kind == b"auto"
+        let keeps_none = std::str::from_utf8(&self.kind).is_ok_and(keeps_no_rights);
+        keeps_none || of_the_firmware && self.kind == b"auto"
     }
 
     /// Whether everybody can write there, as far as the options say it: only
@@ -147,6 +168,11 @@ impl Mount {
 /// How an fstab names a unit that has to run before.
 const RUNS_BEFORE: &[u8] = b"x-systemd.requires=";
 
+/// Whether a kind of file system has neither rights nor owners for its files.
+fn keeps_no_rights(kind: &str) -> bool {
+    ["vfat", "msdos", "exfat"].contains(&kind)
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Mounts {
     pub mounts: Vec<Mount>,
@@ -157,10 +183,12 @@ pub(crate) struct Mounts {
     /// One of these with other options, which a script may give it: its place
     /// among them, and what it is then.
     again: Vec<(usize, Mount)>,
-    /// The last one at each place, of so many. One that may not come to it is not
-    /// the last where another one certainly does.
+    /// The last one at each place, without those that are only there for a while.
+    /// One that may not come to it is not the last where another one certainly
+    /// does.
     places: BTreeMap<Vec<u8>, usize>,
-    known: usize,
+    /// Where each of them really is, as far as they were looked up.
+    real: Vec<Vec<u8>>,
 }
 
 pub(crate) fn split_options(text: &[u8]) -> Vec<Vec<u8>> {
@@ -373,13 +401,55 @@ enum Command {
     /// What stands in the fstab for this place, by whom; and where it has no
     /// line for it this fails: `fstabinfo --mount /dev/shm`.
     OfItsLine(Vec<u8>, Vec<u8>),
+    /// What is mounted at each of these places, or what is mounted there by this
+    /// name, is taken away; and with it what is mounted below it, or not.
+    Away(Vec<Vec<u8>>, bool),
     /// The place is only known once the command runs.
     Somewhere,
+}
+
+/// What an `umount` takes away, by the words behind its name. Of `-a` nobody can
+/// say it here, and with `--namespace` or `--fake` it is nothing of this system's.
+fn taken_away(words: &[Vec<u8>]) -> Option<Command> {
+    let (mut plain, mut with_all_below) = (Vec::new(), false);
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if let Some(long) = word.strip_prefix(b"--") {
+            match long.split(|b| *b == b'=').next().unwrap_or_default() {
+                b"all" | b"all-targets" | b"fake" | b"namespace" => return None,
+                b"recursive" | b"lazy" => with_all_below = true,
+                b"types" | b"test-opts" if !long.contains(&b'=') => _ = words.next(),
+                _ => {}
+            }
+            continue;
+        }
+        let Some(letters) = word.strip_prefix(b"-").filter(|own| !own.is_empty()) else {
+            plain.push(word.clone());
+            continue;
+        };
+        for (at, letter) in letters.iter().enumerate() {
+            match letter {
+                b'a' | b'A' | b'N' => return None,
+                b'R' | b'l' => with_all_below = true,
+                b't' | b'O' => {
+                    if at + 1 == letters.len() {
+                        words.next();
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    (!plain.is_empty()).then_some(Command::Away(plain, with_all_below))
 }
 
 /// `mount -t tmpfs -o nosuid,nodev tmpfs /run`
 fn command(words: &[Vec<u8>], by: &[u8]) -> Option<Command> {
     let own = words.iter().position(|word| !is_wrapped(word))?;
+    if name(&words[own]) == b"umount" {
+        return taken_away(&words[own + 1..]);
+    }
     if name(&words[own]) == b"fstabinfo" {
         let does = |word: &Vec<u8>| [&b"--mount"[..], b"-m"].contains(&&word[..]);
         let at = words.last().filter(|at| at.starts_with(b"/"))?;
@@ -512,8 +582,35 @@ fn when(one: &Started, at: &[u8]) -> (Option<Arc<str>>, bool) {
     (only, !asks_that.is_empty())
 }
 
+/// What a condition asks for, and whether that has to succeed for it: ``only where
+/// `! a` fails`` is the same as ``only where `a` succeeds``, and so is ``only while
+/// `a` succeeds``.
+fn asks_for(says: &str) -> Option<(&str, bool)> {
+    let (asked, is_until) = match says.strip_prefix("only until `") {
+        Some(asked) => (asked, true),
+        None => {
+            let asked = says.strip_prefix("only where `");
+            (asked.or_else(|| says.strip_prefix("only while `"))?, false)
+        }
+    };
+    let (asked, succeeds) = match asked.strip_suffix("` succeeds") {
+        Some(asked) => (asked, !is_until),
+        None => (asked.strip_suffix("` fails")?, is_until),
+    };
+    Some(match asked.strip_prefix('!') {
+        Some(asked) => (asked.trim_start(), !succeeds),
+        None => (asked, succeeds),
+    })
+}
+
 /// Whether a condition says that nothing is mounted at a place.
 fn is_where_nothing_is(says: &str, at: &[u8]) -> bool {
+    is_something_there(says, at) == Some(false)
+}
+
+/// Whether a condition says that something is mounted at a place, or that nothing
+/// is; `None` where it speaks of neither.
+fn is_something_there(says: &str, at: &[u8]) -> Option<bool> {
     const PROGRAMS: [&str; 3] = ["mountpoint", "mountinfo", "findmnt"];
     const LISTS: [&str; 4] = [
         "/proc/mounts",
@@ -521,15 +618,7 @@ fn is_where_nothing_is(says: &str, at: &[u8]) -> bool {
         "/proc/self/mountinfo",
         "/etc/mtab",
     ];
-    let asked = says.strip_prefix("only where `").unwrap_or_default();
-    let (asked, succeeds) = match asked.strip_suffix("` succeeds") {
-        Some(asked) => (asked, true),
-        None => (asked.strip_suffix("` fails").unwrap_or_default(), false),
-    };
-    let (asked, is_mounted) = match asked.strip_prefix('!') {
-        Some(asked) => (asked, !succeeds),
-        None => (asked, succeeds),
-    };
+    let (asked, is_mounted) = asks_for(says)?;
     let words = asked.split(|c: char| c.is_whitespace() || "\"'^$".contains(c));
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
     let is_a_list = |word: &&str| LISTS.contains(word);
@@ -542,7 +631,132 @@ fn is_where_nothing_is(says: &str, at: &[u8]) -> bool {
         .filter(|word| word.starts_with('/') && !is_a_list(word));
     let first = places.next();
     let is_this = |place: &&str| simple(place.as_bytes()) == at;
-    asks && !is_mounted && first.is_none_or(|first| is_this(first) || places.any(is_this))
+    let is_of_it = asks && first.is_none_or(|first| is_this(first) || places.any(is_this));
+    is_of_it.then_some(is_mounted)
+}
+
+/// The words of a command as somebody wrote it: what stands between quotes or in
+/// `$( … )` is a part of one.
+fn words_of(text: &str) -> Vec<String> {
+    let (mut words, mut word) = (Vec::new(), String::new());
+    let (mut quote, mut open) = (None, 0);
+    for letter in text.chars() {
+        match (quote, letter) {
+            (Some(own), _) if own == letter => quote = None,
+            (None, '"' | '\'' | '`') => quote = Some(letter),
+            (None, '(' | '{') => open += 1,
+            (None, ')' | '}') if open > 0 => open -= 1,
+            (None, _) if letter.is_whitespace() && open == 0 => {
+                words.push(std::mem::take(&mut word));
+                continue;
+            }
+            _ => {}
+        }
+        word.push(letter);
+    }
+    words.push(word);
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether a condition says that this command did what it is there for, or that it
+/// did not: ``only where `mount "$d" /mnt 2>/dev/null` succeeds``. What only the
+/// running system knows stands there for any words, and a long one was cut.
+fn has_worked(says: &str, one: &Started) -> Option<bool> {
+    let (asked, succeeds) = asks_for(says)?;
+    let cut = asked.strip_suffix('…');
+    let asked = words_of(cut.unwrap_or(asked));
+    let told = as_written(one);
+    let (mut behind, mut is_a_file) = (told.iter(), false);
+    let (mut known, mut all) = (0, 0);
+    for (at, word) in asked.iter().enumerate() {
+        // `2>/dev/null`, and `> /dev/null`
+        let goes = word.contains(['<', '>']);
+        if goes || std::mem::take(&mut is_a_file) {
+            is_a_file = goes && word.ends_with(['<', '>']);
+            continue;
+        }
+        all += 1;
+        if word.contains(['$', '`', '*', '?']) {
+            continue;
+        }
+        known += 1;
+        let word = word.trim_matches(['"', '\'']).as_bytes();
+        let is_a_part = cut.is_some() && at + 1 == asked.len();
+        if !behind.any(|own| own == word || is_a_part && own.starts_with(word)) {
+            return None;
+        }
+    }
+    (known > 0 || all == told.len()).then_some(succeeds)
+}
+
+/// Whether two conditions are never so at once: two branches of one `case`, or of
+/// an `if`.
+fn exclude_each_other(one: &str, other: &str) -> bool {
+    /// ``only where `$1` is not `start` ``
+    fn what_it_is(says: &str) -> Option<(&str, &str)> {
+        says.strip_prefix("only where `")?.split_once("` is ")
+    }
+    if let (Some((asked, is)), Some((also, its))) = (asks_for(one), asks_for(other)) {
+        return asked == also && is != its;
+    }
+    let (Some((word, is)), Some((also, its))) = (what_it_is(one), what_it_is(other)) else {
+        return false;
+    };
+    word == also
+        && match (is.strip_prefix("not "), its.strip_prefix("not ")) {
+            (None, None) => is != its,
+            (Some(not), None) => not == its,
+            (None, Some(not)) => not == is,
+            (Some(_), Some(_)) => false,
+        }
+}
+
+/// Whether what one command mounted at a place is gone once another one has come
+/// that takes it away: each time that it was there, or only where something else
+/// is so. `None` where the two never come together: `start)` mounts it, `stop)`
+/// takes it away, and so does whoever could not mount it.
+fn is_gone(mounted: &Started, at: &[u8], away: &Started) -> Option<bool> {
+    fn conditions(one: &Started) -> Vec<&str> {
+        let all = one.around.iter().chain(&one.only).map(|says| &**says);
+        all.chain(one.only_if).collect()
+    }
+    let (own, its) = (conditions(mounted), conditions(away));
+    let never = |says: &&str| {
+        own.iter().any(|one| exclude_each_other(one, says))
+            || is_something_there(says, at) == Some(false)
+            || has_worked(says, mounted) == Some(false)
+    };
+    if its.iter().any(never) {
+        return None;
+    }
+    let is_so = |says: &&str| {
+        own.contains(says)
+            || is_something_there(says, at) == Some(true)
+            || has_worked(says, mounted) == Some(true)
+    };
+    Some(its.iter().all(is_so))
+}
+
+/// `mount "/dev/$x" /srv` where the variable is empty mounts nothing. It tells that
+/// there is something for that place, and is left out where the same script has it
+/// with a name as well.
+fn without_empty_names(commands: &mut Vec<(Command, &Started)>) {
+    let is_empty = |mount: &Mount| {
+        let is_a_directory = mount.source.starts_with(b"/dev/") && mount.source.ends_with(b"/");
+        is_a_directory && !mount.has("bind") && !mount.has("rbind")
+    };
+    let named = commands.iter().filter_map(|(command, one)| match command {
+        Command::New(mount) if !is_empty(mount) => Some((mount.at.clone(), one.by.clone())),
+        _ => None,
+    });
+    let named: BTreeSet<(Vec<u8>, Vec<u8>)> = named.collect();
+    commands.retain(|(command, one)| match command {
+        Command::New(mount) if is_empty(mount) => {
+            !named.contains(&(mount.at.clone(), one.by.clone()))
+        }
+        _ => true,
+    });
 }
 
 /// Whether only the running system knows which option this is. `size=$x` is one
@@ -596,7 +810,7 @@ pub(super) fn is_followed(tree: &Tree, one: &Started) -> bool {
         None => false,
         Some(Command::New(_) | Command::All | Command::Again(..) | Command::OfItsLine(..)) => true,
         Some(Command::AllOf(file)) => tree.stat(&file).is_some(),
-        Some(Command::Moved(..) | Command::Somewhere) => false,
+        Some(Command::Moved(..) | Command::Somewhere | Command::Away(..)) => false,
     }
 }
 
@@ -777,9 +991,18 @@ fn cut(mounts: &mut Vec<Mount>, unseen: &mut Vec<String>) {
 
 impl Mounts {
     /// Where file systems are mounted that keep no rights, by where that really
-    /// is.
-    pub fn without_rights(&self) -> Vec<(Vec<u8>, ForAll)> {
+    /// is. The disk shows other rights there than the running system has only
+    /// where such a file system was looked at: where it is known what was put into
+    /// which place, those are the places that count.
+    pub fn without_rights(&self, tree: &Tree, known: &[Partition]) -> Vec<(Vec<u8>, ForAll)> {
+        let put: BTreeSet<Vec<u8>> = known
+            .iter()
+            .filter(|part| part.filesystem.as_deref().is_none_or(keeps_no_rights))
+            .filter_map(|part| part.mounted_at.as_deref())
+            .map(|at| real_place(tree, at.as_bytes()))
+            .collect();
         let places = self.places.iter();
+        let places = places.filter(|(at, _)| known.is_empty() || put.contains(*at));
         let all = places.filter_map(|(at, index)| {
             let rights = self.mounts.get(*index)?.for_all_files()?;
             Some((at.clone(), rights))
@@ -805,9 +1028,10 @@ impl Mounts {
         if !is_there(&self.mounts[own]) {
             return Vec::new();
         }
-        let is_sure = self.mounts[own].only.is_none();
+        let is_sure = self.mounts[own].hangs_on().is_none();
         let others = self.mounts.iter().enumerate().filter(|(index, mount)| {
-            *index != own && mount.only.is_some() && (*index > own || !is_sure) && is_there(mount)
+            let counts = mount.hangs_on().is_some() && mount.stays != Stays::No;
+            *index != own && counts && (*index > own || !is_sure) && is_there(mount)
         });
         let all: Vec<usize> = std::iter::once(own)
             .chain(others.map(|(index, _)| index))
@@ -904,15 +1128,64 @@ impl Mounts {
 
     /// The places of those that were added since the last time.
     fn look_up(&mut self, tree: &Tree) {
-        for (index, mount) in self.mounts.iter().enumerate().skip(self.known) {
-            for place in [real_place(tree, &mount.at), mount.at.clone()] {
-                let other = self.places.get(&place).map(|index| &self.mounts[*index]);
-                if mount.only.is_none() || !other.is_some_and(Mount::is_for_sure) {
+        for index in self.real.len()..self.mounts.len() {
+            let at = self.mounts[index].at.clone();
+            let real = real_place(tree, &at);
+            for place in [real.clone(), at] {
+                if self.counts_after(index, self.places.get(&place).copied()) {
                     self.places.insert(place, index);
                 }
             }
+            self.real.push(real);
         }
-        self.known = self.mounts.len();
+    }
+
+    /// Whether one of them counts at its place where this other one counted until
+    /// then.
+    fn counts_after(&self, index: usize, other: Option<usize>) -> bool {
+        let mount = &self.mounts[index];
+        let is_sure = |index: usize| self.mounts[index].is_for_sure();
+        mount.stays != Stays::No && (mount.hangs_on().is_none() || !other.is_some_and(is_sure))
+    }
+
+    /// Those that an `umount` with this word can mean, the last one first: what is
+    /// mounted at that place, or else what has this name there.
+    fn meant_by(&self, tree: &Tree, word: &[u8]) -> Vec<usize> {
+        let those = |is_it: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            let all = (0..self.real.len()).rev();
+            let all = all.filter(|index| self.mounts[*index].stays != Stays::No);
+            all.filter(|index| is_it(*index)).collect()
+        };
+        let (at, real) = (simple(word), real_place(tree, &simple(word)));
+        let there = those(&|index| self.mounts[index].at == at || self.real[index] == real);
+        if !there.is_empty() {
+            return there;
+        }
+        those(&|index| {
+            let mount = &self.mounts[index];
+            mount.source == word && !mount.has("bind") && !mount.has("rbind")
+        })
+    }
+
+    /// One of them is taken away again, or may be: what was at its place before
+    /// counts there once more.
+    fn goes(&mut self, index: usize, is_sure: bool) {
+        self.mounts[index].stays = match is_sure {
+            true => Stays::No,
+            false => Stays::Perhaps,
+        };
+        for place in [self.real[index].clone(), self.mounts[index].at.clone()] {
+            let all = 0..self.real.len();
+            let there = all.filter(|one| self.real[*one] == place || self.mounts[*one].at == place);
+            let last = there.fold(None, |last, one| match self.counts_after(one, last) {
+                true => Some(one),
+                false => last,
+            });
+            match last {
+                Some(last) => _ = self.places.insert(place, last),
+                None => _ = self.places.remove(&place),
+            }
+        }
     }
 
     pub fn read(tree: &Tree, startup: &Startup) -> Mounts {
@@ -962,7 +1235,9 @@ impl Mounts {
             let Some(command) = command(&as_written(one), &one.by) else {
                 continue;
             };
-            if !said.insert((&one.by, &one.words)) {
+            // What is mounted or taken away can be so once more after the other.
+            let comes_back = matches!(command, Command::New(_) | Command::Away(..));
+            if !said.insert((&one.by, &one.words)) && !comes_back {
                 continue;
             }
             if let Command::New(mount) = &command {
@@ -997,6 +1272,7 @@ impl Mounts {
             }
             commands.push((command, one));
         }
+        without_empty_names(&mut commands);
         // Where nothing says when, the fstab comes first.
         if !commands.iter().any(|(command, _)| *command == Command::All) {
             found.mounts.append(&mut lines);
@@ -1007,6 +1283,10 @@ impl Mounts {
         }
         let mut somewhere: BTreeSet<&[u8]> = BTreeSet::new();
         let mut by_its_line: BTreeSet<(Vec<u8>, Vec<u8>)> = BTreeSet::new();
+        // Who mounted what, as far as it was a command, and the last one by its
+        // words.
+        let mut mounted: BTreeMap<usize, &Started> = BTreeMap::new();
+        let mut last: BTreeMap<(&[u8], &[Vec<u8>]), usize> = BTreeMap::new();
         for (command, one) in commands {
             found.look_up(tree);
             let only = one.only.clone().or_else(|| one.only_if.map(Arc::from));
@@ -1032,18 +1312,29 @@ impl Mounts {
                             mount.by.clone_from(&file);
                             mount.only.clone_from(&only);
                         }
+                        let from = found.mounts.len();
+                        mounted.extend((from..from + of_file.len()).map(|index| (index, one)));
                         found.mounts.extend(of_file);
                     }
                     _ => _ = somewhere.insert(&one.by),
                 },
-                Command::Moved(from, to) => match found.places.get(&from) {
+                Command::Moved(from, to) => match found.places.get(&from).copied() {
                     Some(index) => {
-                        let own = &found.mounts[*index];
+                        let own = &found.mounts[index];
                         let moved = Mount {
                             at: to,
-                            only: own.only.clone().or(only),
+                            only: own.only.clone().or(only.clone()),
                             ..own.clone()
                         };
+                        // It is no longer where it was.
+                        let goes = match mounted.get(&index) {
+                            Some(by) => is_gone(by, &from, one),
+                            None => Some(only.is_none()),
+                        };
+                        if let Some(is_sure) = goes {
+                            found.goes(index, is_sure);
+                        }
+                        mounted.insert(found.mounts.len(), one);
                         found.mounts.push(moved);
                     }
                     // Only what is mounted somewhere can be moved, and the kernel's
@@ -1052,12 +1343,43 @@ impl Mounts {
                     None => {}
                 },
                 Command::New(mount) => {
+                    let words = (&one.by[..], &one.words[..]);
+                    let before = last.get(&words).map(|index| &found.mounts[*index]);
+                    if before.is_some_and(|before| before.stays != Stays::No) {
+                        continue;
+                    }
                     let there = found.places.get(&mount.at);
                     let there = there.map(|index| &found.mounts[*index]);
                     let is_sure = there.is_some_and(Mount::is_for_sure);
                     let (only, else_nothing) = when(one, &mount.at);
                     if !(is_sure && else_nothing) {
+                        last.insert(words, found.mounts.len());
+                        mounted.insert(found.mounts.len(), one);
                         found.mounts.push(Mount { only, ..mount });
+                    }
+                }
+                // What the fstab or a unit says stays what it says: a script that
+                // mounts something by its line there has one of its own for it.
+                Command::Away(all, with_all_below) => {
+                    for word in all {
+                        let those = found.meant_by(tree, &word);
+                        let by = those.iter().filter_map(|i| Some((*i, *mounted.get(i)?)));
+                        let mut by = by.filter_map(|(index, by)| {
+                            let at = found.mounts[index].at.clone();
+                            Some((index, is_gone(by, &at, one)?, at))
+                        });
+                        let Some((index, is_sure, at)) = by.next() else {
+                            continue;
+                        };
+                        let later = mounted.range(index + 1..).map(|(other, _)| *other);
+                        let below = later.filter(|other| {
+                            let place = &found.mounts[*other].at;
+                            with_all_below && *place != at && within(place, &at)
+                        });
+                        let below: Vec<usize> = below.collect();
+                        for index in [index].into_iter().chain(below) {
+                            found.goes(index, is_sure);
+                        }
                     }
                 }
                 Command::Again(at, options, by) => {
@@ -1118,6 +1440,9 @@ pub struct BootMount {
     pub by: String,
     /// Why it may not come to it: `only where …`, by a branch of the script.
     pub only: Option<String>,
+    /// Another command of the start takes it away again: once the system has
+    /// started, the place shows what it showed before.
+    pub for_a_while: bool,
 }
 
 impl BootMount {
@@ -1131,15 +1456,16 @@ impl BootMount {
             kind: text(&mount.kind)?,
             options: options.collect::<Option<_>>()?,
             by: text(&mount.by)?,
-            only: mount.only.as_deref().map(str::to_string),
+            only: mount.hangs_on().map(str::to_string),
+            for_a_while: mount.stays == Stays::No,
         })
     }
 }
 
 /// Everything a system mounts when it starts, in the order in which it does.
 /// A line of an fstab is in it also when nothing was found that mounts it, and
-/// when it says `noauto`; swap space is not.
-/// So are those that show in a place only what is there already.
+/// when it says `noauto`, and so is what is only there for a while; swap space is
+/// not. So are those that show in a place only what is there already.
 pub(crate) fn at_boot(tree: &Tree, startup: &Startup) -> Vec<BootMount> {
     let all = Mounts::read(tree, startup);
     let mounts = all.mounts.iter();
@@ -1397,6 +1723,151 @@ mod tests {
         // More rights, or fewer, for what is mounted already.
         let little = with_script("mount -t tmpfs t /tmp\nmount -o remount,nosuid /tmp");
         assert_eq!(told(&little), ["t /tmp tmpfs nosuid"]);
+    }
+
+    /// What an `umount` takes away: by where, by what, more than one, and with
+    /// what lies below it.
+    #[test]
+    fn what_is_mounted_for_a_while_is_told_so() {
+        let told = |lines: &str| -> Vec<String> {
+            let little = with_script(lines);
+            little.tools();
+            let all = at_boot(&little.tree, &Startup::read(&little.tree)).into_iter();
+            let one = |mount: BootMount| {
+                let only = mount.only.map(|only| format!(", {only}"));
+                match mount.for_a_while {
+                    true => format!("{} for a while", mount.at),
+                    false => format!("{}{}", mount.at, only.unwrap_or_default()),
+                }
+            };
+            all.map(one).collect()
+        };
+        const TWO: &str = "mount /dev/a /a\nmount /dev/b /b\n";
+        for (lines, a, b) in [
+            ("", "/a", "/b"),
+            ("umount /a", "/a for a while", "/b"),
+            ("umount -f /dev/b", "/a", "/b for a while"),
+            ("umount /b/ /a", "/a for a while", "/b for a while"),
+            ("busybox umount -t ext4 //a", "/a for a while", "/b"),
+            ("umount -tl /a", "/a for a while", "/b"),
+            ("umount -la", "/a", "/b"),
+            ("umount -A /dev/a", "/a", "/b"),
+            ("umount --types ext4 /a", "/a for a while", "/b"),
+            ("umount --types=ext4 /b", "/a", "/b for a while"),
+            ("umount --namespace x /a", "/a", "/b"),
+            ("umount", "/a", "/b"),
+            // Another command of the kind, or none.
+            ("echo umount /a", "/a", "/b"),
+            ("fusermount -u /a", "/a", "/b"),
+            (
+                "x || umount /a",
+                "/a, only where it is not taken away again",
+                "/b",
+            ),
+        ] {
+            assert_eq!(told(&format!("{TWO}{lines}")), [a, b], "{lines}");
+        }
+        // With all that lies below it, and what a directory is shown from is not
+        // where it is.
+        let deep = "mount /dev/a /a\nmount --bind /b /a/b\n";
+        let gone = ["/a for a while", "/a/b for a while"];
+        assert_eq!(told(&format!("{deep}umount -R /a")), gone);
+        assert_eq!(told(&format!("{deep}umount -l /a")), gone);
+        assert_eq!(told(&format!("{deep}umount /b")), ["/a", "/a/b"]);
+        // At a link, and by what the script has made out of it.
+        let little = with_script("mount /dev/a /data\numount /home");
+        little.tools().dir("/home", 0o755).link("/data", "home");
+        let all = at_boot(&little.tree, &Startup::read(&little.tree));
+        assert!(all[0].for_a_while, "{all:?}");
+        let each = "for d in /dev/sd*1; do mount $d /a || continue; cp /a/x /run; umount $d; done";
+        assert_eq!(told(each), ["/a for a while"]);
+        // It is somewhere else now, and from there it goes, too.
+        let moved = "mount /dev/a /a\nmount --move /a /b";
+        assert_eq!(told(moved), ["/a for a while", "/b"]);
+        let both = ["/a for a while", "/b for a while"];
+        assert_eq!(told(&format!("{moved}\numount /b")), both);
+    }
+
+    /// A script looks for a partition by what it is called, and goes on where it
+    /// has found it: what it mounts then has the name that is only known then.
+    #[test]
+    fn a_name_that_a_loop_looks_for_is_not_an_empty_one() {
+        let told = |lines: &str| -> Vec<String> {
+            let little = with_script(lines);
+            little.tools();
+            let all = at_boot(&little.tree, &Startup::read(&little.tree)).into_iter();
+            all.map(|one| format!("{} {}", one.source, one.at))
+                .collect()
+        };
+        let tries =
+            "i=0; while [ $i -lt 9 ]; do\nfor u in /sys/class/block/*; do\nn=$(basename $u)\n\
+                     grep -q data $u/uevent && break 2\ndone\nn=; i=$((i + 1)); sleep 1\ndone\n\
+                     mount -t ext4 \"/dev/$n\" /srv";
+        assert_eq!(told(tries), ["/dev/$(basename $u) /srv"]);
+        // Nothing else says that there is something for it; and here it is there.
+        assert_eq!(told("n=; mount \"/dev/$n\" /srv"), ["/dev/ /srv"]);
+        let shown = "mount --bind /dev/ /srv/dev; mount /dev/a /srv/dev";
+        assert_eq!(told(shown), ["/dev/ /srv/dev", "/dev/a /srv/dev"]);
+    }
+
+    /// The condition a command was run by is known again where the same command
+    /// stands in it.
+    #[test]
+    fn a_condition_says_whether_a_mount_has_worked() {
+        let one = |line: &str| {
+            let little = with_script(line);
+            little.tools();
+            let startup = Startup::read(&little.tree);
+            let mut all = startup.started.iter();
+            let is_it = |one: &&Started| one.words.iter().any(|word| name(word) == b"mount");
+            all.find(is_it).cloned().unwrap()
+        };
+        let plain = one("mount -t vfat -o ro /dev/$(cat /run/x) /mnt");
+        for (says, worked) in [
+            (
+                "only where `mount -t vfat -o ro \"$d\" /mnt 2>/dev/null` succeeds",
+                Some(true),
+            ),
+            (
+                "only where `mount -t vfat -o ro \"/dev/$(cat /run/x)\" /mnt` succeeds",
+                Some(true),
+            ),
+            (
+                "only where `mount -t vfat -o ro $d /mnt 2> /dev/null` fails",
+                Some(false),
+            ),
+            (
+                "only where `! mount -t vfat -o ro $d /mnt` fails",
+                Some(true),
+            ),
+            (
+                "only where `mount -t vfat -o ro,nosuid,nodev,noe…` succeeds",
+                None,
+            ),
+            (
+                "only where `mount -t vfat -o ro \"$a_device_with_a_long_na…` succeeds",
+                Some(true),
+            ),
+            (
+                "only where `mount -t vfat -o ro \"$d\" /srv` succeeds",
+                None,
+            ),
+            (
+                "only where `mount -t vfat -o ro $d /mnt && [ -e /mnt/x ]` succeeds",
+                None,
+            ),
+            ("only where `mount $d` succeeds", Some(true)),
+            ("only where `$a $b $c` succeeds", None),
+            ("only where `cat /mnt` succeeds", None),
+            ("only where `$1` is `mount`", None),
+        ] {
+            assert_eq!(has_worked(says, &plain), worked, "{says}");
+        }
+        let open = one("mount /dev/$(cat /run/x) /mnt");
+        assert_eq!(
+            has_worked("only where `$a $b $c` succeeds", &open),
+            Some(true)
+        );
     }
 
     /// `-t $kind` where the script has emptied that: the option behind it is

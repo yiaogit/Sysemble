@@ -246,6 +246,7 @@ impl Examiner<'_> {
         let row = broken.row;
         let version = version.to_string();
         let (taken_back, its_own) = (self.taken_back(row, told), self.without_a_version());
+        let untold = self.untold(&Self::makes_up_for(row));
         let has_modprobe = self.has_modprobe();
         let base = shown(&self.modules_are_in());
         let put = move |soil: &Soil| {
@@ -254,6 +255,7 @@ impl Examiner<'_> {
                     soil.rename(kernel, version)?;
                 }
             }
+            untold(soil)?;
             if let Some((list, line)) = &taken_back {
                 soil.change(list.as_bytes(), 0o644, |old| behind(old, line))?;
             }

@@ -3586,3 +3586,88 @@ fn where_something_is_in_a_variable_it_is_not_empty() {
         assert_ne!(fares(body), ["pass"], "{body}");
     }
 }
+
+/// Some scripts find out only while they run what it is that they start. Nobody can
+/// look at that here, and the report says so: in which script, and how many there
+/// are. What only asks for such a word, or is called by nobody, is none of them.
+#[test]
+fn a_program_with_a_name_that_is_only_known_then_is_told() {
+    let told = |lines: &str| {
+        let little = good();
+        little
+            .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{lines}\n"))
+            .tools();
+        let rules = little.look(None);
+        let rule = of(&rules, "no-remote-shell-at-boot");
+        assert_eq!(rule.outcome, Outcome::Pass, "{lines}: {rule:?}");
+        let mut limits = little.limits().into_iter();
+        let limit = limits.find(|limit| limit.contains("only known once the system runs"));
+        let note = rule.note.clone().unwrap_or_default();
+        assert_eq!(
+            note.contains(limit.as_deref().unwrap_or("?")),
+            limit.is_some(),
+            "{note}"
+        );
+        limit.unwrap_or_default()
+    };
+    let one = |line: &str| {
+        format!(
+            "The start comes to 1 command or file whose name is only known once the system runs, \
+             and what that starts was not looked at: `{line}` in `/etc/init.d/rcS`."
+        )
+    };
+    for (lines, line) in [
+        ("\"$(cat /run/prog)\" start", "$(cat /run/prog) start"),
+        (
+            "read tool < /run/tool\n/usr/bin/$tool --run &",
+            "/usr/bin/$tool --run",
+        ),
+        ("for s in $(cat /run/list); do $s start; done", "$s start"),
+        (
+            "exec nice -n 5 \"$(cat /run/prog)\" -f",
+            "exec nice -n 5 $(cat /run/prog) -f",
+        ),
+        (
+            "run() { \"$@\"; }\nrun \"$(cat /run/prog)\" -d",
+            "$(cat /run/prog) -d",
+        ),
+        (
+            "start-stop-daemon -S -x $(cat /run/prog)",
+            "start-stop-daemon -S -x $(cat /run/prog)",
+        ),
+        ("eval \"$(cat /run/do)\"", "$(cat /run/do)"),
+        ("sh -c \"$(cat /run/do) now\"", "$() now"),
+        (
+            ". /etc/box/$(cat /run/which).conf",
+            ". /etc/box/$(cat /run/which).conf",
+        ),
+        (
+            "sh \"$(cat /run/where)/begin\" -x",
+            "sh $(cat /run/where)/begin -x",
+        ),
+        (
+            "run-parts -v $(cat /run/where)",
+            "run-parts -v $(cat /run/where)",
+        ),
+    ] {
+        assert_eq!(told(lines), one(line), "{lines}");
+    }
+    for lines in [
+        "echo $(cat /run/prog); [ -x \"$tool\" ]; cat $tool",
+        "P=/usr/bin/tool; $P start",
+        // The place is not known, and the name is.
+        "$(cat /run/where)/tool start",
+        "never() { $(cat /run/prog); }",
+        "nice -n $(cat /run/how) /usr/bin/tool",
+        "sh -c \"/usr/bin/tool $(cat /run/how)\"",
+        "sh /etc/passwd $(cat /run/how)",
+    ] {
+        assert_eq!(told(lines), "", "{lines}");
+    }
+    let many = told("for n in 1 2 3 4; do $(cat /run/$n) $n; done\n$(cat /run/5)");
+    assert!(
+        many.starts_with("The start comes to 5 commands or files whose names are only known once")
+            && many.ends_with("and 2 more."),
+        "{many}"
+    );
+}

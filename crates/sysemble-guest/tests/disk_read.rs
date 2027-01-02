@@ -640,6 +640,100 @@ fn a_kernel_on_a_partition_that_the_system_never_mounts_is_found() {
     }
 }
 
+/// A start script can mount something, take a look at it and take it away again.
+/// Once the system runs, the files of the disk are there that lie in that place.
+#[test]
+#[ignore = "mounts a disk over a loop device: needs root, mke2fs, sfdisk and losetup"]
+fn what_is_only_mounted_for_a_while_is_not_what_the_system_has() {
+    let dir = Dir::new("while");
+    let path = |name: &str| dir.0.join(name).to_str().unwrap().to_string();
+    let everybody = |name: &str| {
+        let file = dir.file(name, b"x");
+        fs::set_permissions(file, fs::Permissions::from_mode(0o666)).unwrap();
+    };
+    // A kernel, a boot menu and something else on the first partition.
+    let mut kernel = vec![0; 128 * 1024];
+    let says = b"Linux version 6.12.1 (a@b) #1 ";
+    kernel[1000..1000 + says.len()].copy_from_slice(says);
+    dir.file("boot/vmlinuz", &kernel);
+    let menu = b"menuentry 'One' { linux /vmlinuz root=LABEL=system }\n";
+    dir.file("boot/boot/grub/grub.cfg", menu);
+    dir.file("boot/config-6.12.1", b"CONFIG_MODULES=y\n");
+    everybody("boot/theirs");
+    dir.file("system/etc/passwd", b"root:x:0:0:root:/root:/bin/sh\n");
+    dir.file("system/etc/inittab", b"::sysinit:/etc/rc\n");
+    fs::create_dir_all(dir.0.join("system/srv")).unwrap();
+    fs::create_dir_all(dir.0.join("system/mnt")).unwrap();
+    let table = dir.file("table", b"label: gpt\nstart=2048, size=8M\nsize=8M\n");
+    let look = |lines: &str| {
+        let rc = dir.file("system/etc/rc", format!("#!/bin/sh\n{lines}\n").as_bytes());
+        fs::set_permissions(rc, fs::Permissions::from_mode(0o755)).unwrap();
+        let disk = path("disk");
+        let _ = fs::remove_file(&disk);
+        File::create(&disk).unwrap().set_len(18 << 20).unwrap();
+        run(
+            "sh",
+            &["-c", &format!("sfdisk --quiet {disk} <{}", table.display())],
+        );
+        let whole = OpenOptions::new().write(true).open(&disk).unwrap();
+        for (name, at) in [("boot", 1 << 20), ("system", 9 << 20)] {
+            let image = ext4(&path(name), name, 8 << 20);
+            whole.write_all_at(&fs::read(image).unwrap(), at).unwrap();
+        }
+        look_at(&dir, &disk, &job(), false)
+    };
+    let passes = |report: &Report| report.rules.iter().any(|r| r.outcome == Outcome::Pass);
+    const OPEN: &str = "no-file-anyone-can-change";
+    const KERNEL: &str = "kernel-settings";
+    let has = |report: &Report, says: &str| report.limits.iter().any(|limit| limit == says);
+
+    // There is nothing below it: what a command finds there is on the disk.
+    let named = "mount LABEL=boot /mnt || exit 1\ncp /mnt/x /run/x\numount /mnt";
+    let report = look(named);
+    assert!(passes(&report), "{:?}", report.limits);
+    assert!(found(&report, OPEN, "/mnt/theirs"));
+    assert_eq!(outcome(&report, KERNEL), Outcome::Fail);
+    let while_it_starts = "partition 1 (ext4) is mounted only for a while, at `/mnt` as `/etc/rc` \
+                           says, when the system starts; ";
+    let says = format!("{while_it_starts}it was looked at as if it stayed there");
+    assert!(has(&report, &says), "{:?}", report.limits);
+
+    // And where there is something, that is what the system has.
+    everybody("system/mnt/open");
+    let report = look(named);
+    assert!(passes(&report), "{:?}", report.limits);
+    assert!(found(&report, OPEN, "/mnt/open") && !found(&report, OPEN, "/mnt/theirs"));
+    assert_eq!(outcome(&report, KERNEL), Outcome::Fail);
+    let says = format!(
+        "{while_it_starts}only a kernel and the files of a boot loader were looked for there"
+    );
+    assert!(has(&report, &says), "{:?}", report.limits);
+
+    // Nobody knows here which one it is, and nothing hangs on it.
+    let report = look(
+        "for d in /sys/class/block/*; do\n\
+         if mount -o ro \"/dev/${d##*/}\" /mnt; then cp /mnt/x /run/x; umount /mnt; fi\ndone",
+    );
+    assert!(passes(&report), "{:?}", report.limits);
+    assert!(found(&report, OPEN, "/mnt/open"));
+    let says =
+        "`/etc/rc` mounts `/dev/${d##*/}` at `/mnt` for a while when the system starts, and \
+                it was not looked at: its name is only known once the system runs";
+    assert!(has(&report, says), "{:?}", report.limits);
+
+    // It stays in the end, at another place or here.
+    let report = look(&format!("{named}\nmount LABEL=boot /srv"));
+    let at = report.disk.partitions[0].mounted_at.as_deref();
+    assert_eq!(at, Some("/srv"), "{:?}", report.limits);
+    assert!(found(&report, OPEN, "/srv/theirs"));
+    let report = look("mount /dev/$(cat /run/disk) /srv");
+    let says = "`/srv` (`/dev/$(cat /run/disk)`, as `/etc/rc` says) was not looked at: its name \
+                is only known once the system runs";
+    assert!(has(&report, says), "{:?}", report.limits);
+    let report = look("mount /dev/$(cat /run/disk) /mnt");
+    assert!(!passes(&report), "{:?}", report.limits);
+}
+
 /// What a damaged disk gives an error for is there, and nobody saw it: a pass
 /// would say that it is in order.
 #[test]

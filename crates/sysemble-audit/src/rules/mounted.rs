@@ -156,7 +156,7 @@ fn answer(facts: &Facts, place: &Place, open: &mut Vec<String>) -> Answer {
     if !missing.is_empty() {
         let is_open = !["dev-shm", "tmp", "var-tmp"].contains(&place.row.id)
             || facts.mounts.is_for_everybody(mount);
-        let only = mount.only.as_deref();
+        let only = mount.hangs_on();
         let only = only.map(|only| format!(", and {only}")).unwrap_or_default();
         let why = format!(
             "`{}` mounts it without {}{only}. {}",
@@ -206,6 +206,6 @@ fn undecided(facts: &Facts, at: &str, all: &[&Mount], what: &str, those: &str) -
          it {} that, but {}",
         shown(&mount.by),
         if has { "with" } else { "without" },
-        mount.only.as_deref().unwrap_or("not each time"),
+        mount.hangs_on().unwrap_or("not each time"),
     )
 }

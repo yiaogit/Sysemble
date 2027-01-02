@@ -438,8 +438,6 @@ type Late = Vec<(Vec<u8>, Option<Value>)>;
 pub(super) enum Ends {
     Script,
     Function,
-    Loop,
-    Round,
 }
 
 /// One word, once the values are filled in.
@@ -466,6 +464,8 @@ pub(super) struct Runner<'a> {
     pub goes_on: GoesOn,
     /// The rest of this branch is never come to.
     is_over: bool,
+    /// What is done when the script ends, and when it has said so.
+    at_the_end: Vec<(Vec<u8>, Runs)>,
     /// It has taken a terminal by itself, whoever starts it: `exec < /dev/tty1`.
     has_a_terminal: bool,
     /// Where `getopts` goes on: at which word and at which letter of it.
@@ -606,6 +606,7 @@ impl<'a> Runner<'a> {
             here: Runs::Yes,
             goes_on: GoesOn::default(),
             is_over: false,
+            at_the_end: Vec::new(),
             has_a_terminal: false,
             option_at: (1, 1),
             is_guessed: false,
@@ -643,6 +644,14 @@ impl<'a> Runner<'a> {
     /// All of a script, and what others call in it.
     pub fn script(&mut self, text: &[u8]) {
         self.text(text);
+        // `trap x EXIT`, wherever it said so. That it has come to an `exit` is why
+        // it does this.
+        for (code, runs) in std::mem::take(&mut self.at_the_end) {
+            let goes_on = std::mem::take(&mut self.goes_on);
+            self.is_over = false;
+            self.apart(|it| it.where_it_is(&runs, |it| it.text(&code)));
+            self.goes_on = goes_on;
+        }
         let first = text.split(|b| *b == b'\n').next().unwrap_or_default();
         let frame = OF_FRAMES.iter().find(|(frame, ..)| {
             let mut words = first.split(|b| b.is_ascii_whitespace() || *b == b'/');
@@ -883,7 +892,42 @@ impl<'a> Runner<'a> {
         said
     }
 
-    /// `exit`, `return`, `break`, `continue`
+    /// `break 2`, `continue 2`: so many loops, from the one that it stands in
+    /// outwards. All of them but the last one are over, and of that one it says
+    /// whether only this round is.
+    fn ends_loops(&mut self, count: usize, with_the_last: bool) {
+        let all = self.goes_on.loops.len();
+        let last = all.saturating_sub(count.max(1));
+        if self.is_guessed || all == 0 {
+            return;
+        }
+        let ends: Vec<Runs> = (last..all)
+            .map(|at| {
+                let one = &self.goes_on.loops[at];
+                let inner = self.goes_on.loops[at + 1..].iter();
+                let of_loops =
+                    inner.fold(Runs::Yes, |all, one| all.and(&one.goes_on).and(&one.round));
+                match at == last && !with_the_last {
+                    true => of_loops.and(&self.here.since(&one.round_begins)),
+                    false => {
+                        let round = one.round.and(&of_loops);
+                        round.and(&self.here.since(&one.begins))
+                    }
+                }
+            })
+            .collect();
+        for (at, is_come_to) in (last..all).zip(ends) {
+            let one = &mut self.goes_on.loops[at];
+            let ends = match at == last && !with_the_last {
+                true => &mut one.round,
+                false => &mut one.goes_on,
+            };
+            *ends = ends.and(&is_come_to.not());
+        }
+        self.is_over = true;
+    }
+
+    /// `exit`, `return`
     pub fn ends(&mut self, what: Ends) {
         // Where a branch may end elsewhere nothing is over.
         if self.is_guessed {
@@ -900,20 +944,13 @@ impl<'a> Runner<'a> {
         let of_loops = loops
             .iter()
             .fold(Runs::Yes, |all, one| all.and(&one.goes_on).and(&one.round));
-        let is_come_to = match (what, loops.last()) {
-            (Ends::Script, _) => function.and(&of_loops).and(&self.here),
-            (Ends::Function, _) => of_loops.and(&self.here.since(begins)),
-            (Ends::Loop, Some(one)) => one.round.and(&self.here.since(&one.begins)),
-            (Ends::Round, Some(one)) => self.here.since(&one.round_begins),
-            (Ends::Loop | Ends::Round, None) => return,
+        let is_come_to = match what {
+            Ends::Script => function.and(&of_loops).and(&self.here),
+            Ends::Function => of_loops.and(&self.here.since(begins)),
         };
-        let last = self.goes_on.loops.last_mut();
-        let ends = match (what, last) {
-            (Ends::Script, _) => &mut self.goes_on.script,
-            (Ends::Function, _) => &mut self.goes_on.function,
-            (Ends::Loop, Some(one)) => &mut one.goes_on,
-            (Ends::Round, Some(one)) => &mut one.round,
-            (Ends::Loop | Ends::Round, None) => return,
+        let ends = match what {
+            Ends::Script => &mut self.goes_on.script,
+            Ends::Function => &mut self.goes_on.function,
         };
         *ends = ends.and(&is_come_to.not());
         self.is_over = true;
@@ -1976,12 +2013,12 @@ impl<'a> Runner<'a> {
                 self.ends(Ends::Function);
                 None
             }
-            b"break" => {
-                self.ends(Ends::Loop);
-                None
-            }
-            b"continue" => {
-                self.ends(Ends::Round);
+            b"break" | b"continue" => {
+                let count = plain().next().and_then(|field| {
+                    let count = std::str::from_utf8(&field.text).ok()?.parse().ok();
+                    count.filter(|_| field.is_sure)
+                });
+                self.ends_loops(count.unwrap_or(1), first == b"break");
                 None
             }
             b"exec" => {
@@ -2148,11 +2185,17 @@ impl<'a> Runner<'a> {
                 let at_the_end = plain()
                     .skip(1)
                     .any(|field| [&b"0"[..], b"EXIT"].contains(&&field.text[..]));
-                let runs = Runs::of(at_the_end.then_some(true), || {
-                    let says = "only when it gets a signal".to_string();
-                    Runs::only(says.clone(), says)
-                });
-                if !code.iter().all(u8::is_ascii_digit) && code != b"-" {
+                let says = "only when it gets a signal".to_string();
+                let runs = Runs::only(says.clone(), says);
+                let is_code = !code.iter().all(u8::is_ascii_digit) && code != b"-";
+                if at_the_end {
+                    // The last word about it counts where it is certain.
+                    if self.now().is_certain() {
+                        self.at_the_end.clear();
+                    }
+                    let now = self.now();
+                    self.at_the_end.extend(is_code.then_some((code, now)));
+                } else if is_code {
                     self.apart(|it| it.where_it_is(&runs, |it| it.text(&code)));
                 }
                 Some(true)
