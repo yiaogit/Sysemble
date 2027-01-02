@@ -253,7 +253,7 @@ impl<'a> Facts<'a> {
             kernel_line: Arc::clone(&startup.kernel_line),
             modprobe: Modprobe::read(tree, &startup),
             sysctl,
-            without_rights: mounts.without_rights(),
+            without_rights: mounts.without_rights(tree, look.partitions),
             mounts,
             machine: declared.map(machine),
             machine_by: None,

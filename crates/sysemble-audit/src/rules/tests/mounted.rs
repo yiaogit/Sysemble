@@ -282,3 +282,69 @@ fn a_mount_that_may_not_come_is_none_that_is_there() {
         "{note}"
     );
 }
+
+/// What a script mounts and takes away again is not there when the system runs, and
+/// what lay below it counts as before.
+#[test]
+fn what_is_taken_away_again_is_mounted_nowhere() {
+    let little = good();
+    little.tools();
+    let fares = |fstab: &str, lines: &str| {
+        little.file("/etc/fstab", 0o644, fstab).file(
+            "/etc/init.d/rcS",
+            0o755,
+            format!("#!/bin/sh\n{lines}\n"),
+        );
+        let rules = little.look(Some(&declared()));
+        let found = of(&rules, RULE);
+        match &found.findings[..] {
+            [] => format!("{} {:?}", found.outcome.as_str(), found.held),
+            [one] => format!("{}: {}", one.what, one.why),
+            _ => panic!("{lines}: {found:?}"),
+        }
+    };
+    let none = "not_applicable []";
+    for lines in [
+        "mount /dev/sda3 /srv\ncp /srv/x /run/x\numount /srv",
+        "if mount /dev/$(cat /run/disk) /srv 2>/dev/null; then cp /srv/x /run/x; umount /srv; fi",
+        "mount /dev/sda3 /srv || exit 1\numount -v -t ext4 /srv",
+        "mount /dev/sda3 /srv\nmount --bind /dev /srv/dev\numount -R /srv",
+        "mount /dev/sda3 /srv\nmount --move /srv /newsrv",
+        "for at in /srv /opt; do mount /dev/sda3 $at; umount $at; done",
+        "while mount /dev/sda3 /srv; do umount /srv; done",
+    ] {
+        assert_eq!(fares("", lines), none, "{lines}");
+    }
+    let tmp = "tmpfs /tmp tmpfs nosuid,nodev,noexec 0 0\n";
+    let over = "mount -a\nmount -t tmpfs more /tmp\numount /tmp";
+    assert_eq!(fares(tmp, over), "pass [\"tmp\"]");
+    // It is there all the same, or may be.
+    let open = "/srv: `/etc/init.d/rcS` mounts it without `nosuid`";
+    for (lines, only) in [
+        ("umount /srv\nmount /dev/sda3 /srv", ""),
+        ("mount /dev/sda3 /srv\numount -a", ""),
+        ("mount /dev/sda3 /srv\numount --fake /srv", ""),
+        (
+            "mount /dev/sda3 /srv\numount /srv\nmount /dev/sda3 /srv",
+            "",
+        ),
+        ("mount /dev/sda3 /srv || { umount /srv; exit 1; }", ""),
+        (
+            "mount /dev/sda3 /srv\n[ -e /run/keep ] || umount /srv",
+            ", and only where it is not taken away again",
+        ),
+        (
+            "mount /dev/sda3 /srv\nmount /dev/sda4 /home/x && umount /srv",
+            ", and only where it is not taken away again",
+        ),
+    ] {
+        let says = fares("", lines);
+        assert!(
+            says.starts_with(&format!("{open}{only}. ")),
+            "{lines}: {says}"
+        );
+    }
+    // A line of the fstab is for every start, whatever a script does by it.
+    let says = fares("/dev/sda3 /srv ext4 defaults 0 2\n", "umount /srv");
+    assert!(says.starts_with("/srv: `/etc/fstab` mounts it"), "{says}");
+}

@@ -106,7 +106,8 @@ fn run() -> Result<(), String> {
                 for mount in sysemble_audit::mounts_at_boot(&root) {
                     let mount = serde_json::json!({
                         "source": mount.source, "at": mount.at, "kind": mount.kind,
-                        "options": mount.options, "by": mount.by,
+                        "options": mount.options, "by": mount.by, "only": mount.only,
+                        "for_a_while": mount.for_a_while,
                     });
                     println!("{mount}");
                 }

@@ -2106,6 +2106,111 @@ fn what_the_first_start_takes_away_is_only_there_until_then() {
     }
 }
 
+/// Everybody may change a file and a directory in `/mnt`, and one there belongs to
+/// nobody: what the three rules about that say of it, on a system whose inittab
+/// names a start script of its own with these lines. `partitions` is what is known
+/// of its disk.
+fn told_of_mnt(lines: &str, partitions: &[Partition]) -> Vec<String> {
+    let little = good();
+    little.tools();
+    little
+        .file("/etc/inittab", 0o644, "::sysinit:/usr/lib/box/begin\n")
+        .file("/usr/lib/box/begin", 0o755, format!("#!/bin/sh\n{lines}\n"))
+        .file("/mnt/open", 0o666, "x")
+        .dir("/mnt/all", 0o777)
+        .file("/mnt/left", 0o644, "x")
+        .owner("/mnt/left", 4321, 4321);
+    let rules = little.look_with(None, partitions, &[]);
+    let about = [
+        "no-file-anyone-can-change",
+        "shared-directories-safe",
+        "every-owner-exists",
+    ];
+    let found = about.iter().flat_map(|id| &of(&rules, id).findings);
+    let found = found.filter(|one| one.what.starts_with("/mnt/"));
+    found.map(|one| one.what.clone()).collect()
+}
+
+const IN_MNT: [&str; 3] = ["/mnt/open", "/mnt/all", "/mnt/left"];
+
+/// A partition with a FAT, and the one with the system; the first one was put at
+/// this place for the look.
+fn with_a_fat(at: Option<&str>) -> [Partition; 2] {
+    let part = |number, kind: &str, at: Option<&str>| Partition {
+        number,
+        bytes: 1 << 20,
+        filesystem: Some(kind.to_string()),
+        label: None,
+        mounted_at: at.map(str::to_string),
+    };
+    [part(1, "vfat", at), part(2, "ext4", Some("/"))]
+}
+
+/// What a script mounts for a moment and takes away again is not there when the
+/// system runs: the files of the disk in that place have the rights that the
+/// disk gives them, and not those of a FAT that was there before.
+#[test]
+fn a_fat_that_is_taken_away_again_gives_no_file_its_rights() {
+    for lines in [
+        // Which one it is stands on no disk.
+        "for u in /sys/class/block/*/uevent; do\n\tgrep -q '^PARTNAME=EFI' \"$u\" || continue\n\t\
+         d=${u%/uevent}; d=/dev/${d##*/}\n\t\
+         if mount -t vfat -o ro \"$d\" /mnt 2>/dev/null; then\n\t\t\
+         [ -f /mnt/RESET ] && touch /srv/reset\n\t\tumount /mnt\n\tfi\n\tbreak\ndone",
+        "mount -t vfat \"/dev/$(cat /run/disk)\" /mnt && { cp /mnt/x /run/x; umount /mnt; }",
+        "mount -t vfat $dev /mnt || exit 0\ncp /mnt/x /run/x\numount -l /mnt",
+        // By what is mounted there, and not by where.
+        "dev=/dev/$(cat /run/disk)\nmount -t vfat $dev /mnt\numount \"$dev\"",
+        "mount -t vfat /dev/sda1 /mnt\nbusybox umount -f /mnt/",
+        "look() {\n\tmount -t vfat \"$1\" /mnt || return\n\tcp /mnt/x /run/x\n\tumount /mnt\n}\n\
+         for d in /dev/sd?1; do look $d; done",
+        "mount -t vfat /dev/sda1 /mnt\nmountpoint -q /mnt && umount /mnt",
+        "if [ -e /run/look ]; then\n\tmount -t vfat /dev/sda1 /mnt\n\tumount /mnt\nfi",
+        // It has not stayed there, but is somewhere else now.
+        "mkdir -p /run/x\nmount -t vfat /dev/sda1 /mnt\nmount --move /mnt /run/x",
+        // The same once more, and the last time it goes, too.
+        "mount -t vfat /dev/sda1 /mnt\numount /mnt\nmount -t vfat /dev/sda1 /mnt\numount /mnt",
+    ] {
+        for partitions in [&[][..], &with_a_fat(None)] {
+            assert_eq!(told_of_mnt(lines, partitions), IN_MNT, "{lines}");
+        }
+    }
+}
+
+/// The rights of a FAT count for what was looked at there, and that is another
+/// thing where the partition could not be put in its place.
+#[test]
+fn a_fat_that_was_not_looked_at_gives_no_file_its_rights() {
+    for lines in [
+        "mount -t vfat \"/dev/$(cat /run/disk)\" /mnt",
+        "mount -t vfat UUID=ABCD-1234 /mnt",
+        "mount -t vfat -o loop /srv/image /mnt",
+    ] {
+        assert_eq!(told_of_mnt(lines, &with_a_fat(None)), IN_MNT, "{lines}");
+        // It is at another place.
+        let elsewhere = with_a_fat(Some("/boot"));
+        assert_eq!(told_of_mnt(lines, &elsewhere), IN_MNT, "{lines}");
+        // That is what was looked at, or nobody says what was.
+        let there = with_a_fat(Some("/mnt"));
+        assert_eq!(told_of_mnt(lines, &there), [""; 0], "{lines}");
+        assert_eq!(told_of_mnt(lines, &[]), [""; 0], "{lines}");
+    }
+    // What is taken away only where something is so may still be there, and so may
+    // what comes back once more.
+    for lines in [
+        "mount -t vfat /dev/sda1 /mnt\n[ -e /mnt/keep ] || umount /mnt",
+        "mount -t vfat /dev/sda1 /mnt\numount /mnt\nmount -t vfat /dev/sda1 /mnt",
+        "mount -t vfat /dev/sda1 /mnt\numount /srv",
+        "mount -t vfat /dev/sda1 /mnt\nif mount /dev/sdb1 /srv; then umount /mnt; fi",
+        "case $(cat /run/do) in a) mount -t vfat /dev/sda1 /mnt;; b) umount /mnt;; esac",
+        "stop() { umount /mnt; }\nmount -t vfat /dev/sda1 /mnt",
+        "mount -t vfat /dev/sda1 /mnt\nmount -t vfat /dev/sdb1 /mnt\numount /mnt",
+    ] {
+        let there = with_a_fat(Some("/mnt"));
+        assert_eq!(told_of_mnt(lines, &there), [""; 0], "{lines}");
+    }
+}
+
 /// Why this file has a finding, when it has one.
 fn why_of(little: &Little, rule: &str, what: &str) -> Option<String> {
     let rules = little.look(None);
