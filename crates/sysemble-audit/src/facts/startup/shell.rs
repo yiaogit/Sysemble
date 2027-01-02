@@ -766,6 +766,59 @@ mod tests {
         assert_eq!(read("a >& 2; a 2>& 1; a >&x"), ["a", "a", "a > x"]);
     }
 
+    /// `break 2` ends the loop around the one it stands in as well, and `continue 2`
+    /// its round: what comes behind them is not come to, and a variable has what it
+    /// had.
+    #[test]
+    fn more_than_one_loop_can_end_at_once() {
+        for (script, wanted) in [
+            (
+                "for a in 1 2; do for b in 3 4; do [ $b = 4 ] && break 2; c $a$b; done; d; done; e",
+                "[|3|=|4|]; c|13; [|4|=|4|]; break|2; e",
+            ),
+            (
+                "for a in 1 2; do for b in 3 4; do [ $b = 4 ] && continue 2; c $a$b; done; d; done; e",
+                "[|3|=|4|]; c|13; [|4|=|4|]; continue|2; \
+                 [|3|=|4|]; c|23; [|4|=|4|]; continue|2; e",
+            ),
+            // No more than there are, and one where that is no number.
+            ("for a in 1 2; do c $a; break 5; done; d", "c|1; break|5; d"),
+            ("for a in 1 2; do for b in 3; do break $z; done; c; done", "break|~$z~; c"),
+            // One way out of both, and what is set behind the inner one.
+            (
+                "for a in 1 2; do for b in $(x); do n=$b; [ $n = 3 ] && break 2; done; n=; done; c /y/$n",
+                "x; [|~$b~|=|3|] (only for what is in `$(x)` then); \
+                 break|2 (only where `[ $n = 3 ]` succeeds); c|/y/ (so only where `$n` is empty)",
+            ),
+        ] {
+            assert_eq!(goes(script), wanted, "{script}");
+        }
+    }
+
+    /// What a script has done once it ends comes behind all that it does before,
+    /// wherever it says so; the last word counts, and a shell of its own has one of
+    /// its own.
+    #[test]
+    fn what_is_done_at_the_end_comes_last() {
+        for (script, wanted) in [
+            ("trap 'b; c' EXIT; a", "a; b; c"),
+            ("trap b 0; a; exit 1; c", "a; exit|1; b"),
+            ("f() { b $x; }; trap f EXIT INT; x=1; a", "a; b|1"),
+            ("trap b EXIT; a; trap c EXIT; d", "a; d; c"),
+            ("trap b EXIT; a; trap - EXIT; c", "a; c"),
+            ("trap b EXIT; a; trap '' EXIT", "a"),
+            ("a && trap b EXIT; c", "a; c; b (only where `a` succeeds)"),
+            ("trap b INT; a", "b (only when it gets a signal); a"),
+        ] {
+            let found = goes(script);
+            let others = found.split("; ").filter(|one| !one.starts_with("trap|"));
+            let others: Vec<&str> = others.collect();
+            // The words of `trap` itself can have a `; ` in them.
+            let others = others.join("; ").replace("c|EXIT; ", "");
+            assert_eq!(others, wanted, "{script}");
+        }
+    }
+
     /// Where a variable has one value or another, both ways behind it are open,
     /// and none of its values is passed over in silence.
     #[test]
