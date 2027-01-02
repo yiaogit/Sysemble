@@ -3,6 +3,7 @@
 # look with the exam at each, for what one release of them did not show.
 #
 #   bash tools/generality/breadth.sh <workspace> <results> [<name>...]
+#   bash tools/generality/breadth.sh --disks <workspace> <results> [<system>...]
 #   bash tools/generality/breadth.sh --list
 #
 # The names are those of images.linuxcontainers.org; without any, all below are
@@ -10,11 +11,16 @@
 # has looked at yet is not looked at here for the first time. These systems
 # are files without a kernel, so nothing of this is a conclusion of the test.
 #
+# With --disks the same for whole disks: the systems of fetch.sh that were
+# opened before, one of each. Those that wait for a lot and those that are held
+# back are refused there as well.
+#
 # One at a time, inside the workspace: fetched by fetch.sh, looked at, and its
 # disk taken away again. A run that was stopped goes on where it was: what has
 # a result is not fetched again. What is kept:
 #
-#   <results>/index.txt        "name release" of all there was on that day
+#   <results>/index.txt        "name release" of all there was on that day;
+#                              with --disks the names that were asked for
 #   <results>/<system>/disk.json      where it came from, and its SHA-256
 #   <results>/<system>/system.yaml    the declaration drafted from the disk
 #   <results>/<system>/declared.json  the look held against it, with the exam
@@ -33,16 +39,20 @@
 set -euo pipefail
 SEEN="alpine amazonlinux debian devuan fedora gentoo kali openeuler openwrt rockylinux ubuntu"
 [ "${1:-}" != --list ] || { echo "$SEEN"; exit 0; }
-[ $# -ge 2 ] || { sed -n 2,35p "$0" >&2; exit 2; }
+whole=""
+[ "${1:-}" != --disks ] || { whole=yes; shift; }
+[ $# -ge 2 ] || { sed -n 2,38p "$0" >&2; exit 2; }
 workspace=$1 results=$2
 shift 2
+sysemble=${SYSEMBLE:-sysemble}
+here=$(cd "$(dirname "$0")" && pwd -P)
+# Those whose disks were opened, in the lines of fetch.sh that say so.
+[ -z "$whole" ] || SEEN=$(bash "$here/fetch.sh" --list | sed -nE 's/^(work|tried|after|last|practice): //p' | tr '\n' ' ')
 # shellcheck disable=SC2086 # a list of words
 [ $# -gt 0 ] || set -- $SEEN
 for name in "$@"; do
   case " $SEEN " in *" $name "*) ;; *) echo "breadth: $name is not among those that were looked at: $SEEN" >&2; exit 2 ;; esac
 done
-sysemble=${SYSEMBLE:-sysemble}
-here=$(cd "$(dirname "$0")" && pwd -P)
 mkdir -p "$results"
 results=$(cd "$results" && pwd -P)
 inside=/work/out/generality
@@ -59,7 +69,9 @@ mkdir -p "$repository/out/generality"
 in_workspace 60 mkdir -p "$inside"
 
 # What there is changes from day to day: a run that goes on keeps its list.
-if [ ! -s "$results/index.txt" ]; then
+if [ -n "$whole" ]; then
+  for name in "$@"; do grep -qxF "$name" "$results/index.txt" 2>/dev/null || echo "$name" >>"$results/index.txt"; done
+elif [ ! -s "$results/index.txt" ]; then
   in_workspace 300 bash -c '
     set -euo pipefail
     case "$(uname -m)" in aarch64 | arm64) processor=arm64 ;; *) processor=amd64 ;; esac
@@ -132,10 +144,11 @@ fi
 
 while read -r name release; do
   case " $* " in *" $name "*) ;; *) continue ;; esac
-  system=lot-$name-$release
+  system=$name
+  [ -n "$whole" ] || system=lot-$name-$release
   [ ! -s "$results/$system/declared.json" ] || continue
   # In a shell of its own: what goes wrong with one of them ends there.
-  ONE_SYSTEM=$system bash "$here/breadth.sh" "$workspace" "$results" </dev/null || echo "$system: stopped before its end"
+  ONE_SYSTEM=$system bash "$here/breadth.sh" ${whole:+--disks} "$workspace" "$results" </dev/null || echo "$system: stopped before its end"
 done <"$results/index.txt"
 python3 -I "$here/breadth.py" "$results" >"$results/breadth.md"
 cat "$results/breadth.md"

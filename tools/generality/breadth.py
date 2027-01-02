@@ -86,7 +86,8 @@ def main():
         print(table_row(system_of(results, sys.argv[2])))
         return
     with open(os.path.join(results, "index.txt"), encoding="utf-8") as file:
-        names = ["lot-" + "-".join(one.split()) for one in file if one.strip()]
+        # A whole disk has a name alone.
+        names = [one.strip() if " " not in one.strip() else "lot-" + "-".join(one.split()) for one in file if one.strip()]
     lines = [system_of(results, name) for name in names]
     read = [line for line in lines if "unread" not in line]
     print("What was missed, by what it is:\n")

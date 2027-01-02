@@ -187,6 +187,7 @@ case "$system" in
     blake=$(page "$url.b2" | grep -oE '^[0-9a-f]{128}') ;;
   devuan)
     # Debian's packages with the older way to start, for a small board.
+    [ "$machine" = aarch64 ] || die "its makers have no whole disk of this release for $machine: breadth.sh looks at its files"
     base=https://arm-files.devuan.org/RaspberryPi%20Latest%20Builds
     page "$base/" | grep -oE 'href="[^"]+\.zip"' | cut -d'"' -f2 >"$work/index"
     file=$(grep -i excalibur "$work/index" | grep -iE 'rpi[-_]?4' | sort -uV | tail -1)
@@ -194,7 +195,12 @@ case "$system" in
   dietpi)
     # Debian's packages, with many scripts of its own around them.
     base=https://dietpi.com/downloads/images
-    file=$(last "$base/" 'DietPi_RPi[0-9]*-ARMv8-Trixie\.img\.xz')
+    case "$machine" in
+      aarch64) file=$(last "$base/" 'DietPi_RPi[0-9]*-ARMv8-Trixie\.img\.xz') ;;
+      *)
+        file=$(last "$base/" 'DietPi_VM-UEFI-x86_64-Trixie\.img\.xz')
+        expected=$(page "$base/$file.sha256" | grep -oE '^[0-9a-f]{64}') ;;
+    esac
     version=Trixie url=$base/$file ;;
   kali)
     # What Debian will be, with the tools of people who look for holes.

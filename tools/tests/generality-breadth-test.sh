@@ -87,6 +87,17 @@ before=$(grep -c fetch.sh "$CALLS")
 bash "$breadth" w "$work/results" >"$said" 2>&1
 expect "a second run fetches only what has no result" [ "$(($(grep -c fetch.sh "$CALLS") - before))" = 1 ]
 
+# Whole disks, by the names that fetch.sh has for them.
+for name in arch nixos anolis cirros talos; do
+  rc=0
+  bash "$breadth" --disks w "$work/whole" "$name" >"$said" 2>&1 || rc=$?
+  expect "the whole disk of $name is refused" [ "$rc" = 2 ]
+done
+bash "$breadth" --disks w "$work/whole" amazon kali >"$said" 2>&1
+expect "one that was opened is looked at" says "| amazon | 1 of 1 | 0 of 6 | 1 | 10 | 2.0 s |"
+expect "and the next one" says "| kali | 1 of 1 | 0 of 6 | 1 | 10 | 2.0 s |"
+expect "no other disk was asked for" [ "$(grep -oE 'fetch.sh [a-z]+ ' "$CALLS" | sort -u | tr -d '\n')" = "fetch.sh amazon fetch.sh kali " ]
+
 # The same rule and words on two systems are one line.
 mkdir -p "$work/two/lot-a-1" "$work/two/lot-a-2"
 printf 'a 1\na 2\n' >"$work/two/index.txt"
