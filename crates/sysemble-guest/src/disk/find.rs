@@ -1,7 +1,7 @@
 //! Finding the system on a disk: which partition its root is on, and where the
 //! system itself puts the others when it starts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sysemble_audit::report::{self, Partition};
@@ -60,6 +60,9 @@ pub struct Mounted {
     /// The places of which it was said that something covers what is there, with
     /// what it is and who says so.
     covered: BTreeSet<[String; 3]>,
+    /// Partitions that are only there for a while when the system starts, and who
+    /// says so and where.
+    passing: BTreeMap<u32, String>,
     /// What was read of its start by now.
     pub starts: StartSoFar,
 }
@@ -431,6 +434,7 @@ impl Mounted {
             perhaps: Vec::new(),
             left_out: Vec::new(),
             covered: BTreeSet::new(),
+            passing: BTreeMap::new(),
             starts: StartSoFar::default(),
         };
         let whole = std::slice::from_ref(whole);
@@ -540,9 +544,10 @@ impl Mounted {
             perhaps: Vec::new(),
             left_out: Vec::new(),
             covered: BTreeSet::new(),
+            passing: BTreeMap::new(),
             starts: StartSoFar::default(),
         };
-        mounted.mounted_at(part.slice.number, "/");
+        mounted.mounted_at(part.slice.number, "/", true);
         mounted.follow(device, work, parts, &without, usrs, limits);
         mounted.say_what_was_left(parts, limits);
         Ok(mounted)
@@ -560,8 +565,7 @@ impl Mounted {
         let mut read = Vec::new();
         for part in parts {
             let number = part.slice.number;
-            if !without.contains(&number) || self.said.contains(&number) || self.is_mounted(number)
-            {
+            if !without.contains(&number) || self.said.contains(&number) || self.stays(number) {
                 continue;
             }
             let root = self.disk.root;
@@ -578,23 +582,36 @@ impl Mounted {
                 }
                 Err(why) => format!("it was not looked at: {why}"),
             };
-            let said = format!(
-                "nothing was found that mounts partition {number} ({}) when the system starts; {says}",
-                part.what()
-            );
-            read.push((number, said));
+            read.push((number, format!("{}; {says}", self.who_mounts(part))));
         }
         read
     }
 
-    fn mounted_at(&mut self, number: u32, at: &str) {
+    /// Why what is on a partition is not there when the system runs.
+    fn who_mounts(&self, part: &Part) -> String {
+        let (number, what) = (part.slice.number, part.what());
+        match self.passing.get(&number) {
+            Some(says) => {
+                format!("partition {number} ({what}) is mounted {says}, when the system starts")
+            }
+            None => format!(
+                "nothing was found that mounts partition {number} ({what}) when the system starts"
+            ),
+        }
+    }
+
+    /// `stays` says whether it is there as long as the system runs: that place
+    /// counts before one where it only was for a while.
+    fn mounted_at(&mut self, number: u32, at: &str, stays: bool) {
+        let has_passed = stays && self.passing.remove(&number).is_some();
         let partition = self
             .disk
             .partitions
             .iter_mut()
             .find(|partition| partition.number == number);
         if let Some(partition) = partition {
-            partition.mounted_at.get_or_insert_with(|| at.to_string());
+            let place = partition.mounted_at.take().filter(|_| !has_passed);
+            partition.mounted_at = place.or_else(|| Some(at.to_string()));
         }
     }
 
@@ -654,7 +671,7 @@ impl Mounted {
             self.said.insert(number);
             return false;
         }
-        self.mounted_at(number, "/usr");
+        self.mounted_at(number, "/usr", true);
         limits.push(match &numbers[1..] {
             [] => format!(
                 "{} was taken for `/usr`: it is laid out like one, the system has nothing there, and nothing that is read here says what belongs there",
@@ -713,6 +730,9 @@ impl Mounted {
         parts: &[Part],
         limits: &mut Vec<String>,
     ) {
+        if line.for_a_while && !self.passes(line, own_disk, parts, limits) {
+            return;
+        }
         if line.at == "/" || line.kind == "tmpfs" {
             self.tree.line(&line.at, &line.kind, &line.options);
         }
@@ -806,7 +826,7 @@ impl Mounted {
                     if number == self.disk.root.unwrap_or(0) {
                         self.left.retain(|other| !other.is_named_in(&line.options));
                     }
-                    self.mounted_at(number, &line.at);
+                    self.mounted_at(number, &line.at, !line.for_a_while);
                     self.tree.line(&line.at, &line.kind, &line.options);
                 }
             }
@@ -823,6 +843,46 @@ impl Mounted {
                 if let Some(part) = part {
                     self.said.insert(part.slice.number);
                 }
+            }
+        }
+    }
+
+    /// What a script takes away again before it is done is not there when the system
+    /// runs. What is in it is put into its place all the same, for the commands that
+    /// come to it while it is there; but not over files, which count from then on.
+    /// Whether that is to be done.
+    fn passes(
+        &mut self,
+        line: &Line,
+        own_disk: Option<&str>,
+        parts: &[Part],
+        limits: &mut Vec<String>,
+    ) -> bool {
+        let number = line.partition(&self.ids, own_disk);
+        let part = parts
+            .iter()
+            .find(|part| Some(part.slice.number) == number && part.readable);
+        let by = line.by.as_deref().unwrap_or("/etc/fstab");
+        let is_free = !self.tree.has_files_at(&line.at);
+        match (line.puts(), part) {
+            (Puts::Nothing, _) => false,
+            (Puts::Again { .. } | Puts::Layers(_), _) => is_free,
+            (Puts::Disk, Some(part)) => {
+                let number = part.slice.number;
+                if !self.is_mounted(number) {
+                    let says = format!("only for a while, at `{}` as `{by}` says", line.at);
+                    self.passing.insert(number, says);
+                }
+                is_free
+            }
+            (Puts::Disk, None) => {
+                let why = self.what_is(line);
+                let of = &line.spec;
+                limits.push(format!(
+                    "`{by}` mounts `{of}` at `{}` for a while when the system starts, and it was not looked at: {why}",
+                    line.at
+                ));
+                false
             }
         }
     }
@@ -852,6 +912,9 @@ impl Mounted {
 
     /// What it is that a line mounts and that is no partition of this disk.
     fn what_is(&self, line: &Line) -> String {
+        if line.is_open() {
+            return "its name is only known once the system runs".to_string();
+        }
         let is_a_path = line.spec.starts_with('/') && !line.spec.starts_with("/dev/");
         match fstab::inside(&self.tree.root, &line.spec).filter(|_| is_a_path) {
             // `mergerfs`, `bindfs`
@@ -906,7 +969,7 @@ impl Mounted {
                 part.readable
                     && part.slice.purpose.as_deref() == Some(purpose)
                     && !self.said.contains(&part.slice.number)
-                    && !self.is_mounted(part.slice.number)
+                    && !self.stays(part.slice.number)
             });
             let empty = |at: &&&str| {
                 fstab::inside(&self.tree.root, at).is_some_and(|place| place.is_dir())
@@ -920,7 +983,7 @@ impl Mounted {
                 open(device, work, part, &[]).and_then(|alone| self.tree.put(Path::new(at), alone));
             self.starts.is_put(&self.tree.root, at);
             match put {
-                Ok(()) => self.mounted_at(number, at),
+                Ok(()) => self.mounted_at(number, at, true),
                 Err(why) => {
                     self.missing(&Missing::of(at, &name_of(number), &why), limits);
                     self.said.insert(number);
@@ -932,6 +995,11 @@ impl Mounted {
     fn is_mounted(&self, number: u32) -> bool {
         let mut all = self.disk.partitions.iter();
         all.any(|one| one.number == number && one.mounted_at.is_some())
+    }
+
+    /// Whether it is mounted, and not only for a while.
+    fn stays(&self, number: u32) -> bool {
+        self.is_mounted(number) && !self.passing.contains_key(&number)
     }
 
     /// Why the files that were looked at are not those the system finds when
@@ -951,9 +1019,11 @@ impl Mounted {
                     "partition {number} is swap space, where parts of a memory may stand; it was not looked at"
                 ));
             } else if partition.mounted_at.is_none() && !self.said.contains(&number) {
+                limits.push(format!("{}; it was not looked at", self.who_mounts(part)));
+            } else if self.passing.contains_key(&number) && !self.said.contains(&number) {
                 limits.push(format!(
-                    "nothing was found that mounts partition {number} ({}) when the system starts; it was not looked at",
-                    part.what()
+                    "{}; it was looked at as if it stayed there",
+                    self.who_mounts(part)
                 ));
             }
         }

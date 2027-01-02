@@ -83,6 +83,8 @@ pub struct Line {
     pub by: Option<String>,
     /// Why it may not come to it: `only where …`, by a branch of a script.
     pub only: Option<String>,
+    /// It is taken away again before the start is over.
+    pub for_a_while: bool,
 }
 
 impl From<BootMount> for Line {
@@ -97,6 +99,7 @@ impl From<BootMount> for Line {
             options: its.options,
             by: (its.by != "/etc/fstab").then_some(its.by),
             only: its.only,
+            for_a_while: its.for_a_while,
         }
     }
 }
@@ -154,6 +157,13 @@ impl Line {
             true => Puts::Nothing,
             false => Puts::Disk,
         }
+    }
+
+    /// Whether only the running system knows which device it means: `/dev/$d`, or
+    /// `/dev/` where nothing is known to be in that.
+    pub fn is_open(&self) -> bool {
+        let is_empty = self.spec.starts_with("/dev/") && self.spec.ends_with('/');
+        self.spec.contains(['$', '`']) || is_empty
     }
 
     /// Made by the kernel when the system starts; nothing of it is on a disk.
@@ -267,6 +277,7 @@ pub fn of_the_kernel(root: &str, ids: &[PartitionId]) -> Option<u32> {
         options: Vec::new(),
         by: None,
         only: None,
+        for_a_while: false,
     };
     if let [PartitionId { number: 0, .. }] = ids {
         // A disk without a table is its own only part.
